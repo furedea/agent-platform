@@ -1,0 +1,32 @@
+[package]
+name = "template-rust"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+mod_module_files = "warn"
+wildcard_enum_match_arm = "warn"
+iter_over_hash_type = "warn"
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+tests_outside_test_module = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+indexing_slicing = "deny"
+expect_used = "deny"
+str_to_string = "warn"
