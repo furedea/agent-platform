@@ -1,7 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/furedea/agent-platform/schema/github/gateway.schema.json",
-  "description": "The GitHub Gateway protocol. $defs/Request is what an agent may send, $defs/Response is a successful result, and $defs/Error is a refusal. The op list is closed: merge, auto-merge, review approval or change requests, tag or branch deletion, release, repository settings, gists, and arbitrary REST or GraphQL relay have no representation.",
+  "description": "The GitHub Gateway protocol. The document itself validates a Request, so it can be compiled directly to check untrusted input; $defs/Request is what an agent may send, $defs/Response is a successful result, and $defs/Error is a refusal. The op list is closed: merge, auto-merge, review approval or change requests, tag or branch deletion, release, repository settings, gists, and arbitrary REST or GraphQL relay have no representation.",
+  "$ref": "#/$defs/Request",
   "$defs": {
     "Request": {
       "description": "One request to the GitHub Gateway. Each variant pairs a constant op with a closed params object.",

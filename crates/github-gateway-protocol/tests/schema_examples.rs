@@ -118,6 +118,32 @@ fn every_op_has_accepted_and_rejected_examples() {
 }
 
 #[test]
+fn the_schema_document_validates_requests_at_its_root() {
+    let root = jsonschema::validator_for(&schema()).expect("the schema compiles");
+
+    for case in valid_cases()
+        .iter()
+        .filter(|case| case.definition == "Request")
+    {
+        assert!(
+            root.is_valid(&case.example.instance),
+            "{} was rejected at the root",
+            case.label(&case.example.description)
+        );
+    }
+    for case in invalid_cases()
+        .iter()
+        .filter(|case| case.definition == "Request")
+    {
+        assert!(
+            !root.is_valid(&case.example.instance),
+            "{} was accepted at the root",
+            case.label(&case.example.description)
+        );
+    }
+}
+
+#[test]
 fn valid_examples_are_accepted() {
     for case in valid_cases() {
         let errors: Vec<String> = validator_for(&case.definition)
