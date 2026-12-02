@@ -21,11 +21,11 @@ and `$defs/Error` a refusal. The operation list is the one decided in
 | `run.rerun_failed`                             | Re-run the failed jobs of a run                                |
 | `repo.fetch`                                   | Fetch branches of a repository as a git bundle                 |
 
-Nothing else is representable: `Request` is a `oneOf` of these variants, each with a constant `op`
-and objects closed by `additionalProperties: false`. Merge, auto-merge, review approval or change
-requests, closing, transfer, deletion of branches, tags, comments, or Issues, releases, workflow
-dispatch or cancellation, repository settings, gists, and arbitrary REST or GraphQL relay have no
-op and no field.
+Nothing else is representable: the document validates a `Request` at its root, and `Request` is a
+`oneOf` of these variants, each with a constant `op` and objects closed by `additionalProperties:
+false`. Merge, auto-merge, review approval or change requests, closing, transfer, deletion of
+branches, tags, comments, or Issues, releases, workflow dispatch or cancellation, repository
+settings, gists, and arbitrary REST or GraphQL relay have no op and no field.
 
 ## Which checks live where
 
@@ -50,8 +50,11 @@ them with the `Error` codes other than `invalid_request`.
 | `github_status` present exactly when GitHub refused (`github_rejected`)                                    |   ✓    |                            |
 | Total payload size                                                                                         |        |   ✓ `payload_too_large`    |
 | No secrets in bodies or pushed files                                                                       |        |    ✓ `secret_detected`     |
-| Edited comment, thread's pull request, or rerun run belongs to the App                                     |        |    ✓ `not_app_authored`    |
+| Edited comment or pull request, a thread's pull request, or a rerun run belongs to the App                 |        |    ✓ `not_app_authored`    |
 | Number, comment, thread, or run exists                                                                     |        |       ✓ `not_found`        |
+
+`issue.edit`, `issue.comment`, and `pr.comment` may target any Issue or pull request in a trusted
+repository, because lanes update and answer Issues and pull requests the owner opened.
 
 GitHub itself still enforces rulesets, App permissions, and workflow-file protection; the Gateway
 does not repeat those (#291 §1).
