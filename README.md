@@ -1,5 +1,10 @@
 # agent-platform
 
+<p align="center">
+  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/lang-English-0969da"></a>
+  <a href="README_ja.md"><img alt="日本語" src="https://img.shields.io/badge/lang-%E6%97%A5%E6%9C%AC%E8%AA%9E-8c959f"></a>
+</p>
+
 agent-platform is the infrastructure that runs coding agents on behalf of one owner: it accepts
 requests, runs agents in isolated environments, lets them affect the outside world only through
 checked gateways, and records what happened. "Platform" is used in the CNCF sense, the whole set
@@ -10,6 +15,9 @@ The first component built here is the GitHub Gateway
 ([furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)): a resident
 process that alone holds the GitHub write credential and exposes a closed list of typed operations,
 so agents never see the token and cannot merge, approve, or relay arbitrary API calls.
+
+Why the platform and the Gateway are shaped this way, what is built, and what is only planned are
+in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Components
 
