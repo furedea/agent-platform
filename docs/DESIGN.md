@@ -50,8 +50,10 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 
 **2. The operation list is closed, and what is never offered is as much a decision as what is.**
 
-- Decision: push, pull request and Issue writes, comments, review-thread replies and resolves, and
-    reads of pull requests and CI exist. Merge, auto-merge, approval, closing, deleting branches or
+- Decision: the operations in the protocol README's table exist, and nothing else does: push, pull
+    request and Issue writes, comments and edits of the App's own comments, review-thread replies
+    and resolves, reads of pull requests and CI, and the re-run of failed jobs on runs of branches the
+    App pushed. Merge, auto-merge, approval, closing, deleting branches or
     tags, tag pushes, releases, workflow dispatch, and arbitrary REST or GraphQL relay have no
     operation and no field.
 - Reason: GitHub does not stop these for the App, so omission is the control.
