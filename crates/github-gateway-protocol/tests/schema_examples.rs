@@ -8,6 +8,7 @@
 
 #![cfg(test)]
 
+use std::any::type_name;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,7 +199,7 @@ fn generated_types_round_trip_every_valid_example() {
         assert_eq!(
             round_tripped.as_ref(),
             Ok(instance),
-            "{}",
+            "{} did not round-trip through the generated type unchanged",
             case.label(&case.example.description)
         );
     }
@@ -206,8 +207,9 @@ fn generated_types_round_trip_every_valid_example() {
 
 fn round_trip<T: DeserializeOwned + Serialize>(instance: &Value) -> Result<Value, String> {
     let typed: T = serde_json::from_value(instance.clone())
-        .map_err(|error| format!("deserializing into the generated type: {error}"))?;
-    serde_json::to_value(typed).map_err(|error| format!("serializing the generated type: {error}"))
+        .map_err(|error| format!("deserializing into {}: {error}", type_name::<T>()))?;
+    serde_json::to_value(typed)
+        .map_err(|error| format!("serializing {}: {error}", type_name::<T>()))
 }
 
 fn schema() -> Value {
