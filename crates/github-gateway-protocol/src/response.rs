@@ -472,7 +472,7 @@ pub struct FetchedBranch {
 #[derive(Debug, thiserror::Error)]
 pub enum FetchedBranchesError {
     /// No branch was fetched.
-    #[error("must hold at least one branch")]
+    #[error("fetched branches must hold at least one branch")]
     Empty,
     /// A branch appears twice.
     #[error("branch {0:?} appears more than once")]

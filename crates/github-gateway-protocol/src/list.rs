@@ -11,10 +11,10 @@ pub struct UniqueList<T: PartialEq, const MAX: usize>(Vec<T>);
 #[derive(Debug, thiserror::Error)]
 pub enum UniqueListError {
     /// The list is empty.
-    #[error("must not be empty")]
+    #[error("list must not be empty")]
     Empty,
     /// The list has more items than allowed.
-    #[error("has {length} items, more than the limit of {max}")]
+    #[error("list has {length} items, more than the limit of {max}")]
     TooLong {
         /// The bound.
         max: usize,
@@ -22,7 +22,7 @@ pub enum UniqueListError {
         length: usize,
     },
     /// An item repeats an earlier one.
-    #[error("item {index} repeats an earlier item")]
+    #[error("list item {index} repeats an earlier item")]
     Duplicate {
         /// The position of the repeated item.
         index: usize,

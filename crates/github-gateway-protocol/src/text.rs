@@ -26,10 +26,10 @@ pub struct BoundedText<const MAX: usize>(String);
 #[derive(Debug, thiserror::Error)]
 pub enum TextLengthError {
     /// The text is empty.
-    #[error("must not be empty")]
+    #[error("text must not be empty")]
     Empty,
     /// The text is longer than the bound.
-    #[error("has {length} characters, more than the limit of {max}")]
+    #[error("text has {length} characters, more than the limit of {max}")]
     TooLong {
         /// The bound.
         max: usize,

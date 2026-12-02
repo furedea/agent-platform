@@ -39,7 +39,7 @@ pub struct Bundle(String);
 #[derive(Debug, thiserror::Error)]
 pub enum BranchNameError {
     /// The name is empty or longer than the Gateway accepts.
-    #[error("has {0} characters, outside 1 to {BRANCH_NAME_MAX}")]
+    #[error("branch name has {0} characters, outside 1 to {BRANCH_NAME_MAX}")]
     Length(usize),
     /// The name is `HEAD` or starts with `-` or `+`, so git would read it as HEAD, an option, or
     /// a forced refspec.
@@ -62,7 +62,7 @@ pub struct ObjectIdError(String);
 
 /// Why a string is not a [`Bundle`].
 #[derive(Debug, thiserror::Error)]
-#[error("is not non-empty padded standard base64")]
+#[error("bundle is not non-empty padded standard base64")]
 pub struct BundleError;
 
 impl BranchName {

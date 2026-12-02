@@ -398,7 +398,7 @@ pub struct RepoFetchParams {
 
 /// Why a change set is empty.
 #[derive(Debug, thiserror::Error)]
-#[error("must change at least one field")]
+#[error("change set must change at least one field")]
 pub struct NoChangesError;
 
 /// Why Issue fields do not form [`IssueChanges`].
@@ -414,7 +414,7 @@ pub enum IssueChangesError {
 
 /// Why a number is not a [`RunLimit`].
 #[derive(Debug, thiserror::Error)]
-#[error("{0} is outside 1 to {RUN_LIMIT_MAX}")]
+#[error("run limit {0} is outside 1 to {RUN_LIMIT_MAX}")]
 pub struct RunLimitError(u8);
 
 impl PrChanges {
@@ -429,7 +429,7 @@ impl TryFrom<PrChangesFields> for PrChanges {
     type Error = NoChangesError;
 
     fn try_from(fields: PrChangesFields) -> Result<Self, Self::Error> {
-        check_some_change(changes_nothing_in_pr(&fields)).map(|()| Self(fields))
+        check_some_change(is_empty_pr_change(&fields)).map(|()| Self(fields))
     }
 }
 
@@ -471,7 +471,7 @@ impl TryFrom<u8> for RunLimit {
 }
 
 /// Whether a pull request change set leaves every field absent.
-fn changes_nothing_in_pr(fields: &PrChangesFields) -> bool {
+fn is_empty_pr_change(fields: &PrChangesFields) -> bool {
     let PrChangesFields {
         title,
         body,
@@ -482,7 +482,7 @@ fn changes_nothing_in_pr(fields: &PrChangesFields) -> bool {
 }
 
 /// Whether an Issue change set leaves every field absent.
-fn changes_nothing_in_issue(fields: &IssueChangesFields) -> bool {
+fn is_empty_issue_change(fields: &IssueChangesFields) -> bool {
     let IssueChangesFields {
         title,
         body,
@@ -499,7 +499,7 @@ fn changes_nothing_in_issue(fields: &IssueChangesFields) -> bool {
 
 /// Checks that an Issue change set changes something and adds no label it removes.
 fn check_issue_changes(fields: &IssueChangesFields) -> Result<(), IssueChangesError> {
-    check_some_change(changes_nothing_in_issue(fields))?;
+    check_some_change(is_empty_issue_change(fields))?;
     let added = fields.add_labels.as_ref().map_or(&[][..], Labels::as_slice);
     let removed = fields
         .remove_labels
@@ -514,8 +514,8 @@ fn check_issue_changes(fields: &IssueChangesFields) -> Result<(), IssueChangesEr
 }
 
 /// Refuses a change set that changes nothing.
-fn check_some_change(changes_nothing: bool) -> Result<(), NoChangesError> {
-    if changes_nothing {
+fn check_some_change(is_empty: bool) -> Result<(), NoChangesError> {
+    if is_empty {
         Err(NoChangesError)
     } else {
         Ok(())
