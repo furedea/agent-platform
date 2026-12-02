@@ -1,17 +1,37 @@
-//! Types of the GitHub Gateway protocol, generated from its JSON Schema.
-//!
-//! `schema/github/gateway.schema.json` is the source of truth (ADR-0002). The generated types do
-//! not carry every schema constraint, so an untrusted request must pass validation against
-//! [`SCHEMA_JSON`], whose root is `$defs/Request`, before it is deserialized into them.
+#![doc = include_str!("../README.md")]
 
-/// The GitHub Gateway JSON Schema document the types are generated from.
-pub const SCHEMA_JSON: &str = include_str!("../../../schema/github/gateway.schema.json");
+mod account;
+mod error_response;
+mod git;
+mod github;
+mod list;
+mod optional;
+mod request;
+mod response;
+mod text;
 
-/// Types generated from the `$defs` of [`SCHEMA_JSON`].
-#[expect(
-    missing_docs,
-    reason = "generated items are documented only where the schema has a description"
-)]
-pub mod types {
-    typify_macro::import_types!(schema = "../../schema/github/gateway.schema.json");
-}
+pub use account::{Login, LoginError, Repository, RepositoryError};
+pub use error_response::{
+    ErrorCause, ErrorCode, ErrorFieldsError, ErrorResponse, HttpStatus, HttpStatusError,
+};
+pub use git::{
+    AgentBranchName, AgentBranchNameError, BranchName, BranchNameError, Bundle, BundleError,
+    ObjectId, ObjectIdError,
+};
+pub use github::{
+    DatabaseId, IssueNumber, ReviewThreadId, Timestamp, TimestampError, Url, UrlError,
+};
+pub use list::{UniqueList, UniqueListError};
+pub use request::{
+    CommentEditParams, GitPushParams, IssueChanges, IssueChangesFields, IssueCreateParams,
+    IssueEditParams, Labels, NoChangesError, NumberedComment, PrChanges, PrChangesFields,
+    PrCreateParams, PrEditParams, PrReadParams, PrReadPart, PushLease, RepoFetchParams, Request,
+    ReviewThreadRef, ReviewThreadReplyParams, RunLimit, RunLimitError, RunListParams, RunRef,
+};
+pub use response::{
+    Check, CommentRef, FetchedBranch, FetchedBranches, FetchedBranchesError, FileStatus,
+    GitPushResult, IssueRef, Job, JobLog, PrFile, PrReadResult, PullRequestRef, RepoFetchResult,
+    Response, Review, ReviewComment, ReviewState, ReviewThreadResolveResult, Run, RunConclusion,
+    RunListResult, RunLogsResult, RunRerunFailedResult, RunStatus, RunViewResult,
+};
+pub use text::{Body, BoundedText, ErrorMessage, Label, NonEmptyText, TextLengthError, Title};

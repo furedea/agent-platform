@@ -139,6 +139,21 @@
             }
           }
         }
+      },
+      {
+        "description": "null as a change, which would read as no change",
+        "rejected_at": "/params/changes/title",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "title": null,
+              "draft": false
+            }
+          }
+        }
       }
     ]
   },
@@ -157,7 +172,7 @@
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
           "op": "pr.edit",

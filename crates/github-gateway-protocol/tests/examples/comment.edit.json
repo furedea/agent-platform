@@ -2,50 +2,51 @@
   "Request": {
     "valid": [
       {
-        "description": "a plan comment on an Issue",
+        "description": "update a plan comment",
         "instance": {
-          "op": "issue.comment",
+          "op": "comment.edit",
           "params": {
             "repository": "furedea/agent-platform",
-            "number": 2,
-            "body": "## Plan"
-          }
-        }
-      },
-      {
-        "description": "a repository whose legacy owner login ends in or doubles a hyphen",
-        "instance": {
-          "op": "issue.comment",
-          "params": {
-            "repository": "old--name-/notes",
-            "number": 2,
-            "body": "## Plan"
+            "comment_id": 1002,
+            "body": "## Plan (updated)"
           }
         }
       }
     ],
     "invalid": [
       {
-        "description": "a negative number",
-        "rejected_at": "/params/number",
+        "description": "comment ID zero",
+        "rejected_at": "/params/comment_id",
         "instance": {
-          "op": "issue.comment",
+          "op": "comment.edit",
           "params": {
             "repository": "furedea/agent-platform",
-            "number": -2,
-            "body": "CI is green."
+            "comment_id": 0,
+            "body": "## Plan (updated)"
           }
         }
       },
       {
-        "description": "an Issue URL instead of a number",
-        "rejected_at": "/params/issue_url",
+        "description": "deletion",
+        "rejected_at": "/params/delete",
         "instance": {
-          "op": "issue.comment",
+          "op": "comment.edit",
           "params": {
             "repository": "furedea/agent-platform",
-            "body": "CI is green.",
-            "issue_url": "https://github.com/furedea/agent-platform/issues/2"
+            "comment_id": 1002,
+            "body": "## Plan (updated)",
+            "delete": true
+          }
+        }
+      },
+      {
+        "description": "a missing body",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "comment.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "comment_id": 1002
           }
         }
       }
@@ -56,7 +57,7 @@
       {
         "description": "a typical result",
         "instance": {
-          "op": "issue.comment",
+          "op": "comment.edit",
           "result": {
             "comment_id": 1002,
             "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002"
@@ -66,10 +67,10 @@
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
-          "op": "issue.comment",
+          "op": "comment.edit",
           "result": {
             "comment_id": 1002,
             "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002",

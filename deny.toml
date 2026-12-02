@@ -12,10 +12,6 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
-exceptions = [
-  # Reached only through typify-macro, so it runs at compile time and is not linked into binaries.
-  { crate = "version-ranges", allow = ["MPL-2.0"] },
-]
 
 [bans]
 multiple-versions = "warn"

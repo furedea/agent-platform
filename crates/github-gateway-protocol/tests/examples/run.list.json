@@ -88,6 +88,17 @@
             "branch": "-upload-pack=x"
           }
         }
+      },
+      {
+        "description": "null for an optional filter",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": null
+          }
+        }
       }
     ]
   },
@@ -158,7 +169,7 @@
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
           "op": "run.list",

@@ -2,9 +2,9 @@
   "Request": {
     "valid": [
       {
-        "description": "re-run the failed jobs",
+        "description": "failed job logs of one run",
         "instance": {
-          "op": "run.rerun_failed",
+          "op": "run.logs",
           "params": {
             "repository": "furedea/agent-platform",
             "run_id": 42
@@ -14,36 +14,25 @@
     ],
     "invalid": [
       {
-        "description": "a missing run ID",
-        "rejected_at": "/params",
+        "description": "run ID zero",
+        "rejected_at": "/params/run_id",
         "instance": {
-          "op": "run.rerun_failed",
+          "op": "run.logs",
           "params": {
-            "repository": "furedea/agent-platform"
+            "repository": "furedea/agent-platform",
+            "run_id": 0
           }
         }
       },
       {
-        "description": "debug logging",
-        "rejected_at": "/params/debug",
+        "description": "a request for every job's log",
+        "rejected_at": "/params/all",
         "instance": {
-          "op": "run.rerun_failed",
+          "op": "run.logs",
           "params": {
             "repository": "furedea/agent-platform",
             "run_id": 42,
-            "debug": true
-          }
-        }
-      },
-      {
-        "description": "a workflow to dispatch",
-        "rejected_at": "/params/workflow_id",
-        "instance": {
-          "op": "run.rerun_failed",
-          "params": {
-            "repository": "furedea/agent-platform",
-            "run_id": 42,
-            "workflow_id": "ci.yml"
+            "all": true
           }
         }
       }
@@ -54,21 +43,33 @@
       {
         "description": "a typical result",
         "instance": {
-          "op": "run.rerun_failed",
+          "op": "run.logs",
           "result": {
-            "run_id": 42
+            "logs": [
+              {
+                "job_id": 4201,
+                "job_name": "test",
+                "log": "error: test failed"
+              }
+            ]
           }
         }
       }
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
-          "op": "run.rerun_failed",
+          "op": "run.logs",
           "result": {
-            "run_id": 42,
+            "logs": [
+              {
+                "job_id": 4201,
+                "job_name": "test",
+                "log": "error: test failed"
+              }
+            ],
             "token": "ghs_x"
           }
         }

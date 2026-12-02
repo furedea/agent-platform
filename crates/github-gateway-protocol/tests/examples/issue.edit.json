@@ -107,6 +107,23 @@
             "delete": true
           }
         }
+      },
+      {
+        "description": "a sub-issue listed twice",
+        "rejected_at": "/params/changes/add_sub_issues",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_sub_issues": [
+                5,
+                5
+              ]
+            }
+          }
+        }
       }
     ]
   },
@@ -125,7 +142,7 @@
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
           "op": "issue.edit",

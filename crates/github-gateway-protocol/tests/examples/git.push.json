@@ -199,7 +199,7 @@
       },
       {
         "description": "an absent lease with an oid",
-        "rejected_at": "/params/lease/oid",
+        "rejected_at": "/params/lease",
         "instance": {
           "op": "git.push",
           "params": {
@@ -216,7 +216,7 @@
       },
       {
         "description": "an abbreviated lease oid",
-        "rejected_at": "/params/lease/oid",
+        "rejected_at": "/params/lease",
         "instance": {
           "op": "git.push",
           "params": {
@@ -389,7 +389,7 @@
     ],
     "invalid": [
       {
-        "description": "a result field outside the schema",
+        "description": "a result field outside the protocol",
         "rejected_at": "/result/token",
         "instance": {
           "op": "git.push",

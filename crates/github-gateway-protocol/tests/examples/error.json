@@ -1,5 +1,5 @@
 {
-  "Error": {
+  "ErrorResponse": {
     "valid": [
       {
         "description": "a lease mismatch",
@@ -44,7 +44,7 @@
         }
       },
       {
-        "description": "a field outside the schema",
+        "description": "a field outside the protocol",
         "rejected_at": "/token",
         "instance": {
           "code": "internal",
@@ -62,7 +62,7 @@
       },
       {
         "description": "a status on an error GitHub did not return",
-        "rejected_at": "/github_status",
+        "rejected_at": "",
         "instance": {
           "code": "lease_mismatch",
           "message": "x",
