@@ -1,5 +1,10 @@
 # Design
 
+<p align="center">
+  <a href="DESIGN.md"><img alt="English" src="https://img.shields.io/badge/lang-English-0969da"></a>
+  <a href="DESIGN_ja.md"><img alt="日本語" src="https://img.shields.io/badge/lang-%E6%97%A5%E6%9C%AC%E8%AA%9E-8c959f"></a>
+</p>
+
 This document explains why agent-platform is shaped the way it is. The [README](../README.md)
 covers what the repository contains, each decision links to its source, and the facts that live
 elsewhere ([ADRs](adr/), the [protocol crate README](../crates/github-gateway-protocol/README.md),
