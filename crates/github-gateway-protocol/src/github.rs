@@ -8,8 +8,12 @@ use crate::text::{BoundedText, TextLengthError};
 
 /// The longest review thread node ID the Gateway accepts.
 const REVIEW_THREAD_ID_MAX: usize = 128;
-/// The symbols RFC 3986 allows unescaped in a URI.
-const URI_SYMBOLS: &[u8] = b"-._~:/?#[]@!$&'()*+,;=";
+/// The symbols RFC 3986 allows unescaped in user info: unreserved, sub-delims, and `:`.
+const USER_INFO_SYMBOLS: &[u8] = b"-._~!$&'()*+,;=:";
+/// The symbols RFC 3986 allows unescaped in a path: those of a segment, and `/`.
+const PATH_SYMBOLS: &[u8] = b"-._~!$&'()*+,;=:@/";
+/// The symbols RFC 3986 allows unescaped in a query or fragment: those of a path, and `?`.
+const QUERY_SYMBOLS: &[u8] = b"-._~!$&'()*+,;=:@/?";
 /// The layout of a UTC timestamp, `YYYY-MM-DDTHH:MM:SSZ`, with `9` for a digit.
 const TIMESTAMP_LAYOUT: &[u8; 20] = b"9999-99-99T99:99:99Z";
 
@@ -135,42 +139,41 @@ fn check_https_url(value: &str) -> Result<(), UrlError> {
     }
 }
 
-/// `https://` followed by an authority with a host name, in URI syntax.
+/// `https://` followed by an authority with a host name, then a path, query, and fragment in
+/// RFC 3986 syntax.
 fn is_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    is_authority(authority) && is_uri_text(rest)
+    let (rest, fragment) = split_off(rest, '#');
+    let (rest, query) = split_off(rest, '?');
+    let (authority, path) = rest
+        .find('/')
+        .map_or((rest, ""), |index| rest.split_at(index));
+    is_authority(authority)
+        && is_uri_component(path, PATH_SYMBOLS)
+        && query.is_none_or(|query| is_uri_component(query, QUERY_SYMBOLS))
+        && fragment.is_none_or(|fragment| is_uri_component(fragment, QUERY_SYMBOLS))
 }
 
-/// Text of the characters RFC 3986 allows in a URI, with `%` only before two hex digits.
-fn is_uri_text(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (0..bytes.len()).all(|index| is_uri_byte_at(bytes, index))
-}
-
-/// Whether the byte at `index` is a URI character, or `%` starting a percent escape.
-fn is_uri_byte_at(bytes: &[u8], index: usize) -> bool {
-    match bytes.get(index) {
-        Some(b'%') => bytes
-            .get(index + 1..index + 3)
-            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
-        Some(&byte) => byte.is_ascii_alphanumeric() || URI_SYMBOLS.contains(&byte),
-        None => false,
-    }
+/// `text` before the first `delimiter`, and the text after it if there is one.
+fn split_off(text: &str, delimiter: char) -> (&str, Option<&str>) {
+    text.split_once(delimiter)
+        .map_or((text, None), |(before, after)| (before, Some(after)))
 }
 
 /// `[userinfo@]host[:port]` with a host of ASCII letters, digits, `.`, and `-`, and a numeric
 /// port.
 fn is_authority(authority: &str) -> bool {
-    let host_and_port = authority
+    let (user_info, host_and_port) = authority
         .rsplit_once('@')
-        .map_or(authority, |(_, host_and_port)| host_and_port);
-    let (host, port) = host_and_port
-        .split_once(':')
-        .map_or((host_and_port, None), |(host, port)| (host, Some(port)));
-    is_host_name(host) && port.is_none_or(is_port)
+        .map_or((None, authority), |(user_info, rest)| {
+            (Some(user_info), rest)
+        });
+    let (host, port) = split_off(host_and_port, ':');
+    user_info.is_none_or(|user_info| is_uri_component(user_info, USER_INFO_SYMBOLS))
+        && is_host_name(host)
+        && port.is_none_or(is_port)
 }
 
 /// A non-empty host name of ASCII letters, digits, `.`, and `-`.
@@ -184,6 +187,24 @@ fn is_host_name(host: &str) -> bool {
 /// A non-empty run of ASCII digits.
 fn is_port(port: &str) -> bool {
     !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// A URI component of ASCII letters, digits, the component's `symbols`, and percent escapes.
+fn is_uri_component(text: &str, symbols: &[u8]) -> bool {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).all(|index| is_uri_byte_at(bytes, index, symbols))
+}
+
+/// Whether the byte at `index` is a letter, a digit, one of `symbols`, or `%` starting a percent
+/// escape.
+fn is_uri_byte_at(bytes: &[u8], index: usize, symbols: &[u8]) -> bool {
+    match bytes.get(index) {
+        Some(b'%') => bytes
+            .get(index + 1..index + 3)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
+        Some(byte) => byte.is_ascii_alphanumeric() || symbols.contains(byte),
+        None => false,
+    }
 }
 
 /// Checks that `value` is a UTC timestamp.

@@ -228,6 +228,16 @@
             "url": "https://github.com/furedea/agent-platform/pull/7"
           }
         }
+      },
+      {
+        "description": "a URL with a query and a fragment",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/furedea/agent-platform/pull/3?tab=files#diff-a1"
+          }
+        }
       }
     ],
     "invalid": [
@@ -295,6 +305,28 @@
           "result": {
             "number": 3,
             "url": "https://github.com/<x>"
+          }
+        }
+      },
+      {
+        "description": "a URL with a second fragment delimiter",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/a#b#c"
+          }
+        }
+      },
+      {
+        "description": "a URL with brackets in the path",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/[x]"
           }
         }
       }
