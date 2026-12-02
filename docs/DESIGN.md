@@ -71,7 +71,8 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 **4. Reads are split: a public-only token for agents, private reads through the Gateway.**
 
 - Decision: agents get a read-only token limited to public repositories. Private repositories are
-    read only through `pr.read` and `repo.fetch`.
+    read only through the Gateway's read operations (`pr.read`, `run.list`, `run.view`, `run.logs`,
+    `repo.fetch`).
 - Reason: the token an agent can see should unlock only what anyone can read. Routing every read
     through the Gateway would need a typed operation per read and tends to decay into an arbitrary
     GET relay; a read token for every repository would let private contents leave through allowed
@@ -82,9 +83,10 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 
 - Decision: the `main protection` ruleset (pull request required, one approval, `all-green`, squash
     only, no force push, no deletion), the App's missing `workflows` permission, and `actions:write`
-    held only by the Gateway's token are enforced by GitHub. The Gateway repeats a rule only where
-    GitHub does not enforce it: default-branch and tag pushes in repositories without a ruleset, and
-    the omitted operations above.
+    held only by the Gateway's token are enforced by GitHub. The Gateway
+    repeats a rule only where GitHub does not enforce it everywhere: it refuses default-branch and
+    tag pushes in every repository, because a repository may have no ruleset, and it omits the
+    operations above. Where a ruleset exists this duplicates GitHub on purpose, as defence in depth.
 - Reason: a copy of a rule drifts from the rule it copies, and a design that claims a protection
     must say who enforces it.
 - Sources: [#291 §1][291], [decision comment][291-decision].
@@ -227,7 +229,7 @@ Planned, with the acceptance criteria of [#291][291] as the contract:
     follows GitHub's documentation and was not measured on these repositories.
 - **A public-only read token is visible to agents by design.** It unlocks only what anyone can
     read. A private repository is readable only through the Gateway, so lanes on private repositories
-    depend on `pr.read` and `repo.fetch`.
+    depend on those read operations.
 - **`run.rerun_failed` needs a permission that is not granted yet.** `actions:write` has to be
     added to the App, and only the Gateway's token requests it. The operation is limited to runs of
     non-default branches the App pushed.
