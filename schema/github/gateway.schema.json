@@ -1528,7 +1528,7 @@
         },
         {
           "const": "not_found",
-          "description": "The repository, number, comment, thread, or run does not exist."
+          "description": "The repository, number, comment, thread, or run does not exist, or is not what the op names: issue.edit names a pull request, or a review thread is not on pull request number."
         },
         {
           "const": "github_unavailable",
@@ -1541,9 +1541,9 @@
       ]
     },
     "Login": {
-      "description": "A GitHub user or App bot login as GitHub reports it. Older accounts may end in a hyphen or contain consecutive hyphens.",
+      "description": "A GitHub user or App bot login as GitHub reports it. Older accounts may end in a hyphen or contain consecutive hyphens; Enterprise Managed Users carry an underscore and the enterprise shortcode.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\\[bot\\])?$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9]{1,8})?(?:\\[bot\\])?$"
     },
     "Repository": {
       "description": "A repository in owner/name form. The owner is a GitHub account login (alphanumerics and hyphens, not starting with a hyphen; older accounts may end in a hyphen or contain consecutive hyphens); the name excludes '.' and '..'.",
