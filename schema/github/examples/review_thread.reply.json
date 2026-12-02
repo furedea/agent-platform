@@ -12,31 +12,43 @@
             "body": "Fixed in abc1234."
           }
         }
+      },
+      {
+        "description": "a thread ID in GitHub's legacy global-ID format",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "MDIzOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFkMTIzNDU2Nzg5",
+            "body": "Fixed in abc1234."
+          }
+        }
       }
     ],
     "invalid": [
       {
-        "description": "a REST comment ID as thread ID",
+        "description": "an empty thread ID",
         "rejected_at": "/params/thread_id",
         "instance": {
           "op": "review_thread.reply",
           "params": {
             "repository": "furedea/agent-platform",
             "number": 7,
-            "thread_id": "12345",
+            "thread_id": "",
             "body": "Fixed in abc1234."
           }
         }
       },
       {
-        "description": "a bare node ID prefix",
+        "description": "a thread ID over the length bound",
         "rejected_at": "/params/thread_id",
         "instance": {
           "op": "review_thread.reply",
           "params": {
             "repository": "furedea/agent-platform",
             "number": 7,
-            "thread_id": "PRRT_",
+            "thread_id": "PRRT_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "body": "Fixed in abc1234."
           }
         }

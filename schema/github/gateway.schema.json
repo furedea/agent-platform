@@ -1602,10 +1602,10 @@
       "minimum": 1
     },
     "ReviewThreadId": {
-      "description": "A GraphQL node ID of a pull request review thread.",
+      "description": "A GraphQL node ID of a pull request review thread. GitHub returns either the current (PRRT_...) or the legacy global-ID format and asks clients to treat IDs as opaque, so only presence and length are checked.",
       "type": "string",
-      "maxLength": 128,
-      "pattern": "^PRRT_[A-Za-z0-9_-]+$"
+      "minLength": 1,
+      "maxLength": 128
     },
     "Title": {
       "description": "An Issue or pull request title. GitHub caps titles at 256 characters.",

@@ -11,6 +11,17 @@
             "thread_id": "PRRT_kwDOABCDEF4AbCdE"
           }
         }
+      },
+      {
+        "description": "a thread ID in GitHub's legacy global-ID format",
+        "instance": {
+          "op": "review_thread.resolve",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "MDIzOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFkMTIzNDU2Nzg5"
+          }
+        }
       }
     ],
     "invalid": [
