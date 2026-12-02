@@ -1,0 +1,363 @@
+//! Calls to GitHub's REST and GraphQL APIs with the Gateway's write token.
+
+use std::time::Duration;
+
+use github_gateway_protocol::Repository;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use serde_json::{Value, json};
+
+use crate::error::{Outcome, Refusal};
+use crate::token::{Token, TokenFile};
+
+/// How long one call to GitHub may take.
+const CALL_TIMEOUT: Duration = Duration::from_mins(1);
+/// The media type of GitHub's JSON responses.
+const JSON_MEDIA_TYPE: &str = "application/vnd.github+json";
+/// The most characters of GitHub's own error message the Gateway passes on.
+const GITHUB_MESSAGE_MAX_CHARS: usize = 500;
+/// The agent string the Gateway identifies itself with.
+const USER_AGENT: &str = "agent-platform-github-gateway";
+
+/// A client for one GitHub API.
+#[derive(Debug, Clone)]
+pub(crate) struct GithubClient {
+    http: Client,
+    api_url: String,
+    token: TokenFile,
+}
+
+/// How a 404 answer is reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MissingMeans {
+    /// The thing asked about does not exist.
+    NotFound,
+    /// GitHub refused a change, so the status is the answer.
+    Rejected,
+}
+
+/// One call to GitHub.
+struct Call<'a> {
+    method: Method,
+    path: &'a str,
+    query: &'a [(&'a str, &'a str)],
+    accept: &'a str,
+    body: Option<&'a Value>,
+    missing: MissingMeans,
+}
+
+/// GitHub's answer to a call.
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl<'a> Call<'a> {
+    fn read(path: &'a str, query: &'a [(&'a str, &'a str)], accept: &'a str) -> Self {
+        Self {
+            method: Method::GET,
+            path,
+            query,
+            accept,
+            body: None,
+            missing: MissingMeans::NotFound,
+        }
+    }
+
+    fn write(method: Method, path: &'a str, body: Option<&'a Value>) -> Self {
+        Self {
+            method,
+            path,
+            query: &[],
+            accept: JSON_MEDIA_TYPE,
+            body,
+            missing: MissingMeans::Rejected,
+        }
+    }
+}
+
+impl GithubClient {
+    /// A client for the API at `api_url` that authenticates with the token in `token`.
+    pub(crate) fn new(api_url: &str, token: TokenFile) -> Result<Self, reqwest::Error> {
+        let http = Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(CALL_TIMEOUT)
+            .build()?;
+        Ok(Self {
+            http,
+            api_url: api_url.to_owned(),
+            token,
+        })
+    }
+
+    /// The current write token, for the git commands that push with it.
+    pub(crate) async fn token(&self) -> Outcome<Token> {
+        self.token.read().await
+    }
+
+    /// Reads JSON; a missing resource is `not_found`.
+    pub(crate) async fn get(&self, path: &str) -> Outcome<Value> {
+        self.get_with_query(path, &[]).await
+    }
+
+    /// Reads JSON with query parameters; a missing resource is `not_found`.
+    pub(crate) async fn get_with_query(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Outcome<Value> {
+        self.json(Call::read(path, query, JSON_MEDIA_TYPE)).await
+    }
+
+    /// Reads text in the media type `accept`; a missing resource is `not_found`.
+    pub(crate) async fn get_text(&self, path: &str, accept: &str) -> Outcome<String> {
+        self.execute(Call::read(path, &[], accept)).await
+    }
+
+    /// Creates something; GitHub's refusal, including 404, is reported with its status.
+    pub(crate) async fn post(&self, path: &str, body: &Value) -> Outcome<Value> {
+        self.json(Call::write(Method::POST, path, Some(body))).await
+    }
+
+    /// Changes something; GitHub's refusal, including 404, is reported with its status.
+    pub(crate) async fn patch(&self, path: &str, body: &Value) -> Outcome<Value> {
+        self.json(Call::write(Method::PATCH, path, Some(body)))
+            .await
+    }
+
+    /// Removes something; GitHub's refusal, including 404, is reported with its status.
+    pub(crate) async fn delete(&self, path: &str) -> Outcome<Value> {
+        self.json(Call::write(Method::DELETE, path, None)).await
+    }
+
+    /// Runs a GraphQL query or mutation and returns its `data`.
+    pub(crate) async fn graphql(&self, query: &str, variables: &Value) -> Outcome<Value> {
+        let body = json!({ "query": query, "variables": variables });
+        let reply = self
+            .json(Call::write(Method::POST, "/graphql", Some(&body)))
+            .await?;
+        graphql_data(&reply)
+    }
+
+    async fn json(&self, call: Call<'_>) -> Outcome<Value> {
+        parse_json(&self.execute(call).await?)
+    }
+
+    async fn execute(&self, call: Call<'_>) -> Outcome<String> {
+        let token = self.token.read().await?;
+        let response = self
+            .request_for(&call, &token)
+            .send()
+            .await
+            .map_err(|_| Refusal::unavailable("GitHub could not be reached"))?;
+        outcome_of(Reply::read(response).await?, call.missing)
+    }
+
+    /// The HTTP request for a call.
+    fn request_for(&self, call: &Call<'_>, token: &Token) -> RequestBuilder {
+        let request = self
+            .http
+            .request(
+                call.method.clone(),
+                format!("{}{}", self.api_url, call.path),
+            )
+            .query(call.query)
+            .header(ACCEPT, call.accept)
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header(AUTHORIZATION, format!("Bearer {}", token.reveal()));
+        match call.body {
+            Some(body) => request.json(body),
+            None => request,
+        }
+    }
+}
+
+impl Reply {
+    async fn read(response: reqwest::Response) -> Outcome<Self> {
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .text()
+            .await
+            .map_err(|_| Refusal::unavailable("GitHub's answer could not be read"))?;
+        Ok(Self {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+/// The path of a repository's API resource: `/repos/{owner}/{name}{tail}`.
+pub(crate) fn repo_path(repository: &Repository, tail: &str) -> String {
+    format!("/repos/{}{tail}", repository.as_str())
+}
+
+/// Encodes one path segment, such as a label name, so `/` and `?` stay inside it.
+pub(crate) fn encode_segment(segment: &str) -> String {
+    utf8_percent_encode(segment, NON_ALPHANUMERIC).to_string()
+}
+
+/// The body of a successful answer, or the refusal for an unsuccessful one.
+fn outcome_of(reply: Reply, missing: MissingMeans) -> Outcome<String> {
+    if reply.status.is_success() {
+        Ok(reply.body)
+    } else {
+        Err(refusal_for(&reply, missing))
+    }
+}
+
+/// Parses a response body; an empty body is `null`.
+fn parse_json(text: &str) -> Outcome<Value> {
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(text)
+        .map_err(|_| Refusal::unavailable("GitHub answered with something that is not JSON"))
+}
+
+/// The `data` of a GraphQL answer, or why there is none.
+fn graphql_data(reply: &Value) -> Outcome<Value> {
+    let errors = reply
+        .get("errors")
+        .and_then(Value::as_array)
+        .filter(|errors| !errors.is_empty());
+    match errors {
+        Some(errors) => Err(graphql_refusal(errors)),
+        None => reply
+            .get("data")
+            .cloned()
+            .ok_or_else(|| Refusal::unavailable("GitHub's GraphQL answer has no data")),
+    }
+}
+
+/// The refusal for GraphQL errors: `not_found` when GitHub says a node is missing.
+fn graphql_refusal(errors: &[Value]) -> Refusal {
+    let message = errors
+        .iter()
+        .filter_map(|error| error.get("message").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let is_missing = errors
+        .iter()
+        .any(|error| error.get("type").and_then(Value::as_str) == Some("NOT_FOUND"));
+    if is_missing {
+        Refusal::not_found(clip(&message))
+    } else {
+        Refusal::github_rejected(StatusCode::OK.as_u16(), clip(&message))
+    }
+}
+
+/// The refusal for an unsuccessful answer.
+fn refusal_for(reply: &Reply, missing: MissingMeans) -> Refusal {
+    let message = clip(&github_message(&reply.body));
+    if reply.status == StatusCode::NOT_FOUND && missing == MissingMeans::NotFound {
+        Refusal::not_found(message)
+    } else if is_rate_limited(reply) || reply.status.is_server_error() {
+        Refusal::unavailable(format!("GitHub answered {}: {message}", reply.status))
+    } else {
+        Refusal::github_rejected(reply.status.as_u16(), message)
+    }
+}
+
+/// Whether GitHub is rate limiting the Gateway.
+fn is_rate_limited(reply: &Reply) -> bool {
+    let exhausted = reply
+        .headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|remaining| remaining == "0");
+    reply.status == StatusCode::TOO_MANY_REQUESTS
+        || (reply.status == StatusCode::FORBIDDEN && exhausted)
+}
+
+/// The `message` GitHub put in an error body, or the body itself.
+fn github_message(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| value.get("message")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| body.to_owned())
+}
+
+/// Cuts a message from GitHub to a length worth passing on.
+fn clip(message: &str) -> String {
+    message.chars().take(GITHUB_MESSAGE_MAX_CHARS).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use github_gateway_protocol::{ErrorCause, ErrorCode};
+    use reqwest::header::{HeaderName, HeaderValue};
+
+    use super::*;
+
+    fn header(name: &'static str, value: &'static str) -> (HeaderName, HeaderValue) {
+        (
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        )
+    }
+
+    fn reply(status: u16, headers: &[(&'static str, &'static str)]) -> Reply {
+        Reply {
+            status: StatusCode::from_u16(status).unwrap(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| header(name, value))
+                .collect(),
+            body: r#"{"message":"m"}"#.to_owned(),
+        }
+    }
+
+    fn cause(status: u16, missing: MissingMeans) -> ErrorCause {
+        refusal_for(&reply(status, &[]), missing).cause()
+    }
+
+    fn rejected_with(cause: ErrorCause, status: u16) -> bool {
+        matches!(cause, ErrorCause::GithubRejected(found) if found.get() == status)
+    }
+
+    #[test]
+    fn a_missing_resource_is_not_found_when_reading_and_rejected_when_changing() {
+        assert_eq!(
+            cause(404, MissingMeans::NotFound),
+            ErrorCause::Gateway(ErrorCode::NotFound)
+        );
+        assert!(rejected_with(cause(404, MissingMeans::Rejected), 404));
+    }
+
+    #[test]
+    fn client_errors_are_rejections_and_server_errors_are_unavailability() {
+        let unavailable = ErrorCause::Gateway(ErrorCode::GithubUnavailable);
+
+        assert!(rejected_with(cause(422, MissingMeans::Rejected), 422));
+        assert_eq!(cause(502, MissingMeans::Rejected), unavailable);
+        assert_eq!(cause(429, MissingMeans::Rejected), unavailable);
+    }
+
+    #[test]
+    fn a_forbidden_answer_with_no_rate_limit_left_is_unavailability() {
+        let limited = reply(403, &[("x-ratelimit-remaining", "0")]);
+
+        assert_eq!(
+            refusal_for(&limited, MissingMeans::Rejected).cause(),
+            ErrorCause::Gateway(ErrorCode::GithubUnavailable)
+        );
+        assert!(rejected_with(cause(403, MissingMeans::Rejected), 403));
+    }
+
+    #[test]
+    fn graphql_errors_are_not_found_only_for_a_missing_node() {
+        let missing = graphql_refusal(&[json!({"type": "NOT_FOUND", "message": "gone"})]);
+        let other = graphql_refusal(&[json!({"type": "FORBIDDEN", "message": "no"})]);
+
+        assert_eq!(missing.cause(), ErrorCause::Gateway(ErrorCode::NotFound));
+        assert!(matches!(other.cause(), ErrorCause::GithubRejected(_)));
+    }
+
+    #[test]
+    fn path_segments_keep_slashes_inside_them() {
+        assert_eq!(encode_segment("feat/a b"), "feat%2Fa%20b");
+    }
+}

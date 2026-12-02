@@ -1,0 +1,85 @@
+# github-gateway
+
+The GitHub Gateway: a resident process that alone holds the GitHub write token and carries out the
+closed list of operations of [`github-gateway-protocol`](../github-gateway-protocol/README.md). It
+is the first Capability / Effect Gateway of agent-platform
+([furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)).
+
+The library holds the Gateway core, `Gateway::handle`, which turns the bytes of a request into the
+bytes of a response and knows nothing about how they travel. `serve_stream` frames it over any byte
+stream, and `serve` over a Unix domain socket. The `github-gateway` binary is that socket server.
+Request handling, policy checks, secret scanning, bundle push and fetch, the GitHub client, and the
+audit log do not depend on the socket or on launchd, so the core moves to the management VM
+([furedea/agent-config#181](https://github.com/furedea/agent-config/issues/181)) unchanged.
+
+## Running
+
+```sh
+github-gateway --config /path/to/gateway.json
+```
+
+```json
+{
+  "socket_path": "/var/run/agent-gh-gateway/sock",
+  "gateway": {
+    "token_path": "/var/lib/agent-gh-gateway/token",
+    "state_dir": "/var/lib/agent-gh-gateway/state",
+    "mirrors_dir": "/var/lib/agent-gh-gateway/mirrors",
+    "audit_log_path": "/var/lib/agent-gh-gateway/audit.jsonl",
+    "trusted_owners": ["furedea"],
+    "app_login": "furedea-agent[bot]",
+    "github_api_url": "https://api.github.com",
+    "git_remote_template": "https://github.com/{repository}.git",
+    "max_payload_bytes": 33554432
+  }
+}
+```
+
+`git_remote_template` takes `{repository}` (`owner/name`), `{owner}`, and `{name}`, and
+`github_api_url` is the REST and GraphQL base, so the Gateway runs against a fake GitHub and local
+bare repositories in tests. The token file is read again for every request, so a token that the
+launcher rotates takes effect without a restart. The token is never logged and never on a command
+line.
+
+## Wire format
+
+One request and one response per connection, each a single line of JSON (NDJSON). The Gateway
+reads at most `max_payload_bytes` plus one line terminator and refuses a longer request with
+`payload_too_large` before it parses anything. Everything after parsing is a protocol type, so an
+unknown op or field is `invalid_request`.
+
+## How the checks that need state work
+
+- **Trusted owners.** A repository whose owner is not in `trusted_owners` is refused before any
+  call.
+- **Push.** The Gateway never reads an agent worktree. The bundle is imported into the Gateway's
+  own bare mirror (`mirrors_dir/<owner>/<name>.git`). Every `git` command clears the environment,
+  ignores system and global configuration, disables hooks and credential helpers, allows only the
+  `https` and `file` transports, and indexes the pack with `--strict` object checks. The
+  credential travels as an `http.<url>.extraHeader` in the environment, scoped to the remote's
+  URL. The push uses `--force-with-lease` with the lease the agent sent.
+- **"The App was last to push this branch."** Commits agents make carry the owner as author and
+  committer, so commit metadata cannot show who pushed. The Gateway keeps a ledger
+  (`state_dir/push_ledger.jsonl`) of the commit it last pushed to each branch. A branch is the
+  App's when the ledger holds its current tip. Otherwise the newest push event of
+  `GET /repos/{r}/activity?ref={branch}&activity_type=push` must be by `app_login` and end at the
+  tip. Anything else, an unavailable activity record included, refuses the request. GitHub reports
+  a force push and the creation of a branch as other activity types, so after the ledger is lost
+  such a branch is refused until the Gateway pushes it again.
+- **Secrets.** Titles, bodies, and replies are scanned, and so is every commit message and file
+  that a push adds beyond what the remote already holds. The patterns are in
+  [`src/secrets.rs`](src/secrets.rs); a refusal names the field or file and the kind of secret,
+  never the value.
+- **Audit log.** One JSON line per request, carried out or refused: `timestamp` (RFC 3339 UTC),
+  `caller_uid` and `caller_pid` (from the socket's peer credentials; `null` where the transport
+  cannot tell), `op`, `repository`, `target` (`ref`, `refs`, `number`, `comment_id`, `thread_id`,
+  or `run_id`), `payload_digest` (SHA-256 of the received bytes), `outcome` (`ok` or the error
+  code), and `github_status` when GitHub refused. It holds no token, bundle, or request text.
+
+## Tests
+
+`tests/gateway/` is the executable specification. Each test starts a Gateway against a fake GitHub
+HTTP server and local bare repositories, so nothing touches the network. `git` has to be on `PATH`.
+The test that connects to a real Unix domain socket is skipped where the environment forbids
+creating sockets, such as an agent's sandbox; the framing tests run over an in-memory stream
+everywhere.

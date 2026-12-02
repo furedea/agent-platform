@@ -1,0 +1,77 @@
+//! The `github-gateway` process: serves the Gateway on a Unix domain socket.
+
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use github_gateway::{Gateway, ServiceConfig, serve};
+use tokio::net::UnixListener;
+use tokio::signal::unix::{SignalKind, signal};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    exit_code_of(run().await)
+}
+
+fn exit_code_of(result: Result<(), String>) -> ExitCode {
+    result.map_or_else(|message| report(&message), |()| ExitCode::SUCCESS)
+}
+
+fn report(message: &str) -> ExitCode {
+    eprintln!("github-gateway: {message}");
+    ExitCode::FAILURE
+}
+
+async fn run() -> Result<(), String> {
+    let config_path = config_path_from_arguments()?;
+    let config = ServiceConfig::load(&config_path).map_err(|error| error.to_string())?;
+    let gateway = Gateway::new(&config.gateway).map_err(|error| error.to_string())?;
+    let listener = bind(&config.socket_path)?;
+    let result = serve_until_stopped(listener, gateway).await;
+    // The socket file is recreated at the next start, so a failure to remove it is harmless.
+    let _ = std::fs::remove_file(&config.socket_path);
+    result
+}
+
+/// Serves until the listener fails or the process is told to stop.
+async fn serve_until_stopped(listener: UnixListener, gateway: Gateway) -> Result<(), String> {
+    let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
+    tokio::select! {
+        served = serve(listener, Arc::new(gateway)) => served.map_err(|error| error.to_string()),
+        _ = terminate.recv() => Ok(()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    }
+}
+
+/// The configuration path given as `--config <path>`.
+fn config_path_from_arguments() -> Result<PathBuf, String> {
+    let mut arguments = std::env::args().skip(1);
+    match (
+        arguments.next().as_deref(),
+        arguments.next(),
+        arguments.next(),
+    ) {
+        (Some("--config"), Some(path), None) => Ok(PathBuf::from(path)),
+        _ => Err("usage: github-gateway --config <path>".to_owned()),
+    }
+}
+
+/// Listens on `path`, replacing a socket a previous run left behind but nothing else.
+fn bind(path: &Path) -> Result<UnixListener, String> {
+    remove_stale_socket(path)?;
+    UnixListener::bind(path)
+        .map_err(|error| format!("cannot listen on {}: {error}", path.display()))
+}
+
+/// Removes a socket file left by a previous run, and refuses to remove any other kind of file.
+fn remove_stale_socket(path: &Path) -> Result<(), String> {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    if metadata.file_type().is_socket() {
+        std::fs::remove_file(path).map_err(|error| error.to_string())
+    } else {
+        Err(format!("{} exists and is not a socket", path.display()))
+    }
+}
