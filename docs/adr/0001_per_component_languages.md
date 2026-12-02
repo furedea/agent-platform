@@ -46,6 +46,5 @@ Rust.
 - Good, because the credential-holding processes have no Node.js runtime or npm dependency tree in
     their trust boundary.
 - Good, because the Control Plane uses a mature transactional queue instead of building one.
-- Bad, because the repository has two toolchains, and types shared across components need a
-    language-neutral source; [ADR-0002](0002_schema_first_repository_layout.md) makes JSON Schema
-    that source.
+- Bad, because the repository has two toolchains, and types shared across components must cross
+    the language split; [ADR-0002](0002_repository_layout_and_protocol_types.md) decides how.

@@ -15,17 +15,17 @@ so agents never see the token and cannot merge, approve, or relay arbitrary API 
 
 The logical components of #181 §3. A box is a responsibility, not necessarily a service.
 
-| Component                   | Responsibility                                                                                      | Status                                                        |
-| --------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Interface                   | Accept authenticated requests, instructions, approvals, and cancellations; show job state           | Not started                                                   |
-| Control Plane               | Hold goals and grants; coordinate execution, waiting, recovery, verification, and promotion         | Not started                                                   |
-| Durable State               | The source of truth for jobs, executions, grants, operation intents, artifacts, and approvals       | Not started                                                   |
-| Agent Runtime adapters      | Drive agent harnesses (model calls, context, tool use) through a fixed protocol profile             | Not started                                                   |
-| Isolated Execution          | Run generated or fetched code in constrained environments                                           | Not started                                                   |
-| Capability / Effect Gateway | Check principal, resource, account, payload, revocation, and budget; perform only permitted effects | GitHub Gateway: schema only ([schema/github](schema/github/)) |
-| Verification                | Verify fixed candidates against trusted criteria with independent observation                       | Not started                                                   |
-| Promotion Policy            | Decide whether a verified candidate may be promoted to a shared target                              | Not started                                                   |
-| Knowledge                   | Keep sources and grounded claims, with adoption, correction, and expiry                             | Not started                                                   |
+| Component                   | Responsibility                                                                                      | Status                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Interface                   | Accept authenticated requests, instructions, approvals, and cancellations; show job state           | Not started                                                                    |
+| Control Plane               | Hold goals and grants; coordinate execution, waiting, recovery, verification, and promotion         | Not started                                                                    |
+| Durable State               | The source of truth for jobs, executions, grants, operation intents, artifacts, and approvals       | Not started                                                                    |
+| Agent Runtime adapters      | Drive agent harnesses (model calls, context, tool use) through a fixed protocol profile             | Not started                                                                    |
+| Isolated Execution          | Run generated or fetched code in constrained environments                                           | Not started                                                                    |
+| Capability / Effect Gateway | Check principal, resource, account, payload, revocation, and budget; perform only permitted effects | GitHub Gateway: protocol types only ([crate](crates/github-gateway-protocol/)) |
+| Verification                | Verify fixed candidates against trusted criteria with independent observation                       | Not started                                                                    |
+| Promotion Policy            | Decide whether a verified candidate may be promoted to a shared target                              | Not started                                                                    |
+| Knowledge                   | Keep sources and grounded claims, with adoption, correction, and expiry                             | Not started                                                                    |
 
 The deployment of these components (management VM, storage, backups) also lives here.
 
@@ -33,7 +33,7 @@ The deployment of these components (management VM, storage, backups) also lives 
 
 In:
 
-- The components above, their protocols (`schema/`), and their deployment (`deploy/`).
+- The components above, their protocols, and their deployment (`deploy/`).
 
 Out:
 
@@ -45,15 +45,14 @@ Out:
 
 | Path                | Contents                                                                   |
 | ------------------- | -------------------------------------------------------------------------- |
-| `schema/`           | JSON Schemas, the source of truth for types shared across components       |
-| `crates/`           | Rust crates (Gateway, `gh-gw`, protocol types)                             |
+| `crates/`           | Rust crates (Gateway, `gh-gw`, and the protocol types they share)          |
 | `packages/`, `web/` | TypeScript packages (Control Plane) and the browser UI, added when started |
 | `deploy/`           | Deployment configuration, added when the first component is deployed       |
 | `docs/adr/`         | Architecture decision records                                              |
 
 Why each component uses its language is in [ADR-0001](docs/adr/0001_per_component_languages.md);
-the layout and how types are obtained from the schemas are in
-[ADR-0002](docs/adr/0002_schema_first_repository_layout.md).
+the layout and why protocol types are written in Rust are in
+[ADR-0002](docs/adr/0002_repository_layout_and_protocol_types.md).
 
 ## Development
 
@@ -62,7 +61,7 @@ nix develop
 cargo test
 ```
 
-CI runs clippy, rustfmt, tests (including the schema examples), cargo-deny, and cargo-machete.
+CI runs clippy, rustfmt, tests (including the protocol examples), cargo-deny, and cargo-machete.
 
 ## License
 
