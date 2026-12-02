@@ -1545,10 +1545,10 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\\[bot\\])?$"
     },
     "Repository": {
-      "description": "A repository in owner/name form. The owner follows GitHub's account name rules (alphanumerics and single inner hyphens); the name excludes '.' and '..'.",
+      "description": "A repository in owner/name form. The owner is a GitHub account login (alphanumerics and hyphens, not starting with a hyphen; older accounts may end in a hyphen or contain consecutive hyphens); the name excludes '.' and '..'.",
       "type": "string",
       "maxLength": 140,
-      "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\\.\\.[A-Za-z0-9._-]{1,98})$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\\.\\.[A-Za-z0-9._-]{1,98})$"
     },
     "BranchName": {
       "description": "A branch name (without refs/heads/) that git check-ref-format --branch accepts: no ASCII control characters, space, ~ ^ : ? * [ or backslash; no empty component, no component starting with . or ending with .lock; no .., no @{; not starting with -; not ending with . or /; not @ or HEAD. Names agents write are further restricted by AgentBranchName.",

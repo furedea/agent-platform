@@ -11,6 +11,17 @@
             "body": "## Plan"
           }
         }
+      },
+      {
+        "description": "a repository whose legacy owner login ends in or doubles a hyphen",
+        "instance": {
+          "op": "issue.comment",
+          "params": {
+            "repository": "old--name-/notes",
+            "number": 2,
+            "body": "## Plan"
+          }
+        }
       }
     ],
     "invalid": [
