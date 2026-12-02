@@ -8,6 +8,8 @@ use crate::text::{BoundedText, TextLengthError};
 
 /// The longest review thread node ID the Gateway accepts.
 const REVIEW_THREAD_ID_MAX: usize = 128;
+/// The symbols RFC 3986 allows unescaped in a URI.
+const URI_SYMBOLS: &[u8] = b"-._~:/?#[]@!$&'()*+,;=";
 /// The layout of a UTC timestamp, `YYYY-MM-DDTHH:MM:SSZ`, with `9` for a digit.
 const TIMESTAMP_LAYOUT: &[u8; 20] = b"9999-99-99T99:99:99Z";
 
@@ -32,7 +34,8 @@ pub struct ReviewThreadId(BoundedText<REVIEW_THREAD_ID_MAX>);
 #[serde(try_from = "String")]
 pub struct Url(String);
 
-/// A UTC timestamp in the form GitHub reports, `YYYY-MM-DDTHH:MM:SSZ`.
+/// A UTC timestamp in the form GitHub reports, `YYYY-MM-DDTHH:MM:SSZ`, naming a real date and
+/// time of day.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct Timestamp(String);
@@ -132,16 +135,30 @@ fn check_https_url(value: &str) -> Result<(), UrlError> {
     }
 }
 
-/// `https://` followed by an authority with a host name, and no whitespace or control characters.
+/// `https://` followed by an authority with a host name, in URI syntax.
 fn is_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    is_authority(authority)
-        && !rest
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
+    is_authority(authority) && is_uri_text(rest)
+}
+
+/// Text of the characters RFC 3986 allows in a URI, with `%` only before two hex digits.
+fn is_uri_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).all(|index| is_uri_byte_at(bytes, index))
+}
+
+/// Whether the byte at `index` is a URI character, or `%` starting a percent escape.
+fn is_uri_byte_at(bytes: &[u8], index: usize) -> bool {
+    match bytes.get(index) {
+        Some(b'%') => bytes
+            .get(index + 1..index + 3)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
+        Some(&byte) => byte.is_ascii_alphanumeric() || URI_SYMBOLS.contains(&byte),
+        None => false,
+    }
 }
 
 /// `[userinfo@]host[:port]` with a host of ASCII letters, digits, `.`, and `-`, and a numeric
@@ -178,13 +195,44 @@ fn check_timestamp(value: &str) -> Result<(), TimestampError> {
     }
 }
 
-/// `YYYY-MM-DDTHH:MM:SSZ`.
+/// `YYYY-MM-DDTHH:MM:SSZ` naming a real date and a time of day.
 fn is_timestamp(timestamp: &str) -> bool {
-    timestamp.len() == TIMESTAMP_LAYOUT.len()
+    let fits = timestamp.len() == TIMESTAMP_LAYOUT.len()
         && timestamp
             .bytes()
             .zip(TIMESTAMP_LAYOUT)
-            .all(|(byte, &expected)| fits_layout(byte, expected))
+            .all(|(byte, &expected)| fits_layout(byte, expected));
+    fits && is_calendar_time(timestamp)
+}
+
+/// Whether a timestamp in [`TIMESTAMP_LAYOUT`] names a real date and a time of day.
+fn is_calendar_time(timestamp: &str) -> bool {
+    let field = |range| {
+        timestamp
+            .get(range)
+            .and_then(|digits: &str| digits.parse::<u32>().ok())
+    };
+    let (Some(year), Some(month), Some(day)) = (field(0..4), field(5..7), field(8..10)) else {
+        return false;
+    };
+    let (Some(hour), Some(minute), Some(second)) = (field(11..13), field(14..16), field(17..19))
+    else {
+        return false;
+    };
+    (1..=days_in_month(year, month)).contains(&day) && hour < 24 && minute < 60 && second < 60
+}
+
+/// The number of days in `month` of `year`, or 0 for a month outside 1 to 12.
+fn days_in_month(year: u32, month: u32) -> u32 {
+    let is_leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 /// Whether `byte` fits one position of [`TIMESTAMP_LAYOUT`]: any digit for `9`, else itself.

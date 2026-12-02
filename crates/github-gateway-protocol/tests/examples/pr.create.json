@@ -275,6 +275,28 @@
             "url": "https://user@/x"
           }
         }
+      },
+      {
+        "description": "a URL with an invalid percent escape",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/%zz"
+          }
+        }
+      },
+      {
+        "description": "a URL with a character URIs forbid",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/<x>"
+          }
+        }
       }
     ]
   }
