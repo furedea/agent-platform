@@ -51,10 +51,12 @@ them with the `Error` codes other than `invalid_request`.
 | Total payload size                                                                                         |        |   ✓ `payload_too_large`    |
 | No secrets in bodies or pushed files                                                                       |        |    ✓ `secret_detected`     |
 | Edited comment or pull request, a thread's pull request, or a rerun run belongs to the App                 |        |    ✓ `not_app_authored`    |
+| An `issue.edit` target is an Issue; a pull request number is edited only through `pr.edit`                 |        |       ✓ `not_found`        |
+| A review thread belongs to pull request `number`                                                           |        |       ✓ `not_found`        |
 | Number, comment, thread, or run exists                                                                     |        |       ✓ `not_found`        |
 
-`issue.edit`, `issue.comment`, and `pr.comment` may target any Issue or pull request in a trusted
-repository, because lanes update and answer Issues and pull requests the owner opened.
+`issue.edit` may target any Issue, and `issue.comment` and `pr.comment` any Issue or pull request,
+in a trusted repository, because lanes update and answer Issues and pull requests the owner opened.
 
 GitHub itself still enforces rulesets, App permissions, and workflow-file protection; the Gateway
 does not repeat those (#291 §1).
