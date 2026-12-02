@@ -9,7 +9,9 @@ operation list is the one decided in
 
 The Gateway parses a raw request into `Request` once, at its boundary. Parsing applies every check
 that needs only the request itself, so code past the boundary holds constrained values (`Repository`,
-`BranchName`, `ObjectId`, bounded `Title` and `Body`, …) and never re-validates them.
+`BranchName`, `ObjectId`, bounded `Title` and `Body`, …) and never re-validates them. A `Response`
+is built by the Gateway from GitHub's data, so values GitHub reports (URLs, timestamps, logins,
+branch names of runs) stay strings there.
 
 ## Operations
 
@@ -44,7 +46,7 @@ the `ErrorCode`s other than `invalid_request`.
 | Op is one of the list above; no unknown fields                                                             |      ✓       |                            |
 | Repository in `owner/name` form                                                                            |      ✓       |                            |
 | Repository is in the trusted owners                                                                        |              | ✓ `repository_not_allowed` |
-| Branch name follows `git check-ref-format --branch`, so never `HEAD`, an option, or a refspec              |      ✓       |                            |
+| Branch name follows `git check-ref-format --branch`, so never `HEAD`, an option, or a (forced) refspec     |      ✓       |                            |
 | Pushed or PR head branch is `<type>/<kebab-subject>`, so never `main` or a tag                             |      ✓       |                            |
 | Branch is not the default branch and has no ruleset forbidding the push                                    |              |    ✓ `ref_not_allowed`     |
 | An existing branch was last pushed by the App, so a lease cannot overwrite a branch the agent does not own |              |    ✓ `ref_not_allowed`     |

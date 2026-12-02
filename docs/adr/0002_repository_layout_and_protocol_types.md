@@ -47,7 +47,11 @@ several pull requests. `packages/`, `web/`, and `deploy/` are created with their
 
 Chosen protocol types: "Hand-written Rust types with validating newtypes"
 (`crates/github-gateway-protocol`), because they parse a raw request once, at the boundary, into
-constrained types, and every rule then lives in one place that diffs and rust-analyzer show.
+constrained types, and every rule then lives in one place that diffs and rust-analyzer show. The
+strict rules are for `Request`, the untrusted input. A `Response` is built by the Gateway from
+GitHub's data and read by `gh-gw`, so values GitHub reports (URLs, timestamps, logins, branch names
+of runs) stay strings: hand-written grammars for them would only risk rejecting real GitHub data
+and grow what reviewers read.
 
 The schema-first options were built and measured first. With typify 0.10.2, deserializing into the
 generated types rejected `pattern`, `minLength` / `maxLength`, `minimum`, unknown properties, and

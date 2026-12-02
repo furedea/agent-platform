@@ -10,7 +10,7 @@ mod request;
 mod response;
 mod text;
 
-pub use account::{Login, LoginError, Repository, RepositoryError};
+pub use account::{Repository, RepositoryError};
 pub use error_response::{
     ErrorCause, ErrorCode, ErrorFieldsError, ErrorResponse, HttpStatus, HttpStatusError,
 };
@@ -18,9 +18,7 @@ pub use git::{
     AgentBranchName, AgentBranchNameError, BranchName, BranchNameError, Bundle, BundleError,
     ObjectId, ObjectIdError,
 };
-pub use github::{
-    DatabaseId, IssueNumber, ReviewThreadId, Timestamp, TimestampError, Url, UrlError,
-};
+pub use github::{DatabaseId, IssueNumber, ReviewThreadId};
 pub use list::{UniqueList, UniqueListError};
 pub use request::{
     CommentEditParams, GitPushParams, IssueChanges, IssueChangesError, IssueChangesFields,

@@ -1,12 +1,15 @@
 //! What the Gateway returns for a request it carried out.
+//!
+//! The Gateway builds responses from GitHub's data, and `gh-gw` reads them. Values GitHub reports
+//! (URLs, timestamps, logins, branch names of runs) stay strings, so a response never fails over a
+//! form GitHub chose; identifiers the agent sends back in a request keep their request types.
 
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 
-use crate::account::Login;
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
-use crate::github::{DatabaseId, IssueNumber, ReviewThreadId, Timestamp, Url};
+use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
 use crate::list::first_repeat;
 use crate::text::NonEmptyText;
 
@@ -88,7 +91,7 @@ pub struct PullRequestRef {
     /// Its number.
     pub number: IssueNumber,
     /// Its page.
-    pub url: Url,
+    pub url: String,
 }
 
 /// An Issue.
@@ -98,7 +101,7 @@ pub struct IssueRef {
     /// Its number.
     pub number: IssueNumber,
     /// Its page.
-    pub url: Url,
+    pub url: String,
 }
 
 /// A comment or review comment.
@@ -108,7 +111,7 @@ pub struct CommentRef {
     /// Its database ID.
     pub comment_id: DatabaseId,
     /// Its location.
-    pub url: Url,
+    pub url: String,
 }
 
 /// Result of `review_thread.resolve`.
@@ -215,7 +218,7 @@ pub struct Review {
         deserialize_with = "crate::optional::present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub author: Option<Login>,
+    pub author: Option<String>,
     /// Its state.
     pub state: ReviewState,
     /// Its summary, possibly empty.
@@ -226,7 +229,7 @@ pub struct Review {
         deserialize_with = "crate::optional::present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub submitted_at: Option<Timestamp>,
+    pub submitted_at: Option<String>,
 }
 
 /// The state of a pull request review, as GitHub reports it.
@@ -259,7 +262,7 @@ pub struct ReviewComment {
         deserialize_with = "crate::optional::present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub author: Option<Login>,
+    pub author: Option<String>,
     /// The file it is on.
     pub path: NonEmptyText,
     /// The line it is on; absent when the comment is outdated or on the whole file.
@@ -272,7 +275,7 @@ pub struct ReviewComment {
     /// Its text.
     pub body: String,
     /// When it was written.
-    pub created_at: Timestamp,
+    pub created_at: String,
 }
 
 /// A check run on the head commit of a pull request.
@@ -296,7 +299,7 @@ pub struct Check {
         deserialize_with = "crate::optional::present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub url: Option<Url>,
+    pub url: Option<String>,
 }
 
 /// Result of `run.list`.
@@ -331,7 +334,7 @@ pub struct Run {
         deserialize_with = "crate::optional::present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub head_branch: Option<BranchName>,
+    pub head_branch: Option<String>,
     /// The commit it ran on.
     pub head_oid: ObjectId,
     /// The event that triggered it.
@@ -346,9 +349,9 @@ pub struct Run {
     )]
     pub conclusion: Option<RunConclusion>,
     /// Its page.
-    pub url: Url,
+    pub url: String,
     /// When it was created.
-    pub created_at: Timestamp,
+    pub created_at: String,
 }
 
 /// A job of a workflow run.
