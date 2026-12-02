@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 
-use crate::text::BoundedText;
+use crate::text::{BoundedText, TextLengthError};
 
 /// The longest review thread node ID the Gateway accepts.
 const REVIEW_THREAD_ID_MAX: usize = 128;
@@ -55,6 +55,12 @@ impl IssueNumber {
     }
 }
 
+impl From<NonZeroU64> for IssueNumber {
+    fn from(number: NonZeroU64) -> Self {
+        Self(number)
+    }
+}
+
 impl DatabaseId {
     /// The ID.
     #[must_use]
@@ -63,11 +69,25 @@ impl DatabaseId {
     }
 }
 
+impl From<NonZeroU64> for DatabaseId {
+    fn from(id: NonZeroU64) -> Self {
+        Self(id)
+    }
+}
+
 impl ReviewThreadId {
     /// The node ID.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+}
+
+impl TryFrom<String> for ReviewThreadId {
+    type Error = TextLengthError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        BoundedText::try_from(value).map(Self)
     }
 }
 
@@ -146,5 +166,34 @@ fn fits_layout(byte: u8, expected: u8) -> bool {
     match expected {
         b'9' => byte.is_ascii_digit(),
         literal => byte == literal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use super::*;
+
+    #[test]
+    fn numeric_ids_are_built_from_non_zero_numbers() {
+        let number = NonZeroU64::MIN;
+
+        assert_eq!(IssueNumber::from(number).get(), number);
+        assert_eq!(DatabaseId::from(number).get(), number);
+    }
+
+    #[test]
+    fn review_thread_ids_are_built_from_non_empty_strings_of_at_most_128_characters() {
+        let longest = "x".repeat(REVIEW_THREAD_ID_MAX);
+
+        assert_eq!(
+            ReviewThreadId::try_from(longest.clone())
+                .map(|id| id.as_str().to_owned())
+                .ok(),
+            Some(longest)
+        );
+        assert!(ReviewThreadId::try_from(String::new()).is_err());
+        assert!(ReviewThreadId::try_from("x".repeat(REVIEW_THREAD_ID_MAX + 1)).is_err());
     }
 }
