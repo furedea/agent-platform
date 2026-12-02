@@ -11,6 +11,9 @@ The first component built here is the GitHub Gateway
 process that alone holds the GitHub write credential and exposes a closed list of typed operations,
 so agents never see the token and cannot merge, approve, or relay arbitrary API calls.
 
+Why the platform and the Gateway are shaped this way, what is built, and what is only planned are
+in [docs/DESIGN.md](docs/DESIGN.md).
+
 ## Components
 
 The logical components of #181 §3. A box is a responsibility, not necessarily a service.

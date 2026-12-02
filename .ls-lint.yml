@@ -1,7 +1,7 @@
 ls:
   .dir: regex:\.?[a-z0-9]+(-[a-z0-9]+)*
   <<: &files
-    .md: regex:[a-z0-9]*([._][a-z0-9]+)* | regex:(README|CONTRIBUTING|CHANGELOG|AGENTS|CLAUDE|SKILL)
+    .md: regex:[a-z0-9]*([._][a-z0-9]+)* | regex:(README|CONTRIBUTING|CHANGELOG|AGENTS|CLAUDE|SKILL|DESIGN)
     .toml: regex:[a-z0-9]*([._][a-z0-9]+)* | regex:Cargo
     .lock: regex:[a-z0-9]*([._][a-z0-9]+)* | regex:Cargo
     .*: regex:[a-z0-9]*([._][a-z0-9]+)*
