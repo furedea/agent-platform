@@ -1,0 +1,1660 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/furedea/agent-platform/schema/github/gateway.schema.json",
+  "description": "The GitHub Gateway protocol. $defs/Request is what an agent may send, $defs/Response is a successful result, and $defs/Error is a refusal. The op list is closed: merge, auto-merge, review approval or change requests, tag or branch deletion, release, repository settings, gists, and arbitrary REST or GraphQL relay have no representation.",
+  "$defs": {
+    "Request": {
+      "description": "One request to the GitHub Gateway. Each variant pairs a constant op with a closed params object.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/GitPush"
+        },
+        {
+          "$ref": "#/$defs/PrCreate"
+        },
+        {
+          "$ref": "#/$defs/PrEdit"
+        },
+        {
+          "$ref": "#/$defs/PrComment"
+        },
+        {
+          "$ref": "#/$defs/IssueComment"
+        },
+        {
+          "$ref": "#/$defs/CommentEdit"
+        },
+        {
+          "$ref": "#/$defs/IssueCreate"
+        },
+        {
+          "$ref": "#/$defs/IssueEdit"
+        },
+        {
+          "$ref": "#/$defs/ReviewThreadReply"
+        },
+        {
+          "$ref": "#/$defs/ReviewThreadResolve"
+        },
+        {
+          "$ref": "#/$defs/PrRead"
+        },
+        {
+          "$ref": "#/$defs/RunList"
+        },
+        {
+          "$ref": "#/$defs/RunView"
+        },
+        {
+          "$ref": "#/$defs/RunLogs"
+        },
+        {
+          "$ref": "#/$defs/RunRerunFailed"
+        },
+        {
+          "$ref": "#/$defs/RepoFetch"
+        }
+      ]
+    },
+    "GitPush": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "git.push"
+        },
+        "params": {
+          "$ref": "#/$defs/GitPushParams"
+        }
+      }
+    },
+    "GitPushParams": {
+      "description": "Push the branch tip carried in a git bundle. Only agent branches under refs/heads/ can be named, and the lease is mandatory.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "branch",
+        "bundle",
+        "new_oid",
+        "lease"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "branch": {
+          "$ref": "#/$defs/AgentBranchName"
+        },
+        "bundle": {
+          "description": "The bytes of a git bundle that contains new_oid.",
+          "$ref": "#/$defs/Base64"
+        },
+        "new_oid": {
+          "$ref": "#/$defs/ObjectId"
+        },
+        "lease": {
+          "$ref": "#/$defs/PushLease"
+        }
+      }
+    },
+    "PushLease": {
+      "description": "The state the remote branch must be in for the push to proceed (git push --force-with-lease).",
+      "oneOf": [
+        {
+          "description": "The branch must not exist yet.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "expect"
+          ],
+          "properties": {
+            "expect": {
+              "const": "absent"
+            }
+          }
+        },
+        {
+          "description": "The branch must currently point at oid.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "expect",
+            "oid"
+          ],
+          "properties": {
+            "expect": {
+              "const": "at"
+            },
+            "oid": {
+              "$ref": "#/$defs/ObjectId"
+            }
+          }
+        }
+      ]
+    },
+    "PrCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.create"
+        },
+        "params": {
+          "$ref": "#/$defs/PrCreateParams"
+        }
+      }
+    },
+    "PrCreateParams": {
+      "description": "Open a pull request from an agent branch of the same repository. There is no field for merge, auto-merge, reviewers, or a fork head.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "title",
+        "body",
+        "base",
+        "head",
+        "draft"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        },
+        "base": {
+          "$ref": "#/$defs/BranchName"
+        },
+        "head": {
+          "$ref": "#/$defs/AgentBranchName"
+        },
+        "draft": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PrEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.edit"
+        },
+        "params": {
+          "$ref": "#/$defs/PrEditParams"
+        }
+      }
+    },
+    "PrEditParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "changes"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "changes": {
+          "$ref": "#/$defs/PrChanges"
+        }
+      }
+    },
+    "PrChanges": {
+      "description": "At least one change. draft false marks the pull request ready for review; draft true converts it back to a draft. Closing, reopening, and merging are not representable.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        },
+        "base": {
+          "$ref": "#/$defs/BranchName"
+        },
+        "draft": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PrComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.comment"
+        },
+        "params": {
+          "$ref": "#/$defs/NumberedComment"
+        }
+      }
+    },
+    "IssueComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.comment"
+        },
+        "params": {
+          "$ref": "#/$defs/NumberedComment"
+        }
+      }
+    },
+    "NumberedComment": {
+      "description": "A new comment on the Issue or pull request with this number.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "body"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        }
+      }
+    },
+    "CommentEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "comment.edit"
+        },
+        "params": {
+          "$ref": "#/$defs/CommentEditParams"
+        }
+      }
+    },
+    "CommentEditParams": {
+      "description": "Replace the body of an Issue or pull request comment. Deletion is not representable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "comment_id",
+        "body"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "comment_id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        }
+      }
+    },
+    "IssueCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.create"
+        },
+        "params": {
+          "$ref": "#/$defs/IssueCreateParams"
+        }
+      }
+    },
+    "IssueCreateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "title",
+        "body"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        },
+        "labels": {
+          "$ref": "#/$defs/Labels"
+        },
+        "parent": {
+          "description": "Create the Issue as a sub-issue of this Issue.",
+          "$ref": "#/$defs/IssueNumber"
+        }
+      }
+    },
+    "IssueEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.edit"
+        },
+        "params": {
+          "$ref": "#/$defs/IssueEditParams"
+        }
+      }
+    },
+    "IssueEditParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "changes"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "changes": {
+          "$ref": "#/$defs/IssueChanges"
+        }
+      }
+    },
+    "IssueChanges": {
+      "description": "At least one change. Closing, reopening, transfer, and deletion are not representable.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/Title"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        },
+        "add_labels": {
+          "$ref": "#/$defs/Labels"
+        },
+        "remove_labels": {
+          "$ref": "#/$defs/Labels"
+        },
+        "add_sub_issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IssueNumber"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        }
+      }
+    },
+    "ReviewThreadReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "review_thread.reply"
+        },
+        "params": {
+          "$ref": "#/$defs/ReviewThreadReplyParams"
+        }
+      }
+    },
+    "ReviewThreadReplyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "thread_id",
+        "body"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/ReviewThreadId"
+        },
+        "body": {
+          "$ref": "#/$defs/Body"
+        }
+      }
+    },
+    "ReviewThreadResolve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "review_thread.resolve"
+        },
+        "params": {
+          "$ref": "#/$defs/ReviewThreadRef"
+        }
+      }
+    },
+    "ReviewThreadRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "thread_id"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/ReviewThreadId"
+        }
+      }
+    },
+    "PrRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.read"
+        },
+        "params": {
+          "$ref": "#/$defs/PrReadParams"
+        }
+      }
+    },
+    "PrReadParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "number",
+        "include"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PrReadPart"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "PrReadPart": {
+      "enum": [
+        "diff",
+        "files",
+        "reviews",
+        "review_comments",
+        "checks"
+      ]
+    },
+    "RunList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.list"
+        },
+        "params": {
+          "$ref": "#/$defs/RunListParams"
+        }
+      }
+    },
+    "RunListParams": {
+      "description": "List workflow runs, optionally filtered by branch or head commit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "branch": {
+          "$ref": "#/$defs/BranchName"
+        },
+        "head_oid": {
+          "$ref": "#/$defs/ObjectId"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "RunView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.view"
+        },
+        "params": {
+          "$ref": "#/$defs/RunRef"
+        }
+      }
+    },
+    "RunLogs": {
+      "description": "Fetch the logs of the failed jobs of a workflow run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.logs"
+        },
+        "params": {
+          "$ref": "#/$defs/RunRef"
+        }
+      }
+    },
+    "RunRerunFailed": {
+      "description": "Re-run the failed jobs of a workflow run. Dispatch, cancel, deletion, and enabling or disabling workflows are not representable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.rerun_failed"
+        },
+        "params": {
+          "$ref": "#/$defs/RunRef"
+        }
+      }
+    },
+    "RunRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "run_id"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "run_id": {
+          "$ref": "#/$defs/DatabaseId"
+        }
+      }
+    },
+    "RepoFetch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "params"
+      ],
+      "properties": {
+        "op": {
+          "const": "repo.fetch"
+        },
+        "params": {
+          "$ref": "#/$defs/RepoFetchParams"
+        }
+      }
+    },
+    "RepoFetchParams": {
+      "description": "Fetch branches as a git bundle. Without branches, the default branch is fetched.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/Repository"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BranchName"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        }
+      }
+    },
+    "Response": {
+      "description": "The successful result of one request. op matches the request's op.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/GitPushResponse"
+        },
+        {
+          "$ref": "#/$defs/PrCreateResponse"
+        },
+        {
+          "$ref": "#/$defs/PrEditResponse"
+        },
+        {
+          "$ref": "#/$defs/PrCommentResponse"
+        },
+        {
+          "$ref": "#/$defs/IssueCommentResponse"
+        },
+        {
+          "$ref": "#/$defs/CommentEditResponse"
+        },
+        {
+          "$ref": "#/$defs/IssueCreateResponse"
+        },
+        {
+          "$ref": "#/$defs/IssueEditResponse"
+        },
+        {
+          "$ref": "#/$defs/ReviewThreadReplyResponse"
+        },
+        {
+          "$ref": "#/$defs/ReviewThreadResolveResponse"
+        },
+        {
+          "$ref": "#/$defs/PrReadResponse"
+        },
+        {
+          "$ref": "#/$defs/RunListResponse"
+        },
+        {
+          "$ref": "#/$defs/RunViewResponse"
+        },
+        {
+          "$ref": "#/$defs/RunLogsResponse"
+        },
+        {
+          "$ref": "#/$defs/RunRerunFailedResponse"
+        },
+        {
+          "$ref": "#/$defs/RepoFetchResponse"
+        }
+      ]
+    },
+    "GitPushResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "git.push"
+        },
+        "result": {
+          "$ref": "#/$defs/GitPushResult"
+        }
+      }
+    },
+    "PrCreateResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.create"
+        },
+        "result": {
+          "$ref": "#/$defs/PullRequestRef"
+        }
+      }
+    },
+    "PrEditResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.edit"
+        },
+        "result": {
+          "$ref": "#/$defs/PullRequestRef"
+        }
+      }
+    },
+    "PrCommentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.comment"
+        },
+        "result": {
+          "$ref": "#/$defs/CommentRef"
+        }
+      }
+    },
+    "IssueCommentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.comment"
+        },
+        "result": {
+          "$ref": "#/$defs/CommentRef"
+        }
+      }
+    },
+    "CommentEditResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "comment.edit"
+        },
+        "result": {
+          "$ref": "#/$defs/CommentRef"
+        }
+      }
+    },
+    "IssueCreateResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.create"
+        },
+        "result": {
+          "$ref": "#/$defs/IssueRef"
+        }
+      }
+    },
+    "IssueEditResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "issue.edit"
+        },
+        "result": {
+          "$ref": "#/$defs/IssueRef"
+        }
+      }
+    },
+    "ReviewThreadReplyResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "review_thread.reply"
+        },
+        "result": {
+          "$ref": "#/$defs/CommentRef"
+        }
+      }
+    },
+    "ReviewThreadResolveResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "review_thread.resolve"
+        },
+        "result": {
+          "$ref": "#/$defs/ReviewThreadResolveResult"
+        }
+      }
+    },
+    "PrReadResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "pr.read"
+        },
+        "result": {
+          "$ref": "#/$defs/PrReadResult"
+        }
+      }
+    },
+    "RunListResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.list"
+        },
+        "result": {
+          "$ref": "#/$defs/RunListResult"
+        }
+      }
+    },
+    "RunViewResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.view"
+        },
+        "result": {
+          "$ref": "#/$defs/RunViewResult"
+        }
+      }
+    },
+    "RunLogsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.logs"
+        },
+        "result": {
+          "$ref": "#/$defs/RunLogsResult"
+        }
+      }
+    },
+    "RunRerunFailedResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "run.rerun_failed"
+        },
+        "result": {
+          "$ref": "#/$defs/RunRerunFailedResult"
+        }
+      }
+    },
+    "RepoFetchResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "result"
+      ],
+      "properties": {
+        "op": {
+          "const": "repo.fetch"
+        },
+        "result": {
+          "$ref": "#/$defs/RepoFetchResult"
+        }
+      }
+    },
+    "GitPushResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "new_oid"
+      ],
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/AgentBranchName"
+        },
+        "old_oid": {
+          "description": "The previous tip. Absent when the push created the branch.",
+          "$ref": "#/$defs/ObjectId"
+        },
+        "new_oid": {
+          "$ref": "#/$defs/ObjectId"
+        }
+      }
+    },
+    "PullRequestRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "url"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "url": {
+          "$ref": "#/$defs/Url"
+        }
+      }
+    },
+    "IssueRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "url"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "url": {
+          "$ref": "#/$defs/Url"
+        }
+      }
+    },
+    "CommentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comment_id",
+        "url"
+      ],
+      "properties": {
+        "comment_id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "url": {
+          "$ref": "#/$defs/Url"
+        }
+      }
+    },
+    "ReviewThreadResolveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thread_id"
+      ],
+      "properties": {
+        "thread_id": {
+          "$ref": "#/$defs/ReviewThreadId"
+        }
+      }
+    },
+    "PrReadResult": {
+      "description": "The parts named in the request's include list, and only those.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number"
+      ],
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/IssueNumber"
+        },
+        "diff": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PrFile"
+          }
+        },
+        "reviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Review"
+          }
+        },
+        "review_comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Check"
+          }
+        }
+      }
+    },
+    "PrFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "status",
+        "additions",
+        "deletions"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "previous_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "added",
+            "removed",
+            "modified",
+            "renamed",
+            "copied",
+            "changed",
+            "unchanged"
+          ]
+        },
+        "additions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "author",
+        "state",
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "author": {
+          "$ref": "#/$defs/Login"
+        },
+        "state": {
+          "enum": [
+            "APPROVED",
+            "CHANGES_REQUESTED",
+            "COMMENTED",
+            "DISMISSED",
+            "PENDING"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "submitted_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "ReviewComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "thread_id",
+        "author",
+        "path",
+        "body",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/ReviewThreadId"
+        },
+        "author": {
+          "$ref": "#/$defs/Login"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "Check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/RunConclusion"
+        },
+        "url": {
+          "$ref": "#/$defs/Url"
+        }
+      }
+    },
+    "RunListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs"
+      ],
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Run"
+          }
+        }
+      }
+    },
+    "RunViewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run",
+        "jobs"
+      ],
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Run"
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        }
+      }
+    },
+    "Run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "head_branch",
+        "head_oid",
+        "event",
+        "status",
+        "url",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "head_branch": {
+          "$ref": "#/$defs/BranchName"
+        },
+        "head_oid": {
+          "$ref": "#/$defs/ObjectId"
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/RunConclusion"
+        },
+        "url": {
+          "$ref": "#/$defs/Url"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "Job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/RunConclusion"
+        }
+      }
+    },
+    "RunStatus": {
+      "enum": [
+        "queued",
+        "in_progress",
+        "completed",
+        "waiting",
+        "requested",
+        "pending"
+      ]
+    },
+    "RunConclusion": {
+      "enum": [
+        "success",
+        "failure",
+        "neutral",
+        "cancelled",
+        "skipped",
+        "timed_out",
+        "action_required",
+        "stale",
+        "startup_failure"
+      ]
+    },
+    "RunLogsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logs"
+      ],
+      "properties": {
+        "logs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobLog"
+          }
+        }
+      }
+    },
+    "JobLog": {
+      "description": "The log of one failed job.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "job_name",
+        "log"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/DatabaseId"
+        },
+        "job_name": {
+          "type": "string"
+        },
+        "log": {
+          "type": "string"
+        }
+      }
+    },
+    "RunRerunFailedResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/DatabaseId"
+        }
+      }
+    },
+    "RepoFetchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle",
+        "refs"
+      ],
+      "properties": {
+        "bundle": {
+          "description": "The bytes of a git bundle containing the listed branch tips.",
+          "$ref": "#/$defs/Base64"
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FetchedBranch"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "FetchedBranch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "oid"
+      ],
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/BranchName"
+        },
+        "oid": {
+          "$ref": "#/$defs/ObjectId"
+        }
+      }
+    },
+    "Error": {
+      "description": "Why the Gateway did not perform a request. Codes other than invalid_request come from checks that need configuration or GitHub state, which the schema cannot express.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "github_status": {
+          "description": "The HTTP status GitHub returned, for github_rejected.",
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        }
+      }
+    },
+    "ErrorCode": {
+      "oneOf": [
+        {
+          "const": "invalid_request",
+          "description": "The request does not match the Request schema."
+        },
+        {
+          "const": "payload_too_large",
+          "description": "The request exceeds the Gateway's size limit."
+        },
+        {
+          "const": "repository_not_allowed",
+          "description": "The repository is outside the trusted owners."
+        },
+        {
+          "const": "ref_not_allowed",
+          "description": "The branch is the default branch or is protected by a ruleset."
+        },
+        {
+          "const": "lease_mismatch",
+          "description": "The remote branch is not in the state the lease expects."
+        },
+        {
+          "const": "bundle_invalid",
+          "description": "The bundle failed verification, does not contain new_oid, or does not connect to the remote history."
+        },
+        {
+          "const": "secret_detected",
+          "description": "A body or pushed file contains a secret pattern."
+        },
+        {
+          "const": "not_app_authored",
+          "description": "The target comment, pull request, or run was not created by the Gateway's App."
+        },
+        {
+          "const": "not_found",
+          "description": "The repository, number, comment, thread, or run does not exist."
+        },
+        {
+          "const": "github_rejected",
+          "description": "GitHub refused the operation; github_status carries its status."
+        },
+        {
+          "const": "github_unavailable",
+          "description": "GitHub could not be reached or rate-limited the Gateway."
+        },
+        {
+          "const": "internal",
+          "description": "The Gateway failed for a reason unrelated to the request."
+        }
+      ]
+    },
+    "Login": {
+      "description": "A GitHub user or App bot login.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}(?:\\[bot\\])?$"
+    },
+    "Repository": {
+      "description": "A repository in owner/name form. The owner follows GitHub's account name rules (alphanumerics and single inner hyphens); the name excludes '.' and '..'.",
+      "type": "string",
+      "maxLength": 140,
+      "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\\.\\.[A-Za-z0-9._-]{1,98})$"
+    },
+    "BranchName": {
+      "description": "A branch name (without refs/heads/) that git check-ref-format accepts, restricted to ASCII letters, digits, '_', '-', '.', and '/'. Components may not start or end with '.', contain '..', or end with '.lock'.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)*$",
+      "not": {
+        "anyOf": [
+          {
+            "const": "HEAD"
+          },
+          {
+            "pattern": "\\.lock(?:/|$)"
+          }
+        ]
+      }
+    },
+    "AgentBranchName": {
+      "description": "A branch an agent may push or open a pull request from: <type>/<kebab-subject> with a Conventional Commits type, as development-cycle's branch naming rule requires. The form excludes default branch names such as main and every tag.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^(?:feat|fix|refactor|perf|docs|test|build|ci|chore|style|revert)/[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "ObjectId": {
+      "description": "A full lowercase hexadecimal git object ID (SHA-1 or SHA-256). Abbreviated IDs are not accepted.",
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "IssueNumber": {
+      "description": "An Issue or pull request number.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "DatabaseId": {
+      "description": "A GitHub REST database ID, such as a comment or workflow run ID.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "ReviewThreadId": {
+      "description": "A GraphQL node ID of a pull request review thread.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^PRRT_[A-Za-z0-9_-]+$"
+    },
+    "Title": {
+      "description": "An Issue or pull request title. GitHub caps titles at 256 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "Body": {
+      "description": "Markdown text of an Issue, pull request, or comment. GitHub caps bodies at 65536 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536
+    },
+    "Label": {
+      "description": "A label name. GitHub caps label names at 50 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "Labels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Label"
+      },
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true
+    },
+    "Base64": {
+      "description": "Standard base64 (RFC 4648 section 4) with padding. The Gateway decodes it and enforces the payload size limit.",
+      "type": "string",
+      "minLength": 4,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+      "contentEncoding": "base64"
+    },
+    "Url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "Timestamp": {
+      "description": "A UTC timestamp in the form GitHub returns (RFC 3339 with a Z offset).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  }
+}

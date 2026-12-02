@@ -1,0 +1,173 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "mark a draft ready for review",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "draft": false
+            }
+          }
+        }
+      },
+      {
+        "description": "retitle and rewrite the body",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "title": "feat: foundation",
+              "body": "Closes #2"
+            }
+          }
+        }
+      },
+      {
+        "description": "retarget onto another base",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "base": "feat/foundation"
+            }
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "no change",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {}
+          }
+        }
+      },
+      {
+        "description": "closing",
+        "rejected_at": "/params/changes/state",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "state": "closed"
+            }
+          }
+        }
+      },
+      {
+        "description": "merging",
+        "rejected_at": "/params/changes/merge",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "merge": true
+            }
+          }
+        }
+      },
+      {
+        "description": "auto-merge",
+        "rejected_at": "/params/changes/auto_merge",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "auto_merge": true
+            }
+          }
+        }
+      },
+      {
+        "description": "a merge method beside the changes",
+        "rejected_at": "/params/merge_method",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "changes": {
+              "draft": false
+            },
+            "merge_method": "squash"
+          }
+        }
+      },
+      {
+        "description": "number zero",
+        "rejected_at": "/params/number",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 0,
+            "changes": {
+              "draft": false
+            }
+          }
+        }
+      },
+      {
+        "description": "a number as a string",
+        "rejected_at": "/params/number",
+        "instance": {
+          "op": "pr.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": "7",
+            "changes": {
+              "draft": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "pr.edit",
+          "result": {
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "pr.edit",
+          "result": {
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

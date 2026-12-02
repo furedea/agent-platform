@@ -1,0 +1,78 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "re-run the failed jobs",
+        "instance": {
+          "op": "run.rerun_failed",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a missing run ID",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "run.rerun_failed",
+          "params": {
+            "repository": "furedea/agent-platform"
+          }
+        }
+      },
+      {
+        "description": "debug logging",
+        "rejected_at": "/params/debug",
+        "instance": {
+          "op": "run.rerun_failed",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42,
+            "debug": true
+          }
+        }
+      },
+      {
+        "description": "a workflow to dispatch",
+        "rejected_at": "/params/workflow_id",
+        "instance": {
+          "op": "run.rerun_failed",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42,
+            "workflow_id": "ci.yml"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "run.rerun_failed",
+          "result": {
+            "run_id": 42
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "run.rerun_failed",
+          "result": {
+            "run_id": 42,
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

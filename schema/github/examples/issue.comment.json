@@ -1,0 +1,71 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "a plan comment on an Issue",
+        "instance": {
+          "op": "issue.comment",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "body": "## Plan"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a negative number",
+        "rejected_at": "/params/number",
+        "instance": {
+          "op": "issue.comment",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": -2,
+            "body": "CI is green."
+          }
+        }
+      },
+      {
+        "description": "an Issue URL instead of a number",
+        "rejected_at": "/params/issue_url",
+        "instance": {
+          "op": "issue.comment",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "body": "CI is green.",
+            "issue_url": "https://github.com/furedea/agent-platform/issues/2"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "issue.comment",
+          "result": {
+            "comment_id": 1002,
+            "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "issue.comment",
+          "result": {
+            "comment_id": 1002,
+            "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "update a plan comment",
+        "instance": {
+          "op": "comment.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "comment_id": 1002,
+            "body": "## Plan (updated)"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "comment ID zero",
+        "rejected_at": "/params/comment_id",
+        "instance": {
+          "op": "comment.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "comment_id": 0,
+            "body": "## Plan (updated)"
+          }
+        }
+      },
+      {
+        "description": "deletion",
+        "rejected_at": "/params/delete",
+        "instance": {
+          "op": "comment.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "comment_id": 1002,
+            "body": "## Plan (updated)",
+            "delete": true
+          }
+        }
+      },
+      {
+        "description": "a missing body",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "comment.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "comment_id": 1002
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "comment.edit",
+          "result": {
+            "comment_id": 1002,
+            "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "comment.edit",
+          "result": {
+            "comment_id": 1002,
+            "url": "https://github.com/furedea/agent-platform/issues/2#issuecomment-1002",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

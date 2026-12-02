@@ -1,0 +1,103 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "the default branch",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes"
+          }
+        }
+      },
+      {
+        "description": "named branches",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "main",
+              "feat/foundation"
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an empty branch list",
+        "rejected_at": "/params/branches",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": []
+          }
+        }
+      },
+      {
+        "description": "a path-like branch",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "../x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "tags",
+        "rejected_at": "/params/tags",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "tags": true
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "main",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "main",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

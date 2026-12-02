@@ -1,0 +1,103 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "one run",
+        "instance": {
+          "op": "run.view",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a run ID as a string",
+        "rejected_at": "/params/run_id",
+        "instance": {
+          "op": "run.view",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": "42"
+          }
+        }
+      },
+      {
+        "description": "an attempt number",
+        "rejected_at": "/params/attempt",
+        "instance": {
+          "op": "run.view",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42,
+            "attempt": 2
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "run.view",
+          "result": {
+            "run": {
+              "id": 42,
+              "name": "CI",
+              "head_branch": "feat/foundation",
+              "head_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "event": "pull_request",
+              "status": "completed",
+              "conclusion": "failure",
+              "url": "https://github.com/furedea/agent-platform/actions/runs/42",
+              "created_at": "2026-12-01T10:00:00Z"
+            },
+            "jobs": [
+              {
+                "id": 4201,
+                "name": "test",
+                "status": "completed",
+                "conclusion": "failure"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "run.view",
+          "result": {
+            "run": {
+              "id": 42,
+              "name": "CI",
+              "head_branch": "feat/foundation",
+              "head_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "event": "pull_request",
+              "status": "completed",
+              "conclusion": "failure",
+              "url": "https://github.com/furedea/agent-platform/actions/runs/42",
+              "created_at": "2026-12-01T10:00:00Z"
+            },
+            "jobs": [
+              {
+                "id": 4201,
+                "name": "test",
+                "status": "completed",
+                "conclusion": "failure"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

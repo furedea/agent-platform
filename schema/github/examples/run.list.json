@@ -1,0 +1,123 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "recent runs",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform"
+          }
+        }
+      },
+      {
+        "description": "runs of one commit on one branch",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "head_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "limit": 20
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "limit zero",
+        "rejected_at": "/params/limit",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "limit": 0
+          }
+        }
+      },
+      {
+        "description": "limit over 100",
+        "rejected_at": "/params/limit",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "limit": 101
+          }
+        }
+      },
+      {
+        "description": "an abbreviated head oid",
+        "rejected_at": "/params/head_oid",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "head_oid": "abc1234"
+          }
+        }
+      },
+      {
+        "description": "an unlisted filter",
+        "rejected_at": "/params/status",
+        "instance": {
+          "op": "run.list",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "status": "failure"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "run.list",
+          "result": {
+            "runs": [
+              {
+                "id": 42,
+                "name": "CI",
+                "head_branch": "feat/foundation",
+                "head_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "event": "pull_request",
+                "status": "completed",
+                "conclusion": "failure",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "run.list",
+          "result": {
+            "runs": [
+              {
+                "id": 42,
+                "name": "CI",
+                "head_branch": "feat/foundation",
+                "head_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "event": "pull_request",
+                "status": "completed",
+                "conclusion": "failure",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "a plain Issue",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2."
+          }
+        }
+      },
+      {
+        "description": "a labeled sub-issue",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "labels": [
+              "enhancement"
+            ],
+            "parent": 2
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "duplicate labels",
+        "rejected_at": "/params/labels",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "labels": [
+              "bug",
+              "bug"
+            ]
+          }
+        }
+      },
+      {
+        "description": "an empty label list",
+        "rejected_at": "/params/labels",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "labels": []
+          }
+        }
+      },
+      {
+        "description": "a label over GitHub's limit",
+        "rejected_at": "/params/labels/0",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "labels": [
+              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            ]
+          }
+        }
+      },
+      {
+        "description": "assignees",
+        "rejected_at": "/params/assignees",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "assignees": [
+              "furedea"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a state",
+        "rejected_at": "/params/state",
+        "instance": {
+          "op": "issue.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "Gateway and gh-gw",
+            "body": "Stage 2.",
+            "state": "closed"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "issue.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/furedea/agent-platform/issues/3"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "issue.create",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/furedea/agent-platform/issues/3",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

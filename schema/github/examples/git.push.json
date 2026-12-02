@@ -1,0 +1,406 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "update an existing branch whose tip is known",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "create a new branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "absent"
+            }
+          }
+        }
+      },
+      {
+        "description": "SHA-256 object IDs",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "lease": {
+              "expect": "at",
+              "oid": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          }
+        }
+      },
+      {
+        "description": "a numbered branch suffix",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "fix/parser-empty-input-2",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "the default branch name",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "main",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a full tag ref",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "refs/tags/v1.0.0",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a tag-like name",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "v1.0.0",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a full branch ref",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "refs/heads/feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "an uppercase subject",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/Foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a type outside Conventional Commits",
+        "rejected_at": "/params/branch",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "wip/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a missing lease",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      {
+        "description": "a lease that names a tip without its oid",
+        "rejected_at": "/params/lease",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at"
+            }
+          }
+        }
+      },
+      {
+        "description": "an absent lease with an oid",
+        "rejected_at": "/params/lease/oid",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "absent",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "an abbreviated lease oid",
+        "rejected_at": "/params/lease/oid",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "abc1234"
+            }
+          }
+        }
+      },
+      {
+        "description": "an unconditional force flag",
+        "rejected_at": "/params/force",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "force": true
+          }
+        }
+      },
+      {
+        "description": "a tag to push alongside",
+        "rejected_at": "/params/tags",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "tags": [
+              "v1.0.0"
+            ]
+          }
+        }
+      },
+      {
+        "description": "an uppercase new_oid",
+        "rejected_at": "/params/new_oid",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a repository without an owner",
+        "rejected_at": "/params/repository",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a path-like repository",
+        "rejected_at": "/params/repository",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "../agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a repository named '..'",
+        "rejected_at": "/params/repository",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/..",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "an owner with a leading hyphen",
+        "rejected_at": "/params/repository",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "-furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a bundle that is not base64",
+        "rejected_at": "/params/bundle",
+        "instance": {
+          "op": "git.push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "not base64!",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "branch": "feat/foundation",
+            "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "branch": "feat/foundation",
+            "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

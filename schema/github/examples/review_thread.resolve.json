@@ -1,0 +1,69 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "resolve a review thread",
+        "instance": {
+          "op": "review_thread.resolve",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a missing thread ID",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "review_thread.resolve",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7
+          }
+        }
+      },
+      {
+        "description": "an unresolve flag",
+        "rejected_at": "/params/unresolve",
+        "instance": {
+          "op": "review_thread.resolve",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+            "unresolve": true
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "review_thread.resolve",
+          "result": {
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "review_thread.resolve",
+          "result": {
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

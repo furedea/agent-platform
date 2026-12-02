@@ -1,0 +1,248 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "a ready pull request against the default branch",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "a draft stacked on another agent branch",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "feat/foundation",
+            "head": "feat/gateway",
+            "draft": true
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a head from a fork",
+        "rejected_at": "/params/head",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "someone:feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "the default branch as head",
+        "rejected_at": "/params/head",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "main",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "auto-merge on creation",
+        "rejected_at": "/params/auto_merge",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false,
+            "auto_merge": true
+          }
+        }
+      },
+      {
+        "description": "a merge method",
+        "rejected_at": "/params/merge_method",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false,
+            "merge_method": "squash"
+          }
+        }
+      },
+      {
+        "description": "requested reviewers",
+        "rejected_at": "/params/reviewers",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false,
+            "reviewers": [
+              "furedea"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a missing draft flag",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation"
+          }
+        }
+      },
+      {
+        "description": "an empty title",
+        "rejected_at": "/params/title",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "a title over GitHub's limit",
+        "rejected_at": "/params/title",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "body": "Closes #2",
+            "base": "main",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "HEAD as base",
+        "rejected_at": "/params/base",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "HEAD",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "a base component ending in .lock",
+        "rejected_at": "/params/base",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "feat/x.lock",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "a base with '..'",
+        "rejected_at": "/params/base",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "feat..x",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      },
+      {
+        "description": "a base with a space",
+        "rejected_at": "/params/base",
+        "instance": {
+          "op": "pr.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "title": "feat: lay the foundation",
+            "body": "Closes #2",
+            "base": "feat x",
+            "head": "feat/foundation",
+            "draft": false
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the schema",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}
