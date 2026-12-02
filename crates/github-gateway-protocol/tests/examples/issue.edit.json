@@ -143,6 +143,25 @@
             }
           }
         }
+      },
+      {
+        "description": "a label added and removed in different case, which GitHub treats as one label",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_labels": [
+                "Bug"
+              ],
+              "remove_labels": [
+                "bug"
+              ]
+            }
+          }
+        }
       }
     ]
   },
