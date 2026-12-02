@@ -1552,7 +1552,7 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\\.\\.[A-Za-z0-9._-]{1,98})$"
     },
     "BranchName": {
-      "description": "A branch name (without refs/heads/) that git check-ref-format --branch accepts: no ASCII control characters, space, ~ ^ : ? * [ or backslash; no empty component, no component starting with . or ending with .lock; no .., no @{; not starting with -; not ending with . or /; not @ or HEAD. Names agents write are further restricted by AgentBranchName.",
+      "description": "A branch name (without refs/heads/) that git check-ref-format --branch accepts: no ASCII control characters, space, ~ ^ : ? * [ or backslash; no empty component, no component starting with . or ending with .lock; no .., no @{; not starting with -; not ending with . or /; not HEAD. Names agents write are further restricted by AgentBranchName.",
       "type": "string",
       "minLength": 1,
       "maxLength": 1024,
@@ -1561,9 +1561,6 @@
         "anyOf": [
           {
             "const": "HEAD"
-          },
-          {
-            "const": "@"
           },
           {
             "pattern": "^-"

@@ -36,6 +36,18 @@
             ]
           }
         }
+      },
+      {
+        "description": "a branch named @, which git check-ref-format --branch accepts",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "@"
+            ]
+          }
+        }
       }
     ],
     "invalid": [
@@ -200,19 +212,6 @@
             "repository": "furedea/private-notes",
             "branches": [
               "feat\\x"
-            ]
-          }
-        }
-      },
-      {
-        "description": "the lone @",
-        "rejected_at": "/params/branches/0",
-        "instance": {
-          "op": "repo.fetch",
-          "params": {
-            "repository": "furedea/private-notes",
-            "branches": [
-              "@"
             ]
           }
         }
