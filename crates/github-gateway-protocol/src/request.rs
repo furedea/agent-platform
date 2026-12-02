@@ -386,7 +386,7 @@ pub struct RunRef {
 pub struct RepoFetchParams {
     /// The repository to fetch.
     pub repository: Repository,
-    /// The branches to fetch, 1 to 100 and distinct; every branch when absent.
+    /// The branches to fetch, 1 to 100 and distinct; only the default branch when absent.
     #[serde(
         default,
         deserialize_with = "crate::optional::present",

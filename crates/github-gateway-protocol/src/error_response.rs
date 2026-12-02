@@ -49,12 +49,12 @@ pub enum ErrorCode {
     SecretDetected,
     /// The comment, pull request, thread, or run to change does not belong to the App.
     NotAppAuthored,
-    /// The target does not exist, an `issue.edit` names a pull request, or a review thread is
-    /// not on pull request `number`.
+    /// The repository or target does not exist, an `issue.edit` names a pull request, or a
+    /// review thread is not on pull request `number`.
     NotFound,
-    /// GitHub could not be reached.
+    /// GitHub could not be reached or rate-limited the Gateway.
     GithubUnavailable,
-    /// The Gateway failed.
+    /// The Gateway failed for a reason unrelated to the request.
     Internal,
 }
 
