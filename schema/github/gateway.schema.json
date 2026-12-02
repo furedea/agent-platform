@@ -1507,7 +1507,7 @@
         },
         {
           "const": "ref_not_allowed",
-          "description": "The branch is the default branch or is protected by a ruleset."
+          "description": "The branch is the default branch, is protected by a ruleset, or already exists without having been last pushed by the Gateway's App."
         },
         {
           "const": "lease_mismatch",
