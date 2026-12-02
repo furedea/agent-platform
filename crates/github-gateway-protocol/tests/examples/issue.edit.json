@@ -124,6 +124,25 @@
             }
           }
         }
+      },
+      {
+        "description": "a label both added and removed",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_labels": [
+                "bug"
+              ],
+              "remove_labels": [
+                "bug"
+              ]
+            }
+          }
+        }
       }
     ]
   },

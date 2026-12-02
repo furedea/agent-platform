@@ -53,7 +53,7 @@ the `ErrorCode`s other than `invalid_request`.
 | Bundle is base64; object IDs are full hex                                                                  |      ✓       |                            |
 | Bundle verifies, contains `new_oid`, connects to remote history                                            |              |     ✓ `bundle_invalid`     |
 | Title, body, and label lengths within GitHub's limits                                                      |      ✓       |                            |
-| Lists are non-empty and free of duplicates; a change set changes something                                 |      ✓       |                            |
+| Lists are non-empty and free of duplicates; a change set changes something and adds no label it removes    |      ✓       |                            |
 | `github_status` present exactly when GitHub refused (`github_rejected`)                                    |      ✓       |                            |
 | Total payload size                                                                                         |              |   ✓ `payload_too_large`    |
 | No secrets in bodies or pushed files                                                                       |              |    ✓ `secret_detected`     |

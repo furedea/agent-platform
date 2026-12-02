@@ -236,7 +236,8 @@ pub struct IssueEditParams {
     pub changes: IssueChanges,
 }
 
-/// The fields of an Issue to change; at least one is present.
+/// The fields of an Issue to change; at least one is present, and no label is both added and
+/// removed.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(try_from = "IssueChangesFields")]
 pub struct IssueChanges(IssueChangesFields);
@@ -400,6 +401,17 @@ pub struct RepoFetchParams {
 #[error("must change at least one field")]
 pub struct NoChangesError;
 
+/// Why Issue fields do not form [`IssueChanges`].
+#[derive(Debug, thiserror::Error)]
+pub enum IssueChangesError {
+    /// Nothing would change.
+    #[error(transparent)]
+    NoChanges(#[from] NoChangesError),
+    /// A label is both added and removed, so the outcome would depend on the order.
+    #[error("label {0:?} is both added and removed")]
+    LabelAddedAndRemoved(String),
+}
+
 /// Why a number is not a [`RunLimit`].
 #[derive(Debug, thiserror::Error)]
 #[error("{0} is outside 1 to {RUN_LIMIT_MAX}")]
@@ -430,10 +442,10 @@ impl IssueChanges {
 }
 
 impl TryFrom<IssueChangesFields> for IssueChanges {
-    type Error = NoChangesError;
+    type Error = IssueChangesError;
 
     fn try_from(fields: IssueChangesFields) -> Result<Self, Self::Error> {
-        check_some_change(changes_nothing_in_issue(&fields)).map(|()| Self(fields))
+        check_issue_changes(&fields).map(|()| Self(fields))
     }
 }
 
@@ -483,6 +495,22 @@ fn changes_nothing_in_issue(fields: &IssueChangesFields) -> bool {
         && add_labels.is_none()
         && remove_labels.is_none()
         && add_sub_issues.is_none()
+}
+
+/// Checks that an Issue change set changes something and adds no label it removes.
+fn check_issue_changes(fields: &IssueChangesFields) -> Result<(), IssueChangesError> {
+    check_some_change(changes_nothing_in_issue(fields))?;
+    let added = fields.add_labels.as_ref().map_or(&[][..], Labels::as_slice);
+    let removed = fields
+        .remove_labels
+        .as_ref()
+        .map_or(&[][..], Labels::as_slice);
+    match added.iter().find(|label| removed.contains(label)) {
+        Some(label) => Err(IssueChangesError::LabelAddedAndRemoved(
+            label.as_str().to_owned(),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Refuses a change set that changes nothing.
