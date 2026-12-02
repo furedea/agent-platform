@@ -192,7 +192,7 @@ fn generated_types_round_trip_every_valid_example() {
             "Request" => round_trip::<Request>(instance),
             "Response" => round_trip::<Response>(instance),
             "Error" => round_trip::<Error>(instance),
-            other => Err(format!("no generated type for {other}")),
+            other => Err(format!("round-tripping {other}: no generated type")),
         };
 
         assert_eq!(
@@ -205,8 +205,9 @@ fn generated_types_round_trip_every_valid_example() {
 }
 
 fn round_trip<T: DeserializeOwned + Serialize>(instance: &Value) -> Result<Value, String> {
-    let typed: T = serde_json::from_value(instance.clone()).map_err(|error| error.to_string())?;
-    serde_json::to_value(typed).map_err(|error| error.to_string())
+    let typed: T = serde_json::from_value(instance.clone())
+        .map_err(|error| format!("deserializing into the generated type: {error}"))?;
+    serde_json::to_value(typed).map_err(|error| format!("serializing the generated type: {error}"))
 }
 
 fn schema() -> Value {
