@@ -1,0 +1,100 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "reply to a review thread",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+            "body": "Fixed in abc1234."
+          }
+        }
+      },
+      {
+        "description": "a thread ID in GitHub's legacy global-ID format",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "MDIzOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFkMTIzNDU2Nzg5",
+            "body": "Fixed in abc1234."
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an empty thread ID",
+        "rejected_at": "/params/thread_id",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "",
+            "body": "Fixed in abc1234."
+          }
+        }
+      },
+      {
+        "description": "a thread ID over the length bound",
+        "rejected_at": "/params/thread_id",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "PRRT_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": "Fixed in abc1234."
+          }
+        }
+      },
+      {
+        "description": "a review event",
+        "rejected_at": "/params/event",
+        "instance": {
+          "op": "review_thread.reply",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+            "body": "Fixed in abc1234.",
+            "event": "APPROVE"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "review_thread.reply",
+          "result": {
+            "comment_id": 2001,
+            "url": "https://github.com/furedea/agent-platform/pull/7#discussion_r2001"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "review_thread.reply",
+          "result": {
+            "comment_id": 2001,
+            "url": "https://github.com/furedea/agent-platform/pull/7#discussion_r2001",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

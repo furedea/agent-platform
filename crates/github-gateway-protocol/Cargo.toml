@@ -1,0 +1,18 @@
+[package]
+name = "github-gateway-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Request, response, and error types of the GitHub Gateway protocol"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+serde_path_to_error = "0.1"

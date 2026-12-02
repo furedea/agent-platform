@@ -1,0 +1,74 @@
+{
+  "ErrorResponse": {
+    "valid": [
+      {
+        "description": "a lease mismatch",
+        "instance": {
+          "code": "lease_mismatch",
+          "message": "feat/foundation is at bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      {
+        "description": "a GitHub refusal with its status",
+        "instance": {
+          "code": "github_rejected",
+          "message": "Validation Failed",
+          "github_status": 422
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an unknown code",
+        "rejected_at": "/code",
+        "instance": {
+          "code": "merge_failed",
+          "message": "x"
+        }
+      },
+      {
+        "description": "an empty message",
+        "rejected_at": "/message",
+        "instance": {
+          "code": "internal",
+          "message": ""
+        }
+      },
+      {
+        "description": "a status below the HTTP range",
+        "rejected_at": "/github_status",
+        "instance": {
+          "code": "github_rejected",
+          "message": "x",
+          "github_status": 99
+        }
+      },
+      {
+        "description": "a field outside the protocol",
+        "rejected_at": "/token",
+        "instance": {
+          "code": "internal",
+          "message": "x",
+          "token": "ghs_x"
+        }
+      },
+      {
+        "description": "a GitHub refusal without its status",
+        "rejected_at": "",
+        "instance": {
+          "code": "github_rejected",
+          "message": "x"
+        }
+      },
+      {
+        "description": "a status on an error GitHub did not return",
+        "rejected_at": "",
+        "instance": {
+          "code": "lease_mismatch",
+          "message": "x",
+          "github_status": 409
+        }
+      }
+    ]
+  }
+}

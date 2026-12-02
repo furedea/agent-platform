@@ -1,0 +1,321 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "the default branch",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes"
+          }
+        }
+      },
+      {
+        "description": "named branches",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "main",
+              "feat/foundation"
+            ]
+          }
+        }
+      },
+      {
+        "description": "branches named with characters git allows beyond the agent branch form",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "user@topic",
+              "release/v1+hotfix",
+              "docs/ünïcode"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a branch named @, which git check-ref-format --branch accepts",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "@"
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an empty branch list",
+        "rejected_at": "/params/branches",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": []
+          }
+        }
+      },
+      {
+        "description": "a path-like branch",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "../x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "tags",
+        "rejected_at": "/params/tags",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "tags": true
+          }
+        }
+      },
+      {
+        "description": "a branch that git would read as an option",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "-upload-pack=x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a refspec",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "main:evil"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a reflog expression",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "main@{1}"
+            ]
+          }
+        }
+      },
+      {
+        "description": "an empty component",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat//x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a trailing dot",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat/x."
+            ]
+          }
+        }
+      },
+      {
+        "description": "a trailing slash",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat/x/"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a component starting with a dot",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat/.x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a glob",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat/*"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a control character",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat/\u0007"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a backslash",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "feat\\x"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a branch listed twice",
+        "rejected_at": "/params/branches",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branches": [
+              "main",
+              "main"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a forced refspec",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "+main"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "main",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a fetched branch named with @",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "user@topic",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "main",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      },
+      {
+        "description": "a branch reported twice",
+        "rejected_at": "/result/refs",
+        "instance": {
+          "op": "repo.fetch",
+          "result": {
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "refs": [
+              {
+                "branch": "main",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "branch": "main",
+                "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

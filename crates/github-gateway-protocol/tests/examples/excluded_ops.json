@@ -1,0 +1,232 @@
+{
+  "Request": {
+    "valid": [],
+    "invalid": [
+      {
+        "description": "the op pr.merge, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "pr.merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "merge_method": "squash"
+          }
+        }
+      },
+      {
+        "description": "the op pr.auto_merge, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7
+          }
+        }
+      },
+      {
+        "description": "the op pr.review, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "pr.review",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "event": "APPROVE"
+          }
+        }
+      },
+      {
+        "description": "the op pr.close, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "pr.close",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7
+          }
+        }
+      },
+      {
+        "description": "the op issue.close, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "issue.close",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3
+          }
+        }
+      },
+      {
+        "description": "the op issue.transfer, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "issue.transfer",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "to": "furedea/agent-config"
+          }
+        }
+      },
+      {
+        "description": "the op branch.delete, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "branch.delete",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation"
+          }
+        }
+      },
+      {
+        "description": "the op tag.create, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "tag.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "tag": "v1.0.0",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "description": "the op release.create, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "release.create",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "tag": "v1.0.0"
+          }
+        }
+      },
+      {
+        "description": "the op repo.settings, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "repo.settings",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "allow_auto_merge": true
+          }
+        }
+      },
+      {
+        "description": "the op gist.create, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "gist.create",
+          "params": {
+            "files": {
+              "a.txt": "x"
+            }
+          }
+        }
+      },
+      {
+        "description": "the op run.dispatch, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "run.dispatch",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "workflow": "ci.yml",
+            "ref": "main"
+          }
+        }
+      },
+      {
+        "description": "the op run.cancel, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "run.cancel",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42
+          }
+        }
+      },
+      {
+        "description": "the op api.rest, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "api.rest",
+          "params": {
+            "method": "PUT",
+            "path": "/repos/furedea/agent-platform/pulls/7/merge"
+          }
+        }
+      },
+      {
+        "description": "the op api.graphql, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "api.graphql",
+          "params": {
+            "query": "mutation { mergePullRequest(input: {}) { clientMutationId } }"
+          }
+        }
+      },
+      {
+        "description": "the op Git.Push, which the Gateway does not offer",
+        "rejected_at": "/op",
+        "instance": {
+          "op": "Git.Push",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "branch": "feat/foundation",
+            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "lease": {
+              "expect": "at",
+              "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      {
+        "description": "a request without an op",
+        "rejected_at": "",
+        "instance": {
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "body": "CI is green."
+          }
+        }
+      },
+      {
+        "description": "a token beside the request",
+        "rejected_at": "/token",
+        "instance": {
+          "op": "pr.comment",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "body": "CI is green."
+          },
+          "token": "ghs_x"
+        }
+      },
+      {
+        "description": "an op given as a list",
+        "rejected_at": "/op",
+        "instance": {
+          "op": [
+            "pr.comment"
+          ],
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "body": "CI is green."
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "failed job logs of one run",
+        "instance": {
+          "op": "run.logs",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "run ID zero",
+        "rejected_at": "/params/run_id",
+        "instance": {
+          "op": "run.logs",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 0
+          }
+        }
+      },
+      {
+        "description": "a request for every job's log",
+        "rejected_at": "/params/all",
+        "instance": {
+          "op": "run.logs",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "run_id": 42,
+            "all": true
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "run.logs",
+          "result": {
+            "logs": [
+              {
+                "job_id": 4201,
+                "job_name": "test",
+                "log": "error: test failed"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "run.logs",
+          "result": {
+            "logs": [
+              {
+                "job_id": 4201,
+                "job_name": "test",
+                "log": "error: test failed"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

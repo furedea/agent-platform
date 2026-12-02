@@ -1,0 +1,196 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "add a label",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "add_labels": [
+                "enhancement"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "attach sub-issues and remove a label",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "add_sub_issues": [
+                4,
+                5
+              ],
+              "remove_labels": [
+                "bug"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "no change",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {}
+          }
+        }
+      },
+      {
+        "description": "closing",
+        "rejected_at": "/params/changes/state",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "state": "closed"
+            }
+          }
+        }
+      },
+      {
+        "description": "a transfer",
+        "rejected_at": "/params/changes/transfer_to",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "transfer_to": "furedea/agent-config"
+            }
+          }
+        }
+      },
+      {
+        "description": "an empty sub-issue list",
+        "rejected_at": "/params/changes/add_sub_issues",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "add_sub_issues": []
+            }
+          }
+        }
+      },
+      {
+        "description": "deletion beside the changes",
+        "rejected_at": "/params/delete",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 3,
+            "changes": {
+              "add_labels": [
+                "enhancement"
+              ]
+            },
+            "delete": true
+          }
+        }
+      },
+      {
+        "description": "a sub-issue listed twice",
+        "rejected_at": "/params/changes/add_sub_issues",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_sub_issues": [
+                5,
+                5
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a label both added and removed",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_labels": [
+                "bug"
+              ],
+              "remove_labels": [
+                "bug"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a label added and removed in different case, which GitHub treats as one label",
+        "rejected_at": "/params/changes",
+        "instance": {
+          "op": "issue.edit",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 2,
+            "changes": {
+              "add_labels": [
+                "Bug"
+              ],
+              "remove_labels": [
+                "bug"
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "issue.edit",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/furedea/agent-platform/issues/3"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "issue.edit",
+          "result": {
+            "number": 3,
+            "url": "https://github.com/furedea/agent-platform/issues/3",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

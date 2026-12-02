@@ -1,0 +1,381 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "the diff",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": [
+              "diff"
+            ]
+          }
+        }
+      },
+      {
+        "description": "every part",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": [
+              "diff",
+              "files",
+              "reviews",
+              "review_comments",
+              "checks"
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "nothing to include",
+        "rejected_at": "/params/include",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": []
+          }
+        }
+      },
+      {
+        "description": "an unknown part",
+        "rejected_at": "/params/include/0",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": [
+              "patch"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a duplicate part",
+        "rejected_at": "/params/include",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": [
+              "diff",
+              "diff"
+            ]
+          }
+        }
+      },
+      {
+        "description": "a missing include list",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7
+          }
+        }
+      },
+      {
+        "description": "an API path to read instead",
+        "rejected_at": "/params/path",
+        "instance": {
+          "op": "pr.read",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "include": [
+              "diff"
+            ],
+            "path": "/repos/furedea/agent-platform/pulls/7"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a typical result",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "author": "github-actions[bot]",
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+                "author": "furedea-agent[bot]",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a review and a review comment whose author account was deleted",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a legacy login with a trailing and a doubled hyphen",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "author": "old--name-",
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+                "author": "furedea-agent[bot]",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a review comment whose thread ID is in GitHub's legacy global-ID format",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "author": "github-actions[bot]",
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "MDIzOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFkMTIzNDU2Nzg5",
+                "author": "furedea-agent[bot]",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "an Enterprise Managed User login with its enterprise shortcode",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "author": "mona-cat_octo",
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+                "author": "furedea-agent[bot]",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "pr.read",
+          "result": {
+            "number": 7,
+            "files": [
+              {
+                "path": "README.md",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1
+              }
+            ],
+            "reviews": [
+              {
+                "id": 3001,
+                "author": "github-actions[bot]",
+                "state": "COMMENTED",
+                "body": "",
+                "submitted_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "review_comments": [
+              {
+                "id": 2001,
+                "thread_id": "PRRT_kwDOABCDEF4AbCdE",
+                "author": "furedea-agent[bot]",
+                "path": "README.md",
+                "line": 3,
+                "body": "nit",
+                "created_at": "2026-12-01T10:00:00Z"
+              }
+            ],
+            "checks": [
+              {
+                "name": "all-green",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/furedea/agent-platform/actions/runs/42"
+              }
+            ],
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}
