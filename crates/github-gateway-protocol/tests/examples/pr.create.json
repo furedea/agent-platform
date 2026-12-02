@@ -242,6 +242,39 @@
             "token": "ghs_x"
           }
         }
+      },
+      {
+        "description": "a URL with a query but no host",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://?query"
+          }
+        }
+      },
+      {
+        "description": "a URL with a fragment but no host",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://#fragment"
+          }
+        }
+      },
+      {
+        "description": "a URL with user info but no host",
+        "rejected_at": "/result/url",
+        "instance": {
+          "op": "pr.create",
+          "result": {
+            "number": 3,
+            "url": "https://user@/x"
+          }
+        }
       }
     ]
   }

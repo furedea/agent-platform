@@ -27,7 +27,7 @@ pub struct DatabaseId(NonZeroU64);
 #[serde(transparent)]
 pub struct ReviewThreadId(BoundedText<REVIEW_THREAD_ID_MAX>);
 
-/// An `https://` URL GitHub reports.
+/// An `https://` URL with a host, as GitHub reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct Url(String);
@@ -132,15 +132,41 @@ fn check_https_url(value: &str) -> Result<(), UrlError> {
     }
 }
 
-/// `https://` followed by a host, with no whitespace or control characters.
+/// `https://` followed by an authority with a host name, and no whitespace or control characters.
 fn is_https_url(url: &str) -> bool {
-    url.strip_prefix("https://").is_some_and(|rest| {
-        !rest.is_empty()
-            && !rest.starts_with('/')
-            && !rest
-                .chars()
-                .any(|character| character.is_whitespace() || character.is_control())
-    })
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    is_authority(authority)
+        && !rest
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+}
+
+/// `[userinfo@]host[:port]` with a host of ASCII letters, digits, `.`, and `-`, and a numeric
+/// port.
+fn is_authority(authority: &str) -> bool {
+    let host_and_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host_and_port)| host_and_port);
+    let (host, port) = host_and_port
+        .split_once(':')
+        .map_or((host_and_port, None), |(host, port)| (host, Some(port)));
+    is_host_name(host) && port.is_none_or(is_port)
+}
+
+/// A non-empty host name of ASCII letters, digits, `.`, and `-`.
+fn is_host_name(host: &str) -> bool {
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
+/// A non-empty run of ASCII digits.
+fn is_port(port: &str) -> bool {
+    !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Checks that `value` is a UTC timestamp.
