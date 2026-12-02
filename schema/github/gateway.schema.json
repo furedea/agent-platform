@@ -1183,7 +1183,6 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "author",
         "state",
         "body"
       ],
@@ -1192,6 +1191,7 @@
           "$ref": "#/$defs/DatabaseId"
         },
         "author": {
+          "description": "Absent when the author account was deleted.",
           "$ref": "#/$defs/Login"
         },
         "state": {
@@ -1217,7 +1217,6 @@
       "required": [
         "id",
         "thread_id",
-        "author",
         "path",
         "body",
         "created_at"
@@ -1230,6 +1229,7 @@
           "$ref": "#/$defs/ReviewThreadId"
         },
         "author": {
+          "description": "Absent when the author account was deleted.",
           "$ref": "#/$defs/Login"
         },
         "path": {
@@ -1311,7 +1311,6 @@
       "required": [
         "id",
         "name",
-        "head_branch",
         "head_oid",
         "event",
         "status",
@@ -1326,6 +1325,7 @@
           "type": "string"
         },
         "head_branch": {
+          "description": "Absent when GitHub reports no head branch for the run.",
           "$ref": "#/$defs/BranchName"
         },
         "head_oid": {
@@ -1482,28 +1482,14 @@
     },
     "Error": {
       "description": "Why the Gateway did not perform a request. Codes other than invalid_request come from checks that need configuration or GitHub state, which the schema cannot express.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "code",
-        "message"
-      ],
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/ErrorCode"
+      "oneOf": [
+        {
+          "$ref": "#/$defs/GatewayError"
         },
-        "message": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "github_status": {
-          "description": "The HTTP status GitHub returned, for github_rejected.",
-          "type": "integer",
-          "minimum": 100,
-          "maximum": 599
+        {
+          "$ref": "#/$defs/GithubRejectedError"
         }
-      }
+      ]
     },
     "ErrorCode": {
       "oneOf": [
@@ -1544,10 +1530,6 @@
           "description": "The repository, number, comment, thread, or run does not exist."
         },
         {
-          "const": "github_rejected",
-          "description": "GitHub refused the operation; github_status carries its status."
-        },
-        {
           "const": "github_unavailable",
           "description": "GitHub could not be reached or rate-limited the Gateway."
         },
@@ -1558,9 +1540,9 @@
       ]
     },
     "Login": {
-      "description": "A GitHub user or App bot login.",
+      "description": "A GitHub user or App bot login as GitHub reports it. Older accounts may end in a hyphen or contain consecutive hyphens.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}(?:\\[bot\\])?$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\\[bot\\])?$"
     },
     "Repository": {
       "description": "A repository in owner/name form. The owner follows GitHub's account name rules (alphanumerics and single inner hyphens); the name excludes '.' and '..'.",
@@ -1569,15 +1551,30 @@
       "pattern": "^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}/(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}|\\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98}|\\.\\.[A-Za-z0-9._-]{1,98})$"
     },
     "BranchName": {
-      "description": "A branch name (without refs/heads/) that git check-ref-format accepts, restricted to ASCII letters, digits, '_', '-', '.', and '/'. Components may not start or end with '.', contain '..', or end with '.lock'.",
+      "description": "A branch name (without refs/heads/) that git check-ref-format --branch accepts: no ASCII control characters, space, ~ ^ : ? * [ or backslash; no empty component, no component starting with . or ending with .lock; no .., no @{; not starting with -; not ending with . or /; not @ or HEAD. Names agents write are further restricted by AgentBranchName.",
       "type": "string",
       "minLength": 1,
-      "maxLength": 255,
-      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)*$",
+      "maxLength": 1024,
+      "pattern": "^[^\\x00-\\x20\\x7f~^:?*\\[\\\\/.][^\\x00-\\x20\\x7f~^:?*\\[\\\\/]*(?:/[^\\x00-\\x20\\x7f~^:?*\\[\\\\/.][^\\x00-\\x20\\x7f~^:?*\\[\\\\/]*)*$",
       "not": {
         "anyOf": [
           {
             "const": "HEAD"
+          },
+          {
+            "const": "@"
+          },
+          {
+            "pattern": "^-"
+          },
+          {
+            "pattern": "\\.\\."
+          },
+          {
+            "pattern": "@\\{"
+          },
+          {
+            "pattern": "\\.$"
           },
           {
             "pattern": "\\.lock(?:/|$)"
@@ -1655,6 +1652,51 @@
       "description": "A UTC timestamp in the form GitHub returns (RFC 3339 with a Z offset).",
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "GatewayError": {
+      "description": "A refusal decided by the Gateway itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "$ref": "#/$defs/ErrorMessage"
+        }
+      }
+    },
+    "GithubRejectedError": {
+      "description": "GitHub refused the operation; github_status carries the HTTP status it returned.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "github_status"
+      ],
+      "properties": {
+        "code": {
+          "const": "github_rejected"
+        },
+        "message": {
+          "$ref": "#/$defs/ErrorMessage"
+        },
+        "github_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        }
+      }
+    },
+    "ErrorMessage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
     }
   }
 }

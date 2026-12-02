@@ -33,23 +33,24 @@ The schema carries every check that needs only the request itself. The Gateway p
 that need its configuration or GitHub state, after the request has passed the schema, and reports
 them with the `Error` codes other than `invalid_request`.
 
-| Check                                                                          | Schema |     Gateway (stage 2)      |
-| ------------------------------------------------------------------------------ | :----: | :------------------------: |
-| Op is one of the list above; no unknown fields                                 |   ✓    |                            |
-| Repository in `owner/name` form                                                |   ✓    |                            |
-| Repository is in the trusted owners                                            |        | ✓ `repository_not_allowed` |
-| Branch name follows `git check-ref-format` (ASCII subset)                      |   ✓    |                            |
-| Pushed or PR head branch is `<type>/<kebab-subject>`, so never `main` or a tag |   ✓    |                            |
-| Branch is not the default branch and has no ruleset forbidding the push        |        |    ✓ `ref_not_allowed`     |
-| Push lease is present (`absent` or `at` an object ID)                          |   ✓    |                            |
-| Remote branch matches the lease                                                |        |     ✓ `lease_mismatch`     |
-| Bundle is base64; object IDs are full hex                                      |   ✓    |                            |
-| Bundle verifies, contains `new_oid`, connects to remote history                |        |     ✓ `bundle_invalid`     |
-| Title, body, and label lengths within GitHub's limits                          |   ✓    |                            |
-| Total payload size                                                             |        |   ✓ `payload_too_large`    |
-| No secrets in bodies or pushed files                                           |        |    ✓ `secret_detected`     |
-| Edited comment, thread's pull request, or rerun run belongs to the App         |        |    ✓ `not_app_authored`    |
-| Number, comment, thread, or run exists                                         |        |       ✓ `not_found`        |
+| Check                                                                              | Schema |     Gateway (stage 2)      |
+| ---------------------------------------------------------------------------------- | :----: | :------------------------: |
+| Op is one of the list above; no unknown fields                                     |   ✓    |                            |
+| Repository in `owner/name` form                                                    |   ✓    |                            |
+| Repository is in the trusted owners                                                |        | ✓ `repository_not_allowed` |
+| Branch name follows `git check-ref-format --branch`, so never an option or refspec |   ✓    |                            |
+| Pushed or PR head branch is `<type>/<kebab-subject>`, so never `main` or a tag     |   ✓    |                            |
+| Branch is not the default branch and has no ruleset forbidding the push            |        |    ✓ `ref_not_allowed`     |
+| Push lease is present (`absent` or `at` an object ID)                              |   ✓    |                            |
+| Remote branch matches the lease                                                    |        |     ✓ `lease_mismatch`     |
+| Bundle is base64; object IDs are full hex                                          |   ✓    |                            |
+| Bundle verifies, contains `new_oid`, connects to remote history                    |        |     ✓ `bundle_invalid`     |
+| Title, body, and label lengths within GitHub's limits                              |   ✓    |                            |
+| `github_status` present exactly when GitHub refused (`github_rejected`)            |   ✓    |                            |
+| Total payload size                                                                 |        |   ✓ `payload_too_large`    |
+| No secrets in bodies or pushed files                                               |        |    ✓ `secret_detected`     |
+| Edited comment, thread's pull request, or rerun run belongs to the App             |        |    ✓ `not_app_authored`    |
+| Number, comment, thread, or run exists                                             |        |       ✓ `not_found`        |
 
 GitHub itself still enforces rulesets, App permissions, and workflow-file protection; the Gateway
 does not repeat those (#291 §1).

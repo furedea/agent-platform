@@ -51,6 +51,23 @@
           "message": "x",
           "token": "ghs_x"
         }
+      },
+      {
+        "description": "a GitHub refusal without its status",
+        "rejected_at": "",
+        "instance": {
+          "code": "github_rejected",
+          "message": "x"
+        }
+      },
+      {
+        "description": "a status on an error GitHub did not return",
+        "rejected_at": "/github_status",
+        "instance": {
+          "code": "lease_mismatch",
+          "message": "x",
+          "github_status": 409
+        }
       }
     ]
   }
