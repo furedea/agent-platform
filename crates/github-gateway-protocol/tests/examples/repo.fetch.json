@@ -229,6 +229,19 @@
             ]
           }
         }
+      },
+      {
+        "description": "a forced refspec",
+        "rejected_at": "/params/branches/0",
+        "instance": {
+          "op": "repo.fetch",
+          "params": {
+            "repository": "furedea/private-notes",
+            "branches": [
+              "+main"
+            ]
+          }
+        }
       }
     ]
   },

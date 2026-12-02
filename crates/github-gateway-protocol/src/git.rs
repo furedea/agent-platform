@@ -41,8 +41,9 @@ pub enum BranchNameError {
     /// The name is empty or longer than the Gateway accepts.
     #[error("has {0} characters, outside 1 to {BRANCH_NAME_MAX}")]
     Length(usize),
-    /// The name is `HEAD` or starts with `-`, so git would read it as something else.
-    #[error("{0:?} names HEAD or an option")]
+    /// The name is `HEAD` or starts with `-` or `+`, so git would read it as HEAD, an option, or
+    /// a forced refspec.
+    #[error("{0:?} names HEAD, an option, or a forced refspec")]
     Reserved(String),
     /// The name breaks a rule of `git check-ref-format --branch`.
     #[error("{0:?} is not a valid branch name for git check-ref-format --branch")]
@@ -134,7 +135,7 @@ fn check_branch_name(name: &str) -> Result<(), BranchNameError> {
     if !(1..=BRANCH_NAME_MAX).contains(&length) {
         return Err(BranchNameError::Length(length));
     }
-    if name == "HEAD" || name.starts_with('-') {
+    if name == "HEAD" || name.starts_with(['-', '+']) {
         return Err(BranchNameError::Reserved(name.to_owned()));
     }
     let is_ref_format = name.split('/').all(is_ref_component)
