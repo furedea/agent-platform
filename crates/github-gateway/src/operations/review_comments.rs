@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 use super::{Operations, without_nulls};
 use crate::config::rest_login;
 use crate::error::{Outcome, Refusal};
-use crate::github_client::MAX_PAGES;
 
+/// The most calls to GitHub that reading the review comments of one pull request makes.
+const MAX_CALLS: usize = 100;
 /// The most bytes of review comments, as JSON, that one `pr.read` returns.
 const COMMENTS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 
@@ -23,6 +24,46 @@ const THREAD_COMMENTS_QUERY: &str = "query($id: ID!, $after: String) { node(id: 
     pageInfo { hasNextPage endCursor } nodes { databaseId author { login __typename } path line \
     body createdAt } } } } }";
 
+/// What one `pr.read` of review comments may spend: bytes of comments, and calls to GitHub.
+#[derive(Debug, Default)]
+struct Budget {
+    bytes: usize,
+    calls: usize,
+}
+
+impl Budget {
+    /// Counts a call to GitHub, refusing the call that goes over.
+    fn charge_call(&mut self) -> Outcome<()> {
+        self.calls += 1;
+        check_calls(self.calls)
+    }
+
+    /// Counts `comments`, refusing when the text held so far is more than a response may hold.
+    fn charge_bytes(&mut self, comments: &[Value]) -> Outcome<()> {
+        self.bytes += bytes_of(comments);
+        check_bytes(self.bytes)
+    }
+}
+
+fn check_calls(calls: usize) -> Outcome<()> {
+    if calls > MAX_CALLS {
+        Err(too_long())
+    } else {
+        Ok(())
+    }
+}
+
+fn check_bytes(bytes: usize) -> Outcome<()> {
+    if bytes > COMMENTS_BUDGET_BYTES {
+        Err(Refusal::gateway(
+            ErrorCode::PayloadTooLarge,
+            "the review comments hold more text than the Gateway returns",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// The review comments of a pull request, each with the thread it belongs to.
 pub(super) async fn review_comments(
     ops: &Operations,
@@ -30,73 +71,61 @@ pub(super) async fn review_comments(
     number: u64,
 ) -> Outcome<Vec<Value>> {
     let (owner, name) = repository.as_str().split_once('/').unwrap_or_default();
+    let mut budget = Budget::default();
     let mut comments = Vec::new();
     let mut cursor = Value::Null;
     let mut more = true;
-    let mut spent = 0;
-    let mut pages = 0;
-    while more && pages < MAX_PAGES {
+    while more {
+        budget.charge_call()?;
         let variables = json!({ "owner": owner, "name": name, "number": number, "after": cursor });
         let data = ops.github.graphql(THREADS_QUERY, &variables).await?;
         let threads = data
             .pointer("/repository/pullRequest/reviewThreads")
             .unwrap_or(&Value::Null);
-        let gathered = comments_of_threads(ops, threads, spent).await?;
-        spent += bytes_of(&gathered);
-        refuse_over_budget(spent)?;
-        comments.extend(gathered);
+        comments.extend(comments_of_threads(ops, threads, &mut budget).await?);
         more = has_next_page(threads);
         cursor = end_cursor(threads);
-        pages += 1;
-    }
-    if more { Err(too_long()) } else { Ok(comments) }
-}
-
-/// The comments of the threads on one page of threads, when `spent` bytes of comment text are
-/// already gathered.
-async fn comments_of_threads(
-    ops: &Operations,
-    threads: &Value,
-    spent: usize,
-) -> Outcome<Vec<Value>> {
-    let mut comments = Vec::new();
-    let mut used = spent;
-    for thread in nodes_of(threads) {
-        let gathered = comments_of_thread(ops, thread, used).await?;
-        used += bytes_of(&gathered);
-        refuse_over_budget(used)?;
-        comments.extend(gathered);
     }
     Ok(comments)
 }
 
-/// Every comment of one thread, following its pages, when `spent` bytes of comment text are
-/// already gathered.
-async fn comments_of_thread(ops: &Operations, thread: &Value, spent: usize) -> Outcome<Vec<Value>> {
+/// The comments of the threads on one page of threads.
+async fn comments_of_threads(
+    ops: &Operations,
+    threads: &Value,
+    budget: &mut Budget,
+) -> Outcome<Vec<Value>> {
+    let mut comments = Vec::new();
+    for thread in nodes_of(threads) {
+        comments.extend(comments_of_thread(ops, thread, budget).await?);
+    }
+    Ok(comments)
+}
+
+/// Every comment of one thread, following its pages.
+async fn comments_of_thread(
+    ops: &Operations,
+    thread: &Value,
+    budget: &mut Budget,
+) -> Outcome<Vec<Value>> {
     let thread_id = thread.get("id").cloned().unwrap_or(Value::Null);
     let first = thread.get("comments").unwrap_or(&Value::Null);
     let mut nodes: Vec<Value> = nodes_of(first).to_vec();
-    let mut used = spent + bytes_of(&nodes);
-    refuse_over_budget(used)?;
+    budget.charge_bytes(&nodes)?;
     let mut cursor = end_cursor(first);
     let mut more = has_next_page(first);
-    let mut pages = 1;
-    while more && pages < MAX_PAGES {
+    while more {
+        budget.charge_call()?;
         let variables = json!({ "id": thread_id, "after": cursor });
         let data = ops
             .github
             .graphql(THREAD_COMMENTS_QUERY, &variables)
             .await?;
         let page = data.pointer("/node/comments").unwrap_or(&Value::Null);
-        used += bytes_of(nodes_of(page));
-        refuse_over_budget(used)?;
+        budget.charge_bytes(nodes_of(page))?;
         nodes.extend_from_slice(nodes_of(page));
         more = has_next_page(page);
         cursor = end_cursor(page);
-        pages += 1;
-    }
-    if more {
-        return Err(too_long());
     }
     Ok(nodes
         .iter()
@@ -156,18 +185,6 @@ fn bytes_of(comments: &[Value]) -> usize {
         .iter()
         .map(|comment| comment.to_string().len())
         .sum()
-}
-
-/// Refuses when the comments gathered so far hold more text than a response may.
-fn refuse_over_budget(bytes: usize) -> Outcome<()> {
-    if bytes > COMMENTS_BUDGET_BYTES {
-        Err(Refusal::gateway(
-            ErrorCode::PayloadTooLarge,
-            "the review comments hold more text than the Gateway returns",
-        ))
-    } else {
-        Ok(())
-    }
 }
 
 fn too_long() -> Refusal {

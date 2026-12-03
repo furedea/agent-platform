@@ -291,3 +291,18 @@ async fn check_runs_that_github_counts_but_does_not_list_are_refused() {
 
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_pull_request_with_endless_review_threads_costs_a_bounded_number_of_calls() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let endless = threads_page(&[thread("T", &[1], false)], true);
+    harness.github.on_graphql("reviewThreads", &endless);
+
+    let reply = harness.send(&read_request("review_comments")).await;
+
+    assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
+    assert!(harness.github.graphql_calls("reviewThreads").len() <= 101);
+}
