@@ -129,3 +129,16 @@ async fn github_receives_the_write_token_and_the_token_is_read_again_for_each_re
         Some("Bearer ghs_the_rotated_token")
     );
 }
+
+#[tokio::test]
+async fn a_repository_with_very_many_branches_is_pushed_to_like_any_other() {
+    let (harness, work) = with_repository().await;
+    harness.remotes.add_branches(REPO, 30_000);
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+}

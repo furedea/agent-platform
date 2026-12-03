@@ -101,19 +101,6 @@ impl Mirror {
             .await;
         tip_from(answer)
     }
-
-    /// Every branch tip of the mirror.
-    pub(crate) async fn tips(&self) -> Outcome<Vec<ObjectId>> {
-        let listed = self
-            .git
-            .run(&["for-each-ref", "--format=%(objectname)", "refs/heads/"])
-            .await
-            .map_err(|failure| internal("cannot list the mirror", &failure))?;
-        String::from_utf8_lossy(&listed)
-            .lines()
-            .map(|line| parse_object_id(line.as_bytes()))
-            .collect()
-    }
 }
 
 /// Sends the objects of everything the mirror does next to a directory of their own, so objects

@@ -49,6 +49,11 @@ impl RequestSummary {
         &self.repository
     }
 
+    /// The repository as the audit log records it: a name that holds a credential is redacted.
+    pub(crate) fn recorded_repository(&self) -> String {
+        recorded(self.repository.as_str())
+    }
+
     /// What the request acts on, when it acts on one thing.
     pub(crate) fn target(&self) -> Option<&Target> {
         self.target.as_ref()

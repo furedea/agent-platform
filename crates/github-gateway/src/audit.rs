@@ -45,12 +45,12 @@ pub(crate) struct AuditEvent<'a> {
 
 /// One line of the audit log.
 #[derive(Debug, Serialize)]
-struct AuditRecord<'a> {
+struct AuditRecord {
     timestamp: String,
     caller_uid: Option<u32>,
     caller_pid: Option<u32>,
     op: Option<&'static str>,
-    repository: Option<&'a str>,
+    repository: Option<String>,
     target: Option<Target>,
     payload_digest: String,
     outcome: String,
@@ -75,15 +75,15 @@ impl AuditLog {
     }
 }
 
-impl<'a> AuditRecord<'a> {
-    fn of(event: &AuditEvent<'a>) -> Self {
+impl AuditRecord {
+    fn of(event: &AuditEvent<'_>) -> Self {
         let summary = event.summary;
         Self {
             timestamp: now_rfc3339(),
             caller_uid: event.caller.uid,
             caller_pid: event.caller.pid,
             op: summary.map(RequestSummary::op),
-            repository: summary.map(|summary| summary.repository().as_str()),
+            repository: summary.map(RequestSummary::recorded_repository),
             target: summary.and_then(|summary| summary.target().cloned()),
             payload_digest: sha256_hex(event.raw_request),
             outcome: outcome_name(event.outcome),
@@ -97,7 +97,7 @@ fn create_parent(path: &Path) -> std::io::Result<()> {
 }
 
 /// Writes one line and flushes it.
-fn append(file: &Mutex<File>, record: &AuditRecord<'_>) -> std::io::Result<()> {
+fn append(file: &Mutex<File>, record: &AuditRecord) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     line.push(b'\n');
     let mut file = file

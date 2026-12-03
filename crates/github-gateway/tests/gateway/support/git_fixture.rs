@@ -101,6 +101,20 @@ impl Remotes {
         found.then(|| git(&path, &["rev-parse", &reference]))
     }
 
+    /// Adds `count` branches, all at the tip of `main`, by writing them straight into the remote's
+    /// packed refs.
+    pub(crate) fn add_branches(&self, repository: &str, count: usize) {
+        let path = self.path(repository);
+        let main = git(&path, &["rev-parse", "main"]);
+        let existing = git(&path, &["pack-refs", "--all"]);
+        let packed = std::fs::read_to_string(path.join("packed-refs")).unwrap_or(existing);
+        let lines: Vec<String> = (0..count)
+            .map(|index| format!("{main} refs/heads/chore/bot-{index}\n"))
+            .collect();
+        let lines = lines.concat();
+        std::fs::write(path.join("packed-refs"), format!("{packed}{lines}")).unwrap();
+    }
+
     /// Installs a `pre-receive` hook in a remote, as GitHub's own receive hooks would act.
     pub(crate) fn install_pre_receive(&self, repository: &str, script: &str) {
         let hook = self.path(repository).join("hooks").join("pre-receive");

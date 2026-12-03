@@ -172,3 +172,21 @@ async fn pushing_to_a_branch_whose_name_holds_a_credential_is_refused_before_any
     assert_eq!(reply.code(), "secret_detected", "{}", reply.json);
     assert!(harness.github.calls().is_empty());
 }
+
+#[tokio::test]
+async fn a_repository_name_that_holds_a_credential_is_never_logged() {
+    let harness = Harness::start().await;
+    let name = format!("{}{}", "ghp_", "a1B2c3D4".repeat(5));
+    let request =
+        json!({ "op": "run.list", "params": { "repository": format!("furedea/{name}") } });
+    harness.github.on(
+        Route::get(&format!("/repos/furedea/{name}/actions/runs")),
+        Answer::ok(&json!({ "workflow_runs": [] })),
+    );
+
+    harness.send(&request).await;
+
+    let log = std::fs::read_to_string(harness.audit_path()).unwrap();
+    assert!(!log.contains(&name), "{log}");
+    assert_eq!(harness.audit()[0]["repository"], "[redacted: credential]");
+}
