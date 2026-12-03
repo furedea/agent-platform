@@ -14,7 +14,10 @@ use crate::operations::{Operations, StartupError};
 use crate::request_summary::RequestSummary;
 
 /// The file in the state directory that the running Gateway locks.
-const INSTANCE_LOCK_FILE: &str = "gateway.lock";
+const STATE_LOCK_FILE: &str = "gateway.lock";
+/// The file in the mirror directory that the running Gateway locks; a different name, so the two
+/// directories may be the same one.
+const MIRRORS_LOCK_FILE: &str = "mirrors.lock";
 /// What the agent receives when even the error response cannot be built.
 const FALLBACK_RESPONSE: &[u8] = br#"{"code":"internal","message":"the Gateway failed"}"#;
 
@@ -31,15 +34,15 @@ pub struct Gateway {
 
 /// Takes the lock that keeps a second Gateway from using the same directory, whose mirrors and
 /// quarantine are not shared between processes.
-fn lock_instance(state_dir: &Path) -> Result<File, StartupError> {
+fn lock_instance(directory: &Path, name: &str) -> Result<File, StartupError> {
     let state = |source| StartupError::State {
         what: "the instance lock",
         source,
     };
-    std::fs::create_dir_all(state_dir).map_err(state)?;
-    let file = File::create(state_dir.join(INSTANCE_LOCK_FILE)).map_err(state)?;
+    std::fs::create_dir_all(directory).map_err(state)?;
+    let file = File::create(directory.join(name)).map_err(state)?;
     file.try_lock()
-        .map_err(|_| StartupError::AlreadyRunning(state_dir.to_owned()))?;
+        .map_err(|_| StartupError::AlreadyRunning(directory.to_owned()))?;
     Ok(file)
 }
 
@@ -62,8 +65,8 @@ impl Gateway {
             })?;
         Ok(Self {
             _instance: [
-                lock_instance(&config.state_dir)?,
-                lock_instance(&config.mirrors_dir)?,
+                lock_instance(&config.state_dir, STATE_LOCK_FILE)?,
+                lock_instance(&config.mirrors_dir, MIRRORS_LOCK_FILE)?,
             ],
             operations: Operations::new(config)?,
             audit,

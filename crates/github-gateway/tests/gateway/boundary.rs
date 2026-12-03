@@ -153,3 +153,21 @@ async fn a_second_gateway_cannot_use_the_mirror_directory_of_a_running_one_eithe
         Err(github_gateway::StartupError::AlreadyRunning(_))
     ));
 }
+
+#[tokio::test]
+async fn one_directory_may_serve_as_both_state_and_mirrors() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = serde_json::from_value::<github_gateway::GatewayConfig>(json!({
+        "token_path": dir.path().join("token"),
+        "state_dir": dir.path(),
+        "mirrors_dir": dir.path(),
+        "audit_log_path": dir.path().join("audit.jsonl"),
+        "trusted_owners": ["furedea"],
+        "app_login": "furedea-agent[bot]",
+        "github_api_url": "http://127.0.0.1:9",
+        "git_remote_template": "/nowhere/{repository}.git",
+    }))
+    .unwrap();
+
+    assert!(github_gateway::Gateway::new(&config).is_ok());
+}
