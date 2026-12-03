@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
 
 use crate::token::Token;
@@ -20,6 +20,8 @@ use crate::token::Token;
 /// How long one git command may run before it is killed. A stalled connection to GitHub would
 /// otherwise hold a repository's mirror for as long as the Gateway lives.
 const GIT_TIMEOUT: Duration = Duration::from_mins(10);
+/// What a failure says when a command printed more than it was allowed to.
+const OVER_LIMIT: &str = "git printed more than the Gateway allows";
 /// The most bytes of git's error output kept in a failure.
 const STDERR_MAX_BYTES: usize = 2000;
 /// Configuration every command runs with.
@@ -93,6 +95,15 @@ impl Git {
         run_to_end(build_command(self, args, None), None).await
     }
 
+    /// Runs `git <args>`, and stops it with a failure when it prints more than `max_bytes`.
+    pub(crate) async fn run_capped(
+        &self,
+        args: &[&str],
+        max_bytes: usize,
+    ) -> Result<GitOutput, GitFailure> {
+        run_capped(build_command(self, args, None), max_bytes, GIT_TIMEOUT).await
+    }
+
     /// Runs `git <args>` with `input` on its standard input.
     pub(crate) async fn run_with_input(
         &self,
@@ -134,6 +145,11 @@ impl GitFailure {
     /// Whether git's error output contains `text`.
     pub(crate) fn mentions(&self, text: &str) -> bool {
         self.stderr.contains(text)
+    }
+
+    /// Whether the command was stopped for printing too much.
+    pub(crate) fn is_over_limit(&self) -> bool {
+        self.stderr == OVER_LIMIT
     }
 
     fn without_exit(stderr: String) -> Self {
@@ -236,6 +252,56 @@ async fn run_within(
     let output = finished
         .map_err(|error| GitFailure::without_exit(format!("git did not finish: {error}")))?;
     output_of(&output)
+}
+
+/// Runs a command that takes no input, and fails when it prints more than `max_bytes`.
+async fn run_capped(
+    mut command: Command,
+    max_bytes: usize,
+    limit: Duration,
+) -> Result<GitOutput, GitFailure> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| GitFailure::without_exit(format!("git did not start: {error}")))?;
+    let timed_out = || GitFailure::without_exit("git did not finish in time".to_owned());
+    let captured = tokio::time::timeout(limit, capture(&mut child, max_bytes))
+        .await
+        .map_err(|_| timed_out())??;
+    let finished = tokio::time::timeout(limit, child.wait_with_output())
+        .await
+        .map_err(|_| timed_out())?;
+    let output = finished
+        .map_err(|error| GitFailure::without_exit(format!("git did not finish: {error}")))?;
+    output_of(&Output {
+        stdout: captured,
+        ..output
+    })
+}
+
+/// Reads the standard output of `child`, up to `max_bytes`. A child that prints more is killed
+/// when it is dropped.
+async fn capture(child: &mut Child, max_bytes: usize) -> Result<Vec<u8>, GitFailure> {
+    let Some(stdout) = child.stdout.take() else {
+        return Ok(Vec::new());
+    };
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut captured = Vec::new();
+    stdout
+        .take(limit)
+        .read_to_end(&mut captured)
+        .await
+        .map_err(|error| GitFailure::without_exit(format!("cannot read git: {error}")))?;
+    if captured.len() > max_bytes {
+        Err(GitFailure::without_exit(OVER_LIMIT.to_owned()))
+    } else {
+        Ok(captured)
+    }
 }
 
 /// Feeds `input` to `child` while reading what it prints, so neither side waits on the other's
@@ -383,6 +449,31 @@ mod tests {
         ));
 
         assert_eq!(output.unwrap().len(), input.len());
+    }
+
+    #[test]
+    fn a_command_that_prints_without_end_is_stopped_at_the_cap() {
+        let started = std::time::Instant::now();
+
+        let failure = block_on(run_capped(
+            Command::new("yes"),
+            1000,
+            Duration::from_mins(1),
+        ))
+        .unwrap_err();
+
+        assert!(failure.is_over_limit(), "{}", failure.stderr);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_command_that_prints_within_the_cap_returns_its_output() {
+        let mut echo = Command::new("echo");
+        echo.arg("hello");
+
+        let output = block_on(run_capped(echo, 1000, Duration::from_mins(1))).unwrap();
+
+        assert_eq!(output, b"hello\n");
     }
 
     #[test]

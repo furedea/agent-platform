@@ -7,24 +7,79 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::caller::Caller;
 use crate::framing::{read_request_line, write_response_line};
 use crate::gateway::Gateway;
 
+/// The most connections served at once. Each can hold a request of `max_payload_bytes`.
+const MAX_CONNECTIONS: usize = 8;
+/// How long to wait before accepting again after an error that goes away.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// How long a client may take to send its request.
 const READ_TIMEOUT: Duration = Duration::from_mins(1);
 
-/// Accepts connections on `listener` and serves each on its own task, until accepting fails.
+/// Accepts connections on `listener` and serves each on its own task, at most
+/// [`MAX_CONNECTIONS`] at a time so that no client can use up the Gateway's memory or file
+/// descriptors, until the listener is gone for good.
 ///
 /// # Errors
 ///
-/// Returns the error that stopped the listener from accepting.
+/// Returns the error that stopped the listener from accepting, if it is not one that passes.
 pub async fn serve(listener: UnixListener, gateway: Arc<Gateway>) -> std::io::Result<()> {
+    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let (stream, _address) = listener.accept().await?;
-        tokio::spawn(serve_and_report(stream, Arc::clone(&gateway)));
+        accept_one(&listener, &gateway, &permits).await?;
     }
+}
+
+/// Waits for room for one more connection, then accepts and serves one.
+async fn accept_one(
+    listener: &UnixListener,
+    gateway: &Arc<Gateway>,
+    permits: &Arc<Semaphore>,
+) -> std::io::Result<()> {
+    let permit = Arc::clone(permits)
+        .acquire_owned()
+        .await
+        .map_err(std::io::Error::other)?;
+    match listener.accept().await {
+        Ok((stream, _address)) => {
+            spawn_serving(stream, gateway, permit);
+            Ok(())
+        }
+        Err(error) if passes(&error) => pause_after(&error).await,
+        Err(error) => Err(error),
+    }
+}
+
+fn spawn_serving(stream: UnixStream, gateway: &Arc<Gateway>, permit: OwnedSemaphorePermit) {
+    tokio::spawn(serve_and_report(stream, Arc::clone(gateway), permit));
+}
+
+/// Whether an `accept` error is one that goes away: a connection that was aborted, or a limit on
+/// descriptors that other connections will release.
+fn passes(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::OutOfMemory
+    ) || is_out_of_descriptors(error)
+}
+
+/// `EMFILE` and `ENFILE`, which Rust reports as no particular kind.
+fn is_out_of_descriptors(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(23 | 24))
+}
+
+async fn pause_after(error: &std::io::Error) -> std::io::Result<()> {
+    eprintln!("github-gateway: cannot accept a connection: {error}");
+    tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+    Ok(())
 }
 
 /// Reads one request line from `stream`, answers it, and finishes. The request is refused for
@@ -47,8 +102,13 @@ where
     write_response_line(writer, &response).await
 }
 
-/// Serves one connection, and reports why it failed if it did.
-async fn serve_and_report(stream: UnixStream, gateway: Arc<Gateway>) {
+/// Serves one connection, and reports why it failed if it did. The permit is returned when the
+/// connection is done.
+async fn serve_and_report(
+    stream: UnixStream,
+    gateway: Arc<Gateway>,
+    _permit: OwnedSemaphorePermit,
+) {
     let caller = stream.peer_cred().map(Caller::from).unwrap_or_default();
     if let Err(error) = serve_stream(stream, caller, &gateway).await {
         eprintln!("github-gateway: connection failed: {error}");

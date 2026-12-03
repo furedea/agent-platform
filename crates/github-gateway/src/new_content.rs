@@ -4,6 +4,7 @@ use github_gateway_protocol::{ErrorCode, ObjectId};
 
 use crate::bundle_import::invalid;
 use crate::error::{Outcome, Refusal};
+use crate::git::GitFailure;
 use crate::mirror::{Mirror, internal};
 use crate::secrets::find_secret;
 
@@ -14,6 +15,8 @@ const BATCH_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest file or message the Gateway scans. A bundle that is small compressed can hold a
 /// blob that is far larger, so the size of what a push adds is bounded, not only the request's.
 const MAX_OBJECT_BYTES: u64 = 32 * 1024 * 1024;
+/// The most bytes of object listing, about a million objects, that a push may add.
+const MAX_LISTING_BYTES: usize = 64 * 1024 * 1024;
 /// The most content, in total, that a push may add.
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -49,16 +52,27 @@ async fn new_objects(mirror: &Mirror, new_oid: &ObjectId) -> Outcome<Vec<NewObje
         "--not",
         "--branches",
     ];
-    let listed = mirror.git().run(&args).await.map_err(|failure| {
-        invalid(&format!(
-            "the bundle's history is incomplete: {}",
-            failure.stderr
-        ))
-    })?;
+    let listed = mirror
+        .git()
+        .run_capped(&args, MAX_LISTING_BYTES)
+        .await
+        .map_err(|failure| listing_refusal(&failure))?;
     Ok(String::from_utf8_lossy(&listed)
         .lines()
         .map(new_object)
         .collect())
+}
+
+/// The refusal for a listing that failed: too long, or the bundle's history is incomplete.
+fn listing_refusal(failure: &GitFailure) -> Refusal {
+    if failure.is_over_limit() {
+        Refusal::gateway(ErrorCode::PayloadTooLarge, "the push adds too many objects")
+    } else {
+        invalid(&format!(
+            "the bundle's history is incomplete: {}",
+            failure.stderr
+        ))
+    }
 }
 
 fn new_object(line: &str) -> NewObject {
