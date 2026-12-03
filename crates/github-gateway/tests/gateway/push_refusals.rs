@@ -396,3 +396,30 @@ async fn a_branch_someone_else_moved_and_restored_during_the_checks_is_not_pushe
     assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
     assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
 }
+
+/// A callback that makes GitHub report a `pull_request` rule on `BRANCH` from then on.
+fn add_pull_request_rule(github: FakeGithub) -> impl Fn() + Send + Sync + 'static {
+    move || {
+        let path = format!("/repos/{REPO}/rules/branches/{BRANCH_IN_URL}");
+        github.on(
+            Route::get(&path),
+            Answer::ok(&json!([{ "type": "pull_request" }])),
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_rule_added_during_the_checks_is_applied_before_the_push() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+    let path = format!("/repos/{REPO}/rules/branches/{BRANCH_IN_URL}");
+    let none = Answer::ok(&json!([])).then(add_pull_request_rule(harness.github.clone()));
+    harness.github.on(Route::get(&path), none);
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+}

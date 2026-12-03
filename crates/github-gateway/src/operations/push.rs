@@ -67,16 +67,20 @@ fn pushed_json(plan: &PlannedPush<'_>) -> Value {
     }))
 }
 
-/// Checks the bundle's history, then pushes it. The default branch is checked again after the
-/// checks that take time, as close to the push as can be: it can change meanwhile.
+/// Checks the bundle's history, then pushes it. The default branch, the branch's ownership, and
+/// its rules are checked again after the checks that take time, as close to the push as can be:
+/// they can change meanwhile.
 async fn push_checked_history(
     ops: &Operations,
     mirror: &Mirror,
     plan: &PlannedPush<'_>,
 ) -> Outcome<()> {
-    verify_new_history(mirror, plan).await?;
+    let fast_forward = verify_new_history(mirror, plan).await?;
     refuse_default_branch(ops, plan.params).await?;
     require_branch_still_the_apps(ops, plan).await?;
+    let rules = branch_rules(ops, plan.params).await?;
+    refuse_unless_updatable(&rules, plan.remote_tip.is_none())?;
+    refuse_non_fast_forward(&rules, fast_forward)?;
     let update = BranchUpdate {
         branch: plan.params.branch.as_str(),
         expected: plan.remote_tip.as_ref(),
@@ -143,8 +147,8 @@ async fn require_branch_still_the_apps(ops: &Operations, plan: &PlannedPush<'_>)
 }
 
 /// Imports the bundle and checks the history it brings against the mirror, the branch's rules,
-/// and the secret scan.
-async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<()> {
+/// and the secret scan. Returns whether the push is a fast-forward.
+async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<bool> {
     let new_oid = &plan.params.new_oid;
     import_bundle(mirror, &plan.params.bundle, new_oid).await?;
     if !connects_to_remote(mirror, new_oid).await? {
@@ -157,7 +161,8 @@ async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<
         None => true,
     };
     refuse_non_fast_forward(&plan.rules, fast_forward)?;
-    refuse_secrets_in_new_content(mirror, new_oid).await
+    refuse_secrets_in_new_content(mirror, new_oid).await?;
+    Ok(fast_forward)
 }
 
 /// Refuses a push whose lease does not match where the remote branch is.
