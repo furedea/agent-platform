@@ -153,6 +153,30 @@ async fn a_pull_request_becomes_a_draft_or_ready_only_when_it_is_not_already() {
 }
 
 #[tokio::test]
+async fn a_failed_draft_change_says_the_other_edits_are_applied() {
+    let harness = Harness::start().await;
+    stub_pull(&harness, APP, false);
+    harness.github.on_graphql(
+        "convertPullRequestToDraft",
+        &json!({ "data": null, "errors": [{ "type": "FORBIDDEN", "message": "denied" }] }),
+    );
+
+    let reply = harness
+        .send(&edit_request(
+            &json!({ "title": "feat: renamed", "draft": true }),
+        ))
+        .await;
+
+    assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
+    assert!(
+        reply.message().contains("not rolled back"),
+        "{}",
+        reply.message()
+    );
+    assert_eq!(harness.github.calls_to(&Route::patch(&pull(7))).len(), 1);
+}
+
+#[tokio::test]
 async fn a_pull_request_that_does_not_exist_is_not_found() {
     let harness = Harness::start().await;
     harness.github.on(
@@ -248,6 +272,7 @@ async fn the_parts_of_a_pull_request_are_read() {
     assert_eq!(result["reviews"][0]["state"], "CHANGES_REQUESTED");
     assert!(result["reviews"][1].get("author").is_none());
     assert_eq!(result["review_comments"][0]["thread_id"], "PRRT_1");
+    assert_eq!(result["review_comments"][0]["author"], "kaito");
     assert_eq!(result["review_comments"][1].get("line"), None);
     assert_eq!(result["checks"][0]["conclusion"], "success");
     assert!(result["checks"][1].get("conclusion").is_none());

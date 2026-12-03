@@ -1,18 +1,22 @@
 //! The review comments of a pull request, read through every page of threads and comments.
 
-use github_gateway_protocol::Repository;
+use github_gateway_protocol::{ErrorCode, Repository};
 use serde_json::{Value, json};
 
 use super::{Operations, without_nulls};
+use crate::config::rest_login;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::MAX_PAGES;
+
+/// The most bytes of comment text one `pr.read` returns.
+const COMMENTS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 
 /// What GitHub needs to list a pull request's threads, a page at a time.
 const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id \
     comments(first: 100) { pageInfo { hasNextPage endCursor } nodes { databaseId \
-    author { login } path line body createdAt } } } } } } }";
+    author { login __typename } path line body createdAt } } } } } } }";
 /// What GitHub needs to list the comments of a thread beyond the first page.
 const THREAD_COMMENTS_QUERY: &str = "query($id: ID!, $after: String) { node(id: $id) { \
     ... on PullRequestReviewThread { comments(first: 100, after: $after) { \
@@ -37,6 +41,7 @@ pub(super) async fn review_comments(
             .pointer("/repository/pullRequest/reviewThreads")
             .unwrap_or(&Value::Null);
         comments.extend(comments_of_threads(ops, threads).await?);
+        refuse_over_budget(&comments)?;
         more = has_next_page(threads);
         cursor = end_cursor(threads);
         pages += 1;
@@ -69,6 +74,7 @@ async fn comments_of_thread(ops: &Operations, thread: &Value) -> Outcome<Vec<Val
             .await?;
         let page = data.pointer("/node/comments").unwrap_or(&Value::Null);
         nodes.extend_from_slice(nodes_of(page));
+        refuse_over_budget(&nodes)?;
         more = has_next_page(page);
         cursor = end_cursor(page);
         pages += 1;
@@ -90,12 +96,21 @@ fn review_comment(comment: &Value, thread_id: &Value) -> Value {
     without_nulls(json!({
         "id": comment.get("databaseId"),
         "thread_id": thread_id,
-        "author": comment.pointer("/author/login"),
+        "author": author_login(comment),
         "path": comment.get("path"),
         "line": line,
         "body": comment.get("body"),
         "created_at": comment.get("createdAt"),
     }))
+}
+
+/// The comment's author as REST writes the login, so it matches the `author` of a review.
+fn author_login(comment: &Value) -> Option<String> {
+    let login = comment.pointer("/author/login").and_then(Value::as_str)?;
+    let type_name = comment
+        .pointer("/author/__typename")
+        .and_then(Value::as_str);
+    Some(rest_login(login, type_name))
 }
 
 fn nodes_of(connection: &Value) -> &[Value] {
@@ -117,6 +132,27 @@ fn end_cursor(connection: &Value) -> Value {
         .pointer("/pageInfo/endCursor")
         .cloned()
         .unwrap_or(Value::Null)
+}
+
+/// Refuses when the comments gathered so far hold more text than a response may.
+fn refuse_over_budget(comments: &[Value]) -> Outcome<()> {
+    let bytes: usize = comments
+        .iter()
+        .map(|comment| {
+            comment
+                .get("body")
+                .and_then(Value::as_str)
+                .map_or(0, str::len)
+        })
+        .sum();
+    if bytes > COMMENTS_BUDGET_BYTES {
+        Err(Refusal::gateway(
+            ErrorCode::PayloadTooLarge,
+            "the review comments hold more text than the Gateway returns",
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 fn too_long() -> Refusal {

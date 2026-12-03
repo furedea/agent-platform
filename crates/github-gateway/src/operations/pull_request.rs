@@ -11,7 +11,7 @@ use super::{
     Operations, from_github, has_members, number_at, refuse_secret, refuse_secret_in,
     require_app_author, text_at, without_nulls,
 };
-use crate::error::Outcome;
+use crate::error::{Outcome, Refusal};
 use crate::github_client::{get_pages, repo_path};
 
 /// The media type that makes GitHub answer with a pull request's unified diff.
@@ -22,6 +22,10 @@ const CONVERT_TO_DRAFT: &str = "mutation($id: ID!) { convertPullRequestToDraft(i
 /// The mutation that marks a draft pull request ready for review.
 const MARK_READY: &str = "mutation($id: ID!) { markPullRequestReadyForReview(input: \
     {pullRequestId: $id}) { pullRequest { id } } }";
+
+/// What a failed step of `pr.edit` says about the step before it.
+const PARTLY_APPLIED: &str =
+    "the other changes of this request are already applied and are not rolled back";
 
 /// A pull request being read.
 struct PullTarget<'a> {
@@ -61,7 +65,8 @@ pub(super) async fn edit(ops: &Operations, params: &PrEditParams) -> Outcome<Pul
     } else {
         pull.clone()
     };
-    set_draft(ops, &pull, changes.draft).await?;
+    let drafted = set_draft(ops, &pull, changes.draft).await;
+    drafted.map_err(|refusal| note_if(has_members(&edits), refusal))?;
     pull_request_ref(&current)
 }
 
@@ -94,6 +99,15 @@ fn pr_edits(changes: &PrChangesFields) -> Value {
         "body": changes.body.as_ref().map(Body::as_str),
         "base": changes.base.as_ref().map(BranchName::as_str),
     }))
+}
+
+/// `refusal`, with a note that the edits before the failed step are not rolled back, if any.
+fn note_if(edited: bool, refusal: Refusal) -> Refusal {
+    if edited {
+        refusal.with_note(PARTLY_APPLIED)
+    } else {
+        refusal
+    }
 }
 
 /// Turns a pull request into a draft, or marks it ready, if it is not already as asked.

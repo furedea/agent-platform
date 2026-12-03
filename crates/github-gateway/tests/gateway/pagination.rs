@@ -142,3 +142,48 @@ async fn review_threads_and_comments_beyond_the_first_page_are_read() {
     assert_eq!(ids, vec![1, 2, 3]);
     assert_eq!(threads, vec!["T1", "T1", "T2"]);
 }
+
+fn thread_with_comments(comments: &[Value]) -> Value {
+    json!({ "id": "T1", "comments": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": comments } })
+}
+
+#[tokio::test]
+async fn a_bot_author_of_a_review_comment_is_written_as_rest_writes_it() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let comment = json!({ "databaseId": 1, "author": { "login": "furedea-agent", "__typename": "Bot" },
+        "path": "a.rs", "line": 1, "body": "b", "createdAt": "2026-12-02T00:00:00Z" });
+    let page = threads_page(&[thread_with_comments(&[comment])], false);
+    harness.github.on_graphql("reviewThreads", &page);
+
+    let reply = harness.send(&read_request("review_comments")).await;
+
+    assert_eq!(
+        reply.result()["review_comments"][0]["author"],
+        "furedea-agent[bot]"
+    );
+}
+
+/// A review comment with a body of 1 MiB.
+fn big_comment(id: u64) -> Value {
+    json!({ "databaseId": id, "author": null, "path": "a.rs", "line": 1,
+        "body": "x".repeat(1024 * 1024), "createdAt": "2026-12-02T00:00:00Z" })
+}
+
+#[tokio::test]
+async fn review_comments_holding_more_text_than_a_response_may_are_refused() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let comments: Vec<Value> = (1..=20).map(big_comment).collect();
+    let page = threads_page(&[thread_with_comments(&comments)], false);
+    harness.github.on_graphql("reviewThreads", &page);
+
+    let reply = harness.send(&read_request("review_comments")).await;
+
+    assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
+}
