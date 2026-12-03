@@ -47,7 +47,7 @@ const PATTERN_SOURCES: [(SecretKind, &str); 8] = [
     ),
     (
         SecretKind::SlackToken,
-        r"(?-u)xox[abeoprs]-[A-Za-z0-9-]{10,}",
+        r"(?-u)(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}",
     ),
     (SecretKind::GoogleApiKey, r"(?-u)AIza[0-9A-Za-z_-]{35}"),
     (
@@ -180,6 +180,14 @@ mod tests {
                 .all(|key| found(key) == Some(SecretKind::ModelApiKey))
         );
         assert_eq!(found("sk-learn and sk-short are not keys"), None);
+    }
+
+    #[test]
+    fn slack_app_level_tokens_are_found() {
+        assert_eq!(
+            found(&["xa", "pp-1-A0123456789-abcdef"].concat()),
+            Some(SecretKind::SlackToken)
+        );
     }
 
     #[test]
