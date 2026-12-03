@@ -15,6 +15,12 @@ use crate::token::{Token, TokenFile};
 const CALL_TIMEOUT: Duration = Duration::from_mins(1);
 /// The media type of GitHub's JSON responses.
 const JSON_MEDIA_TYPE: &str = "application/vnd.github+json";
+/// The items GitHub puts on one page of a list, at most.
+const PAGE_SIZE: usize = 100;
+/// `PAGE_SIZE` as a query value.
+const PAGE_SIZE_TEXT: &str = "100";
+/// The most pages the Gateway reads of one list.
+pub(crate) const MAX_PAGES: usize = 50;
 /// The most characters of GitHub's own error message the Gateway passes on.
 const GITHUB_MESSAGE_MAX_CHARS: usize = 500;
 /// The agent string the Gateway identifies itself with.
@@ -188,6 +194,55 @@ impl Reply {
             body,
         })
     }
+}
+
+/// A list GitHub serves a page at a time.
+struct PagedList<'a> {
+    client: &'a GithubClient,
+    path: &'a str,
+    items_key: Option<&'a str>,
+}
+
+/// Reads every item of a paginated list: the array GitHub answers with, or the array under
+/// `items_key` in the object it answers with. A list too long to read is refused, so a result
+/// never silently lacks items.
+pub(crate) async fn get_pages(
+    client: &GithubClient,
+    path: &str,
+    items_key: Option<&str>,
+) -> Outcome<Vec<Value>> {
+    let list = PagedList {
+        client,
+        path,
+        items_key,
+    };
+    let mut items = Vec::new();
+    let mut page = 1;
+    let mut more = true;
+    while more && page <= MAX_PAGES {
+        let batch = get_page(&list, page).await?;
+        more = batch.len() == PAGE_SIZE;
+        items.extend(batch);
+        page += 1;
+    }
+    if more {
+        Err(Refusal::unavailable(
+            "the list is too long for the Gateway to read",
+        ))
+    } else {
+        Ok(items)
+    }
+}
+
+async fn get_page(list: &PagedList<'_>, page: usize) -> Outcome<Vec<Value>> {
+    let page = page.to_string();
+    let query = [("per_page", PAGE_SIZE_TEXT), ("page", page.as_str())];
+    let answer = list.client.get_with_query(list.path, &query).await?;
+    let items = list.items_key.map_or(Some(&answer), |key| answer.get(key));
+    items
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| Refusal::unavailable("GitHub answered a list with something else"))
 }
 
 /// The path of a repository's API resource: `/repos/{owner}/{name}{tail}`.

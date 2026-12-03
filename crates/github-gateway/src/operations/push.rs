@@ -11,7 +11,7 @@ use crate::bundle_import::{import_bundle, invalid};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, repo_path};
 use crate::history::{connects_to_remote, is_ancestor};
-use crate::mirror::Mirror;
+use crate::mirror::{Mirror, quarantine, release_quarantine};
 use crate::mirror_transfer::{BranchUpdate, push_branch};
 use crate::new_content::refuse_secrets_in_new_content;
 use crate::push_ledger::BranchAddress;
@@ -33,7 +33,7 @@ pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcom
     refuse_default_branch(ops, params).await?;
     let rules = branch_rules(ops, params).await?;
     let token = ops.github.token().await?;
-    let mirror = ops.mirrors.open(&params.repository, token).await?;
+    let mut mirror = ops.mirrors.open(&params.repository, token).await?;
     mirror.sync().await?;
     let remote_tip = mirror.tip(branch.branch).await?;
     let plan = PlannedPush {
@@ -42,15 +42,12 @@ pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcom
         rules,
     };
     check_remote_branch(ops, &plan).await?;
-    verify_new_history(&mirror, &plan).await?;
-    let update = BranchUpdate {
-        branch: branch.branch,
-        expected: plan.remote_tip.as_ref(),
-        new_oid: &params.new_oid,
-    };
-    push_branch(&mirror, &update).await?;
+    quarantine(&mut mirror).await?;
+    let pushed = push_checked_history(&mirror, &plan).await;
+    release_quarantine(&mut mirror).await;
+    pushed?;
     ops.ownership.record_push(branch, &params.new_oid);
-    from_github(pushed(&plan))
+    from_github(pushed_json(&plan))
 }
 
 fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
@@ -61,12 +58,23 @@ fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
 }
 
 /// The result of a push, as JSON.
-fn pushed(plan: &PlannedPush<'_>) -> Value {
+fn pushed_json(plan: &PlannedPush<'_>) -> Value {
     without_nulls(json!({
         "branch": plan.params.branch.as_str(),
         "old_oid": plan.remote_tip.as_ref().map(ObjectId::as_str),
         "new_oid": plan.params.new_oid.as_str(),
     }))
+}
+
+/// Checks the bundle's history, then pushes it.
+async fn push_checked_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<()> {
+    verify_new_history(mirror, plan).await?;
+    let update = BranchUpdate {
+        branch: plan.params.branch.as_str(),
+        expected: plan.remote_tip.as_ref(),
+        new_oid: &plan.params.new_oid,
+    };
+    push_branch(mirror, &update).await
 }
 
 /// Refuses a push to the repository's default branch.

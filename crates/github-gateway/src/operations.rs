@@ -6,6 +6,7 @@ mod fetch;
 mod issue;
 mod pull_request;
 mod push;
+mod review_comments;
 mod review_thread;
 mod workflow_run;
 

@@ -16,6 +16,8 @@ use crate::error::{Outcome, Refusal};
 use crate::git::{Git, GitFailure, Remote};
 use crate::token::Token;
 
+/// The directory of a mirror that holds the objects of the push in progress.
+const QUARANTINE_DIR: &str = "quarantine";
 /// The refspec that makes a mirror's branches equal to the remote's.
 const MIRROR_BRANCHES: &str = "+refs/heads/*:refs/heads/*";
 
@@ -111,6 +113,37 @@ impl Mirror {
             .lines()
             .map(|line| parse_object_id(line.as_bytes()))
             .collect()
+    }
+}
+
+/// Sends the objects of everything the mirror does next to a directory of their own, so objects
+/// of a request the Gateway refuses never become part of the mirror. Call [`release_quarantine`]
+/// when the request is done, whatever its outcome.
+pub(crate) async fn quarantine(mirror: &mut Mirror) -> Outcome<()> {
+    let directory = mirror.git.dir().join(QUARANTINE_DIR);
+    remove_directory(&directory).await?;
+    tokio::fs::create_dir_all(directory.join("pack"))
+        .await
+        .map_err(|error| Refusal::internal(format!("cannot create the quarantine: {error}")))?;
+    mirror.git = mirror.git.quarantined(directory);
+    Ok(())
+}
+
+/// Throws away what the quarantine holds, and goes back to the mirror's own objects.
+pub(crate) async fn release_quarantine(mirror: &mut Mirror) {
+    mirror.git = mirror.git.unquarantined();
+    let directory = mirror.git.dir().join(QUARANTINE_DIR);
+    if let Err(refusal) = remove_directory(&directory).await {
+        eprintln!("github-gateway: cannot remove the quarantine: {refusal:?}");
+    }
+}
+
+async fn remove_directory(directory: &std::path::Path) -> Outcome<()> {
+    match tokio::fs::remove_dir_all(directory).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Refusal::internal(
+            format!("cannot remove the quarantine: {error}"),
+        )),
+        Err(_) | Ok(()) => Ok(()),
     }
 }
 

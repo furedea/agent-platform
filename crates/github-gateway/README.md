@@ -57,7 +57,10 @@ unknown op or field is `invalid_request`.
   ignores system and global configuration, disables hooks and credential helpers, allows only the
   `https` and `file` transports, and indexes the pack with `--strict` object checks. The
   credential travels as an `http.<url>.extraHeader` in the environment, scoped to the remote's
-  URL. The push uses `--force-with-lease` with the lease the agent sent.
+  URL. The push uses `--force-with-lease` with the lease the agent sent. Everything git writes
+  for a push goes to a quarantine directory that is deleted afterwards, so a refused push leaves
+  no objects in the mirror. A git command that runs longer than ten minutes is killed, and git
+  gives up on a connection that stalls.
 - **"The App was last to push this branch."** Commits agents make carry the owner as author and
   committer, so commit metadata cannot show who pushed. The Gateway keeps a ledger
   (`state_dir/push_ledger.jsonl`) of the commit it last pushed to each branch. A branch is the
@@ -67,7 +70,9 @@ unknown op or field is `invalid_request`.
   a force push and the creation of a branch as other activity types, so after the ledger is lost
   such a branch is refused until the Gateway pushes it again.
 - **Secrets.** Titles, bodies, and replies are scanned, and so is every commit message and file
-  that a push adds beyond what the remote already holds. The patterns are in
+  that a push adds beyond what the remote already holds. A push that adds a file larger than
+  32 MiB, or more than 256 MiB in total, is refused with `payload_too_large`, because a small
+  bundle can hold far more once it is unpacked. The patterns are in
   [`src/secrets.rs`](src/secrets.rs); a refusal names the field or file and the kind of secret,
   never the value.
 - **Audit log.** One JSON line per request, carried out or refused: `timestamp` (RFC 3339 UTC),
@@ -75,6 +80,10 @@ unknown op or field is `invalid_request`.
   cannot tell), `op`, `repository`, `target` (`ref`, `refs`, `number`, `comment_id`, `thread_id`,
   or `run_id`), `payload_digest` (SHA-256 of the received bytes), `outcome` (`ok` or the error
   code), and `github_status` when GitHub refused. It holds no token, bundle, or request text.
+
+Lists that GitHub serves a page at a time (files, reviews, check runs, jobs, review threads, and
+the comments of a thread) are read in full. A list longer than fifty pages is refused with
+`github_unavailable` rather than returned incomplete.
 
 ## Tests
 

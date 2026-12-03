@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,22 +17,29 @@ use tokio::process::{Child, Command};
 
 use crate::token::Token;
 
+/// How long one git command may run before it is killed. A stalled connection to GitHub would
+/// otherwise hold a repository's mirror for as long as the Gateway lives.
+const GIT_TIMEOUT: Duration = Duration::from_mins(10);
 /// The most bytes of git's error output kept in a failure.
 const STDERR_MAX_BYTES: usize = 2000;
 /// Configuration every command runs with.
-const FIXED_CONFIG: [(&str, &str); 6] = [
+const FIXED_CONFIG: [(&str, &str); 8] = [
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("credential.helper", ""),
     ("transfer.fsckObjects", "true"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
+    ("http.lowSpeedLimit", "1000"),
+    ("http.lowSpeedTime", "60"),
 ];
 
-/// A bare repository the Gateway owns.
+/// A bare repository the Gateway owns, optionally with a quarantine: a directory that receives
+/// every object git writes, while the repository's own objects stay readable and unchanged.
 #[derive(Debug, Clone)]
 pub(crate) struct Git {
     git_dir: PathBuf,
+    quarantine: Option<PathBuf>,
 }
 
 /// A git remote and the credential for it.
@@ -56,7 +64,23 @@ pub(crate) type GitOutput = Vec<u8>;
 impl Git {
     /// The bare repository at `git_dir`.
     pub(crate) fn at(git_dir: PathBuf) -> Self {
-        Self { git_dir }
+        Self {
+            git_dir,
+            quarantine: None,
+        }
+    }
+
+    /// The same repository, with new objects going to `quarantine`.
+    pub(crate) fn quarantined(&self, quarantine: PathBuf) -> Self {
+        Self {
+            git_dir: self.git_dir.clone(),
+            quarantine: Some(quarantine),
+        }
+    }
+
+    /// The same repository, with new objects going to its own object directory.
+    pub(crate) fn unquarantined(&self) -> Self {
+        Self::at(self.git_dir.clone())
     }
 
     /// The repository's directory.
@@ -66,7 +90,7 @@ impl Git {
 
     /// Runs `git <args>` and returns its output.
     pub(crate) async fn run(&self, args: &[&str]) -> Result<GitOutput, GitFailure> {
-        run_to_end(build_command(&self.git_dir, args, None), None).await
+        run_to_end(build_command(self, args, None), None).await
     }
 
     /// Runs `git <args>` with `input` on its standard input.
@@ -75,7 +99,7 @@ impl Git {
         args: &[&str],
         input: &[u8],
     ) -> Result<GitOutput, GitFailure> {
-        run_to_end(build_command(&self.git_dir, args, None), Some(input)).await
+        run_to_end(build_command(self, args, None), Some(input)).await
     }
 
     /// Runs `git <args>` against `remote`, with its credential.
@@ -84,13 +108,13 @@ impl Git {
         remote: &Remote,
         args: &[&str],
     ) -> Result<GitOutput, GitFailure> {
-        run_to_end(build_command(&self.git_dir, args, Some(remote)), None).await
+        run_to_end(build_command(self, args, Some(remote)), None).await
     }
 
     /// The command for `git <args>`, hardened as described in the module documentation.
     #[cfg(test)]
     pub(crate) fn command(&self, args: &[&str], remote: Option<&Remote>) -> Command {
-        build_command(&self.git_dir, args, remote)
+        build_command(self, args, remote)
     }
 }
 
@@ -117,15 +141,15 @@ impl GitFailure {
     }
 }
 
-fn build_command(git_dir: &Path, args: &[&str], remote: Option<&Remote>) -> Command {
+fn build_command(git: &Git, args: &[&str], remote: Option<&Remote>) -> Command {
     let mut command = Command::new("git");
     command
         .env_clear()
         .kill_on_drop(true)
-        .envs(base_environment(git_dir))
+        .envs(base_environment(git))
         .envs(remote.map(credential_environment).unwrap_or_default())
         .arg("--git-dir")
-        .arg(git_dir);
+        .arg(&git.git_dir);
     for (key, value) in FIXED_CONFIG {
         command.arg("-c").arg(format!("{key}={value}"));
     }
@@ -135,16 +159,32 @@ fn build_command(git_dir: &Path, args: &[&str], remote: Option<&Remote>) -> Comm
 
 /// The environment every git command gets: a search path, and nothing from the caller's own
 /// configuration.
-fn base_environment(git_dir: &Path) -> Vec<(OsString, OsString)> {
+fn base_environment(git: &Git) -> Vec<(OsString, OsString)> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    vec![
+    let mut environment = quarantine_environment(git);
+    environment.extend([
         ("PATH".into(), path),
-        ("HOME".into(), git_dir.into()),
+        ("HOME".into(), git.git_dir.clone().into()),
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
         ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
         ("GIT_TERMINAL_PROMPT".into(), "0".into()),
         ("GIT_ALLOW_PROTOCOL".into(), "https:file".into()),
         ("LC_ALL".into(), "C".into()),
+    ]);
+    environment
+}
+
+/// Makes git write new objects to the quarantine and read the repository's own from there.
+fn quarantine_environment(git: &Git) -> Vec<(OsString, OsString)> {
+    let Some(quarantine) = &git.quarantine else {
+        return Vec::new();
+    };
+    vec![
+        ("GIT_OBJECT_DIRECTORY".into(), quarantine.clone().into()),
+        (
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES".into(),
+            git.git_dir.join("objects").into(),
+        ),
     ]
 }
 
@@ -169,7 +209,16 @@ fn credential_environment(remote: &Remote) -> Vec<(String, String)> {
     ]
 }
 
-async fn run_to_end(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, GitFailure> {
+async fn run_to_end(command: Command, input: Option<&[u8]>) -> Result<GitOutput, GitFailure> {
+    run_within(command, input, GIT_TIMEOUT).await
+}
+
+/// Runs a command to its end, or kills it when it takes longer than `limit`.
+async fn run_within(
+    mut command: Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> Result<GitOutput, GitFailure> {
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -178,15 +227,22 @@ async fn run_to_end(mut command: Command, input: Option<&[u8]>) -> Result<GitOut
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|error| GitFailure::without_exit(format!("git did not start: {error}")))?;
-    feed(&mut child, input).await;
-    let output = child
-        .wait_with_output()
+    let finished = tokio::time::timeout(limit, finish(child, input))
         .await
+        .map_err(|_| GitFailure::without_exit("git did not finish in time".to_owned()))?;
+    let output = finished
         .map_err(|error| GitFailure::without_exit(format!("git did not finish: {error}")))?;
     output_of(&output)
+}
+
+/// Feeds `input` to `child` and waits for it. A child that is still running when this future is
+/// dropped is killed.
+async fn finish(mut child: Child, input: Option<&[u8]>) -> std::io::Result<Output> {
+    feed(&mut child, input).await;
+    child.wait_with_output().await
 }
 
 /// Writes `input` to the standard input of `child`, and closes it.
@@ -221,6 +277,7 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
+    use crate::test_support::block_on;
 
     fn git() -> Git {
         Git::at(PathBuf::from("/mirror.git"))
@@ -279,6 +336,38 @@ mod tests {
             env_of(&command, "GIT_CONFIG_VALUE_0"),
             Some(format!("Authorization: Basic {login}"))
         );
+    }
+
+    #[test]
+    fn a_quarantine_redirects_new_objects_and_keeps_the_repository_s_own_readable() {
+        let command = git()
+            .quarantined(PathBuf::from("/q"))
+            .command(&["status"], None);
+
+        assert_eq!(
+            env_of(&command, "GIT_OBJECT_DIRECTORY").as_deref(),
+            Some("/q")
+        );
+        assert_eq!(
+            env_of(&command, "GIT_ALTERNATE_OBJECT_DIRECTORIES").as_deref(),
+            Some("/mirror.git/objects")
+        );
+        assert_eq!(
+            env_of(&git().command(&["status"], None), "GIT_OBJECT_DIRECTORY"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stalled_command_is_killed_when_it_exceeds_the_limit() {
+        let mut sleeper = Command::new("sleep");
+        sleeper.arg("30");
+
+        let started = std::time::Instant::now();
+        let failure = block_on(run_within(sleeper, None, Duration::from_millis(200))).unwrap_err();
+
+        assert!(failure.mentions("in time"), "{}", failure.stderr);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

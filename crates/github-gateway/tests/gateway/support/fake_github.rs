@@ -24,6 +24,7 @@ pub(crate) struct Route {
     method: &'static str,
     path: String,
     accept: Option<String>,
+    params: Vec<(String, String)>,
 }
 
 /// What the fake answers to a route.
@@ -53,7 +54,7 @@ struct Stub {
 #[derive(Default)]
 struct State {
     stubs: Vec<Stub>,
-    graphql: Vec<(String, Value)>,
+    graphql: Vec<(String, Vec<Value>)>,
     calls: Vec<Call>,
 }
 
@@ -80,6 +81,12 @@ impl Route {
         Self::new("DELETE", path)
     }
 
+    /// Matches only calls whose query has the parameter `name` set to `value`.
+    pub(crate) fn with_param(mut self, name: &str, value: &str) -> Self {
+        self.params.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
     /// Matches only calls whose `Accept` header contains `media`.
     pub(crate) fn accepting(mut self, media: &str) -> Self {
         self.accept = Some(media.to_owned());
@@ -91,6 +98,7 @@ impl Route {
             method,
             path: path.to_owned(),
             accept: None,
+            params: Vec::new(),
         }
     }
 
@@ -99,7 +107,11 @@ impl Route {
             .accept
             .as_ref()
             .is_none_or(|media| call.accept.contains(media));
-        self.method == call.method && self.path == call.path && accepted
+        let has_params = self
+            .params
+            .iter()
+            .all(|(name, value)| call.has_param(name, value));
+        self.method == call.method && self.path == call.path && accepted && has_params
     }
 }
 
@@ -135,6 +147,12 @@ impl Answer {
 }
 
 impl Call {
+    fn has_param(&self, name: &str, value: &str) -> bool {
+        self.query
+            .split('&')
+            .any(|pair| pair == format!("{name}={value}"))
+    }
+
     fn of(parts: &Parts, body: &Bytes) -> Self {
         Self {
             method: parts.method.to_string(),
@@ -168,9 +186,15 @@ impl FakeGithub {
 
     /// Answers a GraphQL call whose query contains `marker` with `response`.
     pub(crate) fn on_graphql(&self, marker: &str, response: &Value) {
+        self.on_graphql_pages(marker, std::slice::from_ref(response));
+    }
+
+    /// Answers the first GraphQL call whose query contains `marker` with the first response, the
+    /// second with the second, and so on; later calls get the last response.
+    pub(crate) fn on_graphql_pages(&self, marker: &str, responses: &[Value]) {
         lock(&self.state)
             .graphql
-            .push((marker.to_owned(), response.clone()));
+            .push((marker.to_owned(), responses.to_vec()));
     }
 
     /// Every call received so far, oldest first.
@@ -251,12 +275,28 @@ fn find_answer(state: &State, call: &Call) -> Answer {
 
 fn graphql_answer(state: &State, call: &Call) -> Answer {
     let query = query_of(call);
-    state
+    let stub = state
         .graphql
         .iter()
         .rev()
-        .find(|(marker, _)| query.contains(marker.as_str()))
-        .map_or_else(|| unstubbed(call), |(_, body)| Answer::ok(body))
+        .find(|(marker, _)| query.contains(marker.as_str()));
+    stub.map_or_else(
+        || unstubbed(call),
+        |(marker, responses)| Answer::ok(page_of(state, marker, responses)),
+    )
+}
+
+/// The response for the next GraphQL call that matches `marker`.
+fn page_of<'a>(state: &State, marker: &str, responses: &'a [Value]) -> &'a Value {
+    let earlier = state
+        .calls
+        .iter()
+        .filter(|call| is_graphql(call) && query_of(call).contains(marker))
+        .count();
+    responses
+        .get(earlier)
+        .or_else(|| responses.last())
+        .unwrap_or(&Value::Null)
 }
 
 /// The answer to a call no test stubbed: a status no real GitHub call produces here.

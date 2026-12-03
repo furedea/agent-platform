@@ -1,0 +1,144 @@
+//! Lists longer than a page are read in full, and lists too long to read are refused instead of
+//! being silently cut short.
+
+use serde_json::{Value, json};
+
+use crate::support::fake_github::{Answer, Route};
+use crate::support::harness::{Harness, REPO};
+
+fn pull() -> String {
+    format!("/repos/{REPO}/pulls/7")
+}
+
+fn read_request(part: &str) -> Value {
+    json!({ "op": "pr.read", "params": { "repository": REPO, "number": 7, "include": [part] } })
+}
+
+/// A page of `count` files named after `start`.
+fn files(start: usize, count: usize) -> Value {
+    let file = |index: usize| json!({ "filename": format!("f{index}.rs"), "status": "added", "additions": 1, "deletions": 0 });
+    Value::Array((start..start + count).map(file).collect())
+}
+
+/// The route of one page of a list.
+fn paged(path: &str, page: &str) -> Route {
+    Route::get(path).with_param("page", page)
+}
+
+#[tokio::test]
+async fn files_beyond_the_first_page_are_read() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let path = format!("{}/files", pull());
+    harness
+        .github
+        .on(paged(&path, "1"), Answer::ok(&files(0, 100)));
+    harness
+        .github
+        .on(paged(&path, "2"), Answer::ok(&files(100, 1)));
+
+    let reply = harness.send(&read_request("files")).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["files"].as_array().unwrap().len(), 101);
+    assert_eq!(reply.result()["files"][100]["path"], "f100.rs");
+}
+
+#[tokio::test]
+async fn a_list_that_never_ends_is_refused_instead_of_cut_short() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    harness.github.on(
+        Route::get(&format!("{}/files", pull())),
+        Answer::ok(&files(0, 100)),
+    );
+
+    let reply = harness.send(&read_request("files")).await;
+
+    assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
+}
+
+fn jobs(start: usize, count: usize, conclusion: &str) -> Value {
+    let job = |index: usize| json!({ "id": index + 1, "name": format!("job{index}"), "status": "completed", "conclusion": conclusion });
+    json!({ "jobs": (start..start + count).map(job).collect::<Vec<_>>() })
+}
+
+#[tokio::test]
+async fn failed_jobs_beyond_the_first_page_have_their_logs_read() {
+    let harness = Harness::start().await;
+    let run = format!("/repos/{REPO}/actions/runs/77");
+    harness
+        .github
+        .on(Route::get(&run), Answer::ok(&json!({ "id": 77 })));
+    let listing = format!("{run}/jobs");
+    let first = Answer::ok(&jobs(0, 100, "success"));
+    let second = Answer::ok(&jobs(100, 1, "failure"));
+    harness.github.on(paged(&listing, "1"), first);
+    harness.github.on(paged(&listing, "2"), second);
+    let log = format!("/repos/{REPO}/actions/jobs/101/logs");
+    harness
+        .github
+        .on(Route::get(&log), Answer::text("late failure\n"));
+
+    let reply = harness
+        .send(&json!({ "op": "run.logs", "params": { "repository": REPO, "run_id": 77 } }))
+        .await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["logs"][0]["job_name"], "job100");
+}
+
+fn thread(id: &str, comments: &[u64], has_more: bool) -> Value {
+    let comment = |id: &u64| {
+        json!({ "databaseId": id, "author": { "login": "kaito" }, "path": "a.rs", "line": 1,
+                "body": "b", "createdAt": "2026-12-02T00:00:00Z" })
+    };
+    json!({ "id": id, "comments": {
+        "pageInfo": { "hasNextPage": has_more, "endCursor": "c1" },
+        "nodes": comments.iter().map(comment).collect::<Vec<_>>() } })
+}
+
+fn threads_page(nodes: &[Value], has_more: bool) -> Value {
+    json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+        "pageInfo": { "hasNextPage": has_more, "endCursor": "t1" }, "nodes": nodes } } } } })
+}
+
+#[tokio::test]
+async fn review_threads_and_comments_beyond_the_first_page_are_read() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    harness.github.on_graphql_pages(
+        "reviewThreads",
+        &[
+            threads_page(&[thread("T1", &[1], true)], true),
+            threads_page(&[thread("T2", &[3], false)], false),
+        ],
+    );
+    let more = json!({ "data": { "node": { "comments": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [thread("T1", &[2], false)["comments"]["nodes"][0].clone()] } } } });
+    harness
+        .github
+        .on_graphql("comments(first: 100, after: $after)", &more);
+
+    let reply = harness.send(&read_request("review_comments")).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    let comments = reply.result()["review_comments"].as_array().unwrap();
+    let ids: Vec<u64> = comments
+        .iter()
+        .map(|comment| comment["id"].as_u64().unwrap())
+        .collect();
+    let threads: Vec<&str> = comments
+        .iter()
+        .map(|c| c["thread_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![1, 2, 3]);
+    assert_eq!(threads, vec!["T1", "T1", "T2"]);
+}

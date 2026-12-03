@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Operations, from_github, text_at, without_nulls};
 use crate::error::{Outcome, Refusal};
-use crate::github_client::repo_path;
+use crate::github_client::{get_pages, repo_path};
 use crate::push_ledger::BranchAddress;
 
 /// The number of runs `run.list` returns when the request names none.
@@ -76,18 +76,10 @@ async fn log_of(ops: &Operations, params: &RunRef, failed: &Value) -> Outcome<Va
     Ok(json!({ "job_id": id, "job_name": failed.get("name"), "log": tail_of(&log) }))
 }
 
-/// The jobs of a run.
+/// The jobs of a run, on every page.
 async fn jobs_of(ops: &Operations, params: &RunRef) -> Outcome<Vec<Value>> {
     let path = format!("{}/jobs", run_path(params));
-    let listed = ops
-        .github
-        .get_with_query(&path, &[("per_page", "100")])
-        .await?;
-    Ok(listed
-        .get("jobs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+    get_pages(&ops.github, &path, Some("jobs")).await
 }
 
 /// Refuses unless the run is of a branch of this repository, other than the default branch, that

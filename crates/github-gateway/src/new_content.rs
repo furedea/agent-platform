@@ -8,23 +8,33 @@ use crate::mirror::{Mirror, internal};
 use crate::secrets::find_secret;
 
 /// The most objects read from git in one command, to bound memory.
-const BATCH_SIZE: usize = 256;
+const BATCH_OBJECTS: usize = 256;
+/// The most content read from git in one command, unless one object alone is larger.
+const BATCH_BYTES: u64 = 16 * 1024 * 1024;
+/// The largest file or message the Gateway scans. A bundle that is small compressed can hold a
+/// blob that is far larger, so the size of what a push adds is bounded, not only the request's.
+const MAX_OBJECT_BYTES: u64 = 32 * 1024 * 1024;
+/// The most content, in total, that a push may add.
+const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// An object a push would add, and the path it was found at.
+/// An object a push would add: where it was found, and how large it is.
 struct NewObject {
     oid: String,
     path: String,
+    size: u64,
 }
 
-/// Refuses the push when a commit message or file it adds contains a credential. Objects the
-/// remote already holds are not scanned.
+/// Refuses the push when a commit message or file it adds contains a credential, or when it adds
+/// more than the Gateway can scan. Objects the remote already holds are not scanned.
 pub(crate) async fn refuse_secrets_in_new_content(
     mirror: &Mirror,
     new_oid: &ObjectId,
 ) -> Outcome<()> {
-    let objects = new_objects(mirror, new_oid).await?;
-    for batch in objects.chunks(BATCH_SIZE) {
-        refuse_secrets_in_batch(mirror, batch).await?;
+    let listed = new_objects(mirror, new_oid).await?;
+    let scanned = scanned_objects(mirror, listed).await?;
+    refuse_oversized(&scanned)?;
+    for batch in batches(scanned) {
+        refuse_secrets_in_batch(mirror, &batch).await?;
     }
     Ok(())
 }
@@ -56,7 +66,73 @@ fn new_object(line: &str) -> NewObject {
     NewObject {
         oid: oid.to_owned(),
         path: path.to_owned(),
+        size: 0,
     }
+}
+
+/// The objects that can hold a credential (commits, tags, and files), with their sizes, which git
+/// reports without reading their content.
+async fn scanned_objects(mirror: &Mirror, listed: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
+    let input: String = listed
+        .iter()
+        .flat_map(|object| [object.oid.as_str(), "\n"])
+        .collect();
+    let args = ["cat-file", "--batch-check=%(objecttype) %(objectsize)"];
+    let answer = mirror
+        .git()
+        .run_with_input(&args, input.as_bytes())
+        .await
+        .map_err(|failure| internal("cannot read pushed objects", &failure))?;
+    let lines = String::from_utf8_lossy(&answer).into_owned();
+    let sized: Outcome<Vec<Option<NewObject>>> = listed
+        .into_iter()
+        .zip(lines.lines())
+        .map(|(object, line)| with_size(object, line))
+        .collect();
+    Ok(sized?.into_iter().flatten().collect())
+}
+
+/// `object` with the kind and size on `line`, or nothing for a tree.
+fn with_size(object: NewObject, line: &str) -> Outcome<Option<NewObject>> {
+    let (kind, size) = line.split_once(' ').unwrap_or((line, ""));
+    let size = size
+        .parse()
+        .map_err(|_| Refusal::internal("git answered with a malformed object size"))?;
+    let holds_text = matches!(kind, "blob" | "commit" | "tag");
+    Ok(holds_text.then_some(NewObject { size, ..object }))
+}
+
+/// Refuses a push whose content is too large to scan.
+fn refuse_oversized(objects: &[NewObject]) -> Outcome<()> {
+    let total: u64 = objects.iter().map(|object| object.size).sum();
+    let largest = objects.iter().map(|object| object.size).max().unwrap_or(0);
+    if largest > MAX_OBJECT_BYTES || total > MAX_TOTAL_BYTES {
+        Err(Refusal::gateway(
+            ErrorCode::PayloadTooLarge,
+            "the push adds more content than the Gateway scans for secrets",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Groups objects so that no group holds many objects or much content.
+fn batches(objects: Vec<NewObject>) -> Vec<Vec<NewObject>> {
+    objects.into_iter().fold(Vec::new(), add_to_batches)
+}
+
+fn add_to_batches(mut batches: Vec<Vec<NewObject>>, object: NewObject) -> Vec<Vec<NewObject>> {
+    if let Some(batch) = batches.last_mut().filter(|batch| has_room(batch, &object)) {
+        batch.push(object);
+    } else {
+        batches.push(vec![object]);
+    }
+    batches
+}
+
+fn has_room(batch: &[NewObject], object: &NewObject) -> bool {
+    let bytes: u64 = batch.iter().map(|member| member.size).sum();
+    batch.len() < BATCH_OBJECTS && bytes + object.size <= BATCH_BYTES
 }
 
 async fn refuse_secrets_in_batch(mirror: &Mirror, batch: &[NewObject]) -> Outcome<()> {
@@ -127,9 +203,14 @@ mod tests {
     }
 
     fn named(index: usize) -> NewObject {
+        sized(index, 1)
+    }
+
+    fn sized(index: usize, size: u64) -> NewObject {
         NewObject {
             oid: "a".repeat(40),
             path: format!("file{index}"),
+            size,
         }
     }
 
@@ -170,5 +251,32 @@ mod tests {
         output.truncate(output.len() - 5);
 
         assert!(scan(&output, 1).is_err());
+    }
+
+    #[test]
+    fn batches_are_bounded_by_object_count_and_by_content_but_never_split_an_object() {
+        let many: Vec<NewObject> = (0..=BATCH_OBJECTS).map(named).collect();
+        let large = vec![
+            sized(0, BATCH_BYTES),
+            sized(1, 1),
+            sized(2, BATCH_BYTES * 2),
+        ];
+
+        let by_count: Vec<usize> = batches(many).iter().map(Vec::len).collect();
+        let by_bytes: Vec<usize> = batches(large).iter().map(Vec::len).collect();
+
+        assert_eq!(by_count, vec![BATCH_OBJECTS, 1]);
+        assert_eq!(by_bytes, vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn a_push_with_an_oversized_object_or_total_is_refused_by_size() {
+        let refused = |objects: Vec<NewObject>| refuse_oversized(&objects).is_err();
+
+        assert!(refused(vec![sized(0, MAX_OBJECT_BYTES + 1)]));
+        assert!(refused(
+            (0..9).map(|index| sized(index, MAX_OBJECT_BYTES)).collect()
+        ));
+        assert!(!refused(vec![sized(0, MAX_OBJECT_BYTES)]));
     }
 }

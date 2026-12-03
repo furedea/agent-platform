@@ -6,22 +6,16 @@ use github_gateway_protocol::{
 };
 use serde_json::{Map, Value, json};
 
+use super::review_comments::review_comments;
 use super::{
     Operations, from_github, has_members, number_at, refuse_secret, refuse_secret_in,
     require_app_author, text_at, without_nulls,
 };
 use crate::error::Outcome;
-use crate::github_client::repo_path;
+use crate::github_client::{get_pages, repo_path};
 
 /// The media type that makes GitHub answer with a pull request's unified diff.
 const DIFF_MEDIA_TYPE: &str = "application/vnd.github.diff";
-/// Asks GitHub for the most items on one page.
-const PAGE: [(&str, &str); 1] = [("per_page", "100")];
-/// What GitHub needs to list a pull request's threads with their comments.
-const REVIEW_THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
-    repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-    reviewThreads(first: 100) { nodes { id comments(first: 100) { nodes { databaseId \
-    author { login } path line body createdAt } } } } } } }";
 /// The mutation that turns a pull request into a draft.
 const CONVERT_TO_DRAFT: &str = "mutation($id: ID!) { convertPullRequestToDraft(input: \
     {pullRequestId: $id}) { pullRequest { id } } }";
@@ -132,55 +126,25 @@ async fn read_part(
         PrReadPart::Reviews => list_of(ops, &format!("{base}/reviews"), review)
             .await
             .map(|reviews| ("reviews", reviews)),
-        PrReadPart::ReviewComments => review_comments(ops, target)
+        PrReadPart::ReviewComments => review_comments(ops, target.repository, target.number)
             .await
-            .map(|comments| ("review_comments", comments)),
+            .map(|comments| ("review_comments", Value::Array(comments))),
         PrReadPart::Checks => checks(ops, target).await.map(|checks| ("checks", checks)),
     }
 }
 
-/// A page of a list GitHub serves, with each item converted.
+/// Every item of a list GitHub serves, with each item converted.
 async fn list_of(ops: &Operations, path: &str, convert: fn(&Value) -> Value) -> Outcome<Value> {
-    let items = ops.github.get_with_query(path, &PAGE).await?;
-    Ok(map_array(&items, convert))
-}
-
-/// The review comments of a pull request, with the thread each belongs to.
-async fn review_comments(ops: &Operations, target: &PullTarget<'_>) -> Outcome<Value> {
-    let (owner, name) = target
-        .repository
-        .as_str()
-        .split_once('/')
-        .unwrap_or_default();
-    let variables = json!({ "owner": owner, "name": name, "number": target.number });
-    let data = ops.github.graphql(REVIEW_THREADS_QUERY, &variables).await?;
-    let threads = data
-        .pointer("/repository/pullRequest/reviewThreads/nodes")
-        .and_then(Value::as_array);
-    let comments = threads.into_iter().flatten().flat_map(comments_of_thread);
-    Ok(Value::Array(comments.collect()))
-}
-
-/// The comments of one review thread, each with the thread's ID.
-fn comments_of_thread(thread: &Value) -> Vec<Value> {
-    let thread_id = thread.get("id").cloned().unwrap_or(Value::Null);
-    let nodes = thread.pointer("/comments/nodes").and_then(Value::as_array);
-    nodes
-        .into_iter()
-        .flatten()
-        .map(|comment| review_comment(comment, &thread_id))
-        .collect()
+    let items = get_pages(&ops.github, path, None).await?;
+    Ok(Value::Array(items.iter().map(convert).collect()))
 }
 
 /// The check runs of the head commit of a pull request.
 async fn checks(ops: &Operations, target: &PullTarget<'_>) -> Outcome<Value> {
     let sha = text_at(&target.pull, "/head/sha")?;
     let path = repo_path(target.repository, &format!("/commits/{sha}/check-runs"));
-    let runs = ops.github.get_with_query(&path, &PAGE).await?;
-    Ok(map_array(
-        runs.get("check_runs").unwrap_or(&Value::Null),
-        check,
-    ))
+    let runs = get_pages(&ops.github, &path, Some("check_runs")).await?;
+    Ok(Value::Array(runs.iter().map(check).collect()))
 }
 
 /// A pull request as the protocol names it.
@@ -189,12 +153,6 @@ fn pull_request_ref(pull: &Value) -> Outcome<PullRequestRef> {
         "number": number_at(pull, "/number")?,
         "url": text_at(pull, "/html_url")?,
     }))
-}
-
-/// Converts each item of a JSON array.
-fn map_array(items: &Value, convert: fn(&Value) -> Value) -> Value {
-    let items = items.as_array().map_or(&[][..], Vec::as_slice);
-    Value::Array(items.iter().map(convert).collect())
 }
 
 fn pr_file(file: &Value) -> Value {
@@ -214,21 +172,6 @@ fn review(review: &Value) -> Value {
         "state": review.get("state"),
         "body": review.get("body").filter(|body| !body.is_null()).cloned().unwrap_or_else(|| json!("")),
         "submitted_at": review.get("submitted_at"),
-    }))
-}
-
-fn review_comment(comment: &Value, thread_id: &Value) -> Value {
-    let line = comment
-        .get("line")
-        .filter(|line| line.as_u64().is_some_and(|line| line > 0));
-    without_nulls(json!({
-        "id": comment.get("databaseId"),
-        "thread_id": thread_id,
-        "author": comment.pointer("/author/login"),
-        "path": comment.get("path"),
-        "line": line,
-        "body": comment.get("body"),
-        "created_at": comment.get("createdAt"),
     }))
 }
 
