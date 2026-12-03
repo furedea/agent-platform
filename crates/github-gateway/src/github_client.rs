@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use github_gateway_protocol::Repository;
+use github_gateway_protocol::{ErrorCode, Repository};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
@@ -19,6 +19,8 @@ const JSON_MEDIA_TYPE: &str = "application/vnd.github+json";
 const PAGE_SIZE: usize = 100;
 /// `PAGE_SIZE` as a query value.
 const PAGE_SIZE_TEXT: &str = "100";
+/// The most bytes of items the Gateway collects from one list.
+const MAX_LIST_BYTES: usize = 32 * 1024 * 1024;
 /// The most pages the Gateway reads of one list.
 pub(crate) const MAX_PAGES: usize = 50;
 /// The most characters of GitHub's own error message the Gateway passes on.
@@ -230,15 +232,25 @@ pub(crate) async fn get_pages(
         items_key,
     };
     let mut items = Vec::new();
+    let mut bytes = 0;
     let mut page = 1;
     let mut more = true;
-    while more && page <= MAX_PAGES {
+    while more && page <= MAX_PAGES && bytes <= MAX_LIST_BYTES {
         let batch = get_page(&list, page).await?;
         more = batch.len() == PAGE_SIZE;
+        bytes += batch
+            .iter()
+            .map(|item| item.to_string().len())
+            .sum::<usize>();
         items.extend(batch);
         page += 1;
     }
-    if more {
+    if bytes > MAX_LIST_BYTES {
+        Err(Refusal::gateway(
+            ErrorCode::PayloadTooLarge,
+            "the list holds more data than the Gateway returns",
+        ))
+    } else if more {
         Err(Refusal::unavailable(
             "the list is too long for the Gateway to read",
         ))

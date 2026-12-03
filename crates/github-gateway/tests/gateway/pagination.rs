@@ -216,3 +216,26 @@ async fn a_bot_author_on_a_later_page_of_a_thread_is_written_as_rest_writes_it()
         "furedea-agent[bot]"
     );
 }
+
+/// A review with a body of 400 KB.
+fn big_review(id: u64) -> Value {
+    json!({ "id": id, "user": { "login": "kaito" }, "state": "COMMENTED",
+        "body": "x".repeat(400_000), "submitted_at": "2026-12-02T00:00:00Z" })
+}
+
+#[tokio::test]
+async fn a_list_holding_more_data_than_a_response_may_is_refused() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let page: Vec<Value> = (1..=100).map(big_review).collect();
+    harness.github.on(
+        Route::get(&format!("{}/reviews", pull())),
+        Answer::ok(&json!(page)),
+    );
+
+    let reply = harness.send(&read_request("reviews")).await;
+
+    assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
+}
