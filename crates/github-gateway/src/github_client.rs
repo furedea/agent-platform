@@ -275,6 +275,15 @@ pub(crate) fn repo_path(repository: &Repository, tail: &str) -> String {
     format!("/repos/{}{tail}", repository.as_str())
 }
 
+/// Encodes a ref name for a URL path, keeping the `/` between its components, so `#` and `?`
+/// stay part of the name.
+pub(crate) fn encode_ref(name: &str) -> String {
+    name.split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Encodes one path segment, such as a label name, so `/` and `?` stay inside it.
 pub(crate) fn encode_segment(segment: &str) -> String {
     utf8_percent_encode(segment, NON_ALPHANUMERIC).to_string()
@@ -487,6 +496,11 @@ mod tests {
 
         assert_eq!(String::from_utf8_lossy(kept), "ああ");
         assert_eq!(kept.len(), 6);
+    }
+
+    #[test]
+    fn a_ref_name_keeps_its_slashes_and_encodes_the_rest() {
+        assert_eq!(encode_ref("feat/a#b?c"), "feat/a%23b%3Fc");
     }
 
     #[test]

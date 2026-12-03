@@ -292,3 +292,24 @@ async fn logs_beyond_the_size_of_one_response_are_replaced_by_a_note() {
     assert!(total < 5 * 1024 * 1024, "{total}");
     assert!(logs[19]["log"].as_str().unwrap().contains("log omitted"));
 }
+
+#[tokio::test]
+async fn a_branch_with_a_character_that_ends_a_url_path_is_looked_up_whole() {
+    let harness = Harness::start().await;
+    let tip = "d".repeat(40);
+    let run = run_json(77, &json!("feat/a#b"));
+    stub_run_of(&harness, &run, &tip);
+    let reference = json!({ "object": { "sha": tip } });
+    let route = Route::get(&format!("/repos/{REPO}/git/ref/heads/feat/a%23b"));
+    harness.github.on(route.clone(), Answer::ok(&reference));
+    let activity = json!([{ "actor": { "login": APP }, "after": tip }]);
+    harness.github.on(
+        Route::get(&format!("/repos/{REPO}/activity")),
+        Answer::ok(&activity),
+    );
+
+    let reply = harness.send(&request("run.rerun_failed")).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(harness.github.calls_to(&route).len(), 1);
+}

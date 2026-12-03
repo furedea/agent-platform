@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Operations, from_github, text_at, without_nulls};
 use crate::error::{Outcome, Refusal};
-use crate::github_client::{get_pages, repo_path};
+use crate::github_client::{encode_ref, get_pages, repo_path};
 use crate::push_ledger::BranchAddress;
 
 /// The number of runs `run.list` returns when the request names none.
@@ -173,7 +173,7 @@ fn require_own_repository(repository: &Repository, run_json: &Value) -> Outcome<
 async fn branch_tip(ops: &Operations, branch: BranchAddress<'_>) -> Outcome<ObjectId> {
     let path = repo_path(
         branch.repository,
-        &format!("/git/ref/heads/{}", branch.branch),
+        &format!("/git/ref/heads/{}", encode_ref(branch.branch)),
     );
     let reference = ops.github.get(&path).await?;
     let sha = text_at(&reference, "/object/sha")?.to_owned();
