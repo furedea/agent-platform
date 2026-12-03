@@ -14,6 +14,8 @@ use super::git_fixture::Remotes;
 pub(crate) const TOKEN: &str = "ghs_this_is_a_test_token_that_must_never_leak";
 /// The repository most tests act on.
 pub(crate) const REPO: &str = "furedea/platform";
+/// Where [`Harness::stub_branch`] puts a branch.
+pub(crate) const BRANCH_TIP: &str = "9999999999999999999999999999999999999999";
 /// The App's login as GitHub's REST API writes it.
 pub(crate) const APP: &str = "furedea-agent[bot]";
 
@@ -103,6 +105,22 @@ impl Harness {
         let answer = Answer::ok(&json!({ "default_branch": default_branch }));
         self.github
             .on(Route::get(&format!("/repos/{repository}")), answer);
+    }
+
+    /// Makes GitHub report `branch` of [`REPO`] as at [`BRANCH_TIP`], last pushed by `pusher` (a
+    /// login).
+    pub(crate) fn stub_branch(&self, branch: &str, pusher: &str) {
+        let tip = BRANCH_TIP;
+        let reference = Answer::ok(&json!({ "object": { "sha": tip } }));
+        self.github.on(
+            Route::get(&format!("/repos/{REPO}/git/ref/heads/{branch}")),
+            reference,
+        );
+        let activity = json!([{ "actor": { "login": pusher }, "after": tip }]);
+        self.github.on(
+            Route::get(&format!("/repos/{REPO}/activity")),
+            Answer::ok(&activity),
+        );
     }
 
     /// Makes GitHub report `rules` as the rules of a branch of [`REPO`]; `branch_path` is the

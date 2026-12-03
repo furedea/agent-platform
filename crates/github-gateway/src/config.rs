@@ -214,7 +214,15 @@ pub(crate) fn owner_of(repository: &Repository) -> &str {
 
 /// The login without GitHub's `[bot]` suffix.
 fn without_bot_suffix(login: &str) -> &str {
-    login.strip_suffix(BOT_SUFFIX).unwrap_or(login)
+    let stem_length = login.len().saturating_sub(BOT_SUFFIX.len());
+    let has_suffix = login
+        .get(stem_length..)
+        .is_some_and(|end| end.eq_ignore_ascii_case(BOT_SUFFIX));
+    if has_suffix {
+        login.get(..stem_length).unwrap_or(login)
+    } else {
+        login
+    }
 }
 
 /// The default of `max_payload_bytes`.
@@ -257,6 +265,7 @@ mod tests {
     #[test]
     fn the_app_login_matches_only_the_bot_form_whichever_way_it_is_configured() {
         assert_matches_only_the_bot_form("furedea-agent[bot]");
+        assert_matches_only_the_bot_form("Furedea-Agent[Bot]");
         assert_matches_only_the_bot_form("furedea-agent");
     }
 

@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{Harness, REPO, TOKEN};
+use crate::support::harness::{APP, Harness, REPO, TOKEN};
 use crate::support::scenario::{BRANCH, absent, feature_commit, push_request, with_repository};
 
 fn token() -> String {
@@ -32,6 +32,7 @@ async fn a_carried_out_write_is_recorded_with_who_what_where_and_a_digest() {
         Route::post(&format!("/repos/{REPO}/pulls")),
         Answer::status(201, &created),
     );
+    harness.stub_branch("feat/work", APP);
     let raw = create_request("feat: add work").to_string();
 
     harness.send_raw(raw.as_bytes()).await;
@@ -82,6 +83,7 @@ async fn the_status_github_refused_with_is_recorded() {
         Route::post(&format!("/repos/{REPO}/pulls")),
         Answer::status(422, &json!({ "message": "Validation Failed" })),
     );
+    harness.stub_branch("feat/work", APP);
 
     harness.send(&create_request("feat: add work")).await;
 

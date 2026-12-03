@@ -47,6 +47,7 @@ async fn a_pull_request_is_created_from_the_agent_branch() {
     let created =
         json!({ "number": 12, "html_url": "https://github.com/furedea/platform/pull/12" });
     harness.github.on(pulls(), Answer::status(201, &created));
+    harness.stub_branch("feat/work", APP);
 
     let reply = harness
         .send(&create_request("feat: add work", "Refs #1"))
@@ -71,6 +72,7 @@ async fn a_refusal_by_github_keeps_its_status() {
     let harness = Harness::start().await;
     let refusal = json!({ "message": "Validation Failed" });
     harness.github.on(pulls(), Answer::status(422, &refusal));
+    harness.stub_branch("feat/work", APP);
 
     let reply = harness
         .send(&create_request("feat: add work", "body"))
@@ -79,6 +81,35 @@ async fn a_refusal_by_github_keeps_its_status() {
     assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
     assert_eq!(reply.github_status(), Some(422));
     assert!(reply.message().contains("Validation Failed"));
+}
+
+#[tokio::test]
+async fn a_pull_request_is_not_opened_from_a_branch_someone_else_pushed() {
+    let harness = Harness::start().await;
+    harness.stub_branch("feat/work", "kaito");
+
+    let reply = harness
+        .send(&create_request("feat: add work", "body"))
+        .await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+    assert!(harness.github.calls_to(&pulls()).is_empty());
+}
+
+#[tokio::test]
+async fn a_pull_request_is_not_opened_from_a_branch_that_does_not_exist() {
+    let harness = Harness::start().await;
+    let missing = Route::get(&format!("/repos/{REPO}/git/ref/heads/feat/work"));
+    harness.github.on(
+        missing,
+        Answer::status(404, &json!({ "message": "Not Found" })),
+    );
+
+    let reply = harness
+        .send(&create_request("feat: add work", "body"))
+        .await;
+
+    assert_eq!(reply.code(), "not_found", "{}", reply.json);
 }
 
 #[tokio::test]

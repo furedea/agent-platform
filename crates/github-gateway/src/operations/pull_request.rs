@@ -1,18 +1,20 @@
 //! `pr.create`, `pr.edit`, and `pr.read`.
 
 use github_gateway_protocol::{
-    Body, BranchName, PrChangesFields, PrCreateParams, PrEditParams, PrReadParams, PrReadPart,
-    PrReadResult, PullRequestRef, Repository, Title,
+    Body, BranchName, ErrorCode, PrChangesFields, PrCreateParams, PrEditParams, PrReadParams,
+    PrReadPart, PrReadResult, PullRequestRef, Repository, Title,
 };
 use serde_json::{Map, Value, json};
 
 use super::review_comments::review_comments;
+use super::workflow_run::branch_tip;
 use super::{
     Operations, from_github, has_members, number_at, refuse_secret, refuse_secret_in,
     require_app_author, text_at, without_nulls,
 };
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{get_pages, refuse_over, repo_path};
+use crate::push_ledger::BranchAddress;
 
 /// The mutation that turns a pull request into a draft.
 const CONVERT_TO_DRAFT: &str = "mutation($id: ID!) { convertPullRequestToDraft(input: \
@@ -37,6 +39,7 @@ pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome
     refuse_secret("body", params.body.as_str())?;
     refuse_secret("head branch name", params.head.as_str())?;
     refuse_secret("base branch name", params.base.as_str())?;
+    require_app_branch(ops, &params.repository, params.head.as_str()).await?;
     let body = json!({
         "title": params.title.as_str(),
         "body": params.body.as_str(),
@@ -49,6 +52,25 @@ pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome
         .post(&repo_path(&params.repository, "/pulls"), &body)
         .await?;
     pull_request_ref(&created)
+}
+
+/// Refuses a head branch the App did not push last: a pull request the App opens counts as the
+/// App's own work, so it must not be opened from someone else's branch.
+async fn require_app_branch(
+    ops: &Operations,
+    repository: &Repository,
+    branch: &str,
+) -> Outcome<()> {
+    let address = BranchAddress { repository, branch };
+    let tip = branch_tip(ops, address).await?;
+    if ops.ownership.is_pushed_by_app(address, &tip).await {
+        Ok(())
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::RefNotAllowed,
+            format!("{branch} was not last pushed by the GitHub App"),
+        ))
+    }
 }
 
 pub(super) async fn edit(ops: &Operations, params: &PrEditParams) -> Outcome<PullRequestRef> {

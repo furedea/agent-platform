@@ -170,7 +170,7 @@ fn require_own_repository(repository: &Repository, run_json: &Value) -> Outcome<
 }
 
 /// Where a branch is on GitHub.
-async fn branch_tip(ops: &Operations, branch: BranchAddress<'_>) -> Outcome<ObjectId> {
+pub(super) async fn branch_tip(ops: &Operations, branch: BranchAddress<'_>) -> Outcome<ObjectId> {
     let path = repo_path(
         branch.repository,
         &format!("/git/ref/heads/{}", encode_ref(branch.branch)),
