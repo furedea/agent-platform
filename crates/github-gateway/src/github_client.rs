@@ -241,11 +241,13 @@ pub(crate) async fn get_pages(
         items_key,
     };
     let mut items = Vec::new();
+    let mut total = None;
     let mut bytes = 0;
     let mut page = 1;
     let mut more = true;
     while more && page <= MAX_PAGES && bytes <= MAX_LIST_BYTES {
-        let batch = get_page(&list, page).await?;
+        let (batch, counted) = get_page(&list, page).await?;
+        total = total.or(counted);
         more = batch.len() == PAGE_SIZE;
         bytes += batch
             .iter()
@@ -255,30 +257,38 @@ pub(crate) async fn get_pages(
         page += 1;
     }
     // A full last page may be the end of the list: only another item shows it is not.
-    let beyond = more && bytes <= MAX_LIST_BYTES && !get_page(&list, page).await?.is_empty();
+    let beyond = more && bytes <= MAX_LIST_BYTES && !get_page(&list, page).await?.0.is_empty();
     if bytes > MAX_LIST_BYTES {
         Err(Refusal::gateway(
             ErrorCode::PayloadTooLarge,
             "the list holds more data than the Gateway returns",
         ))
-    } else if beyond {
+    } else if beyond || is_short_of(&items, total) {
         Err(Refusal::unavailable(
-            "the list is too long for the Gateway to read",
+            "the list is too long for the Gateway to read, or GitHub lists only part of it",
         ))
     } else {
         Ok(items)
     }
 }
 
-async fn get_page(list: &PagedList<'_>, page: usize) -> Outcome<Vec<Value>> {
+/// Whether GitHub counted more items than were read: it cuts some lists short, without an error.
+fn is_short_of(items: &[Value], total: Option<u64>) -> bool {
+    let read = u64::try_from(items.len()).unwrap_or(u64::MAX);
+    total.is_some_and(|total| read < total)
+}
+
+/// One page of a list, and the `total_count` GitHub reports with it, if it does.
+async fn get_page(list: &PagedList<'_>, page: usize) -> Outcome<(Vec<Value>, Option<u64>)> {
     let page = page.to_string();
     let query = [("per_page", PAGE_SIZE_TEXT), ("page", page.as_str())];
     let answer = list.client.get_with_query(list.path, &query).await?;
     let items = list.items_key.map_or(Some(&answer), |key| answer.get(key));
-    items
+    let items = items
         .and_then(Value::as_array)
         .cloned()
-        .ok_or_else(|| Refusal::unavailable("GitHub answered a list with something else"))
+        .ok_or_else(|| Refusal::unavailable("GitHub answered a list with something else"))?;
+    Ok((items, answer.get("total_count").and_then(Value::as_u64)))
 }
 
 /// The path of a repository's API resource: `/repos/{owner}/{name}{tail}`.

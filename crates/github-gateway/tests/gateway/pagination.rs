@@ -276,3 +276,18 @@ async fn a_list_of_exactly_fifty_full_pages_is_read_in_full() {
     assert!(reply.is_ok(), "{}", reply.json);
     assert_eq!(reply.result()["files"].as_array().unwrap().len(), 5000);
 }
+
+#[tokio::test]
+async fn check_runs_that_github_counts_but_does_not_list_are_refused() {
+    let harness = Harness::start().await;
+    let head = json!({ "number": 7, "head": { "sha": "a".repeat(40) } });
+    harness.github.on(Route::get(&pull()), Answer::ok(&head));
+    let runs = json!({ "total_count": 1500, "check_runs": [
+        { "name": "lint", "status": "completed", "conclusion": "success" }] });
+    let path = format!("/repos/{REPO}/commits/{}/check-runs", "a".repeat(40));
+    harness.github.on(Route::get(&path), Answer::ok(&runs));
+
+    let reply = harness.send(&read_request("checks")).await;
+
+    assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
+}
