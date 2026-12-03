@@ -150,11 +150,4 @@ async fn a_bundle_too_large_to_return_is_refused_by_size() {
     let reply = harness.send(&fetch_request(Some(&json!(["main"])))).await;
 
     assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
-    assert!(
-        !harness
-            .dir
-            .path()
-            .join("mirrors/furedea/platform.git/outgoing.bundle")
-            .exists()
-    );
 }

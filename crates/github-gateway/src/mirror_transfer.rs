@@ -6,10 +6,7 @@ use github_gateway_protocol::{ErrorCode, ObjectId};
 
 use crate::error::{Outcome, Refusal};
 use crate::git::GitFailure;
-use crate::mirror::{Mirror, internal};
-
-/// The scratch file a bundle for an agent is built in, inside the mirror.
-const OUTGOING_FILE: &str = "outgoing.bundle";
+use crate::mirror::Mirror;
 
 /// A branch moving from where the remote has it to a new commit.
 #[derive(Debug)]
@@ -41,53 +38,36 @@ pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> O
     pushed.map(|_| ()).map_err(|failure| push_refusal(&failure))
 }
 
-/// A bundle of the mirror's `branches`, in base64. The bundle is built in a file, so a bundle
-/// of more than `max_bytes` is refused without being held in memory.
+/// A bundle of the mirror's `branches`, in base64. Git writes the bundle to a pipe that is read
+/// up to `max_bytes`, so a larger bundle stops the command and is refused without being held in
+/// memory or written to disk.
 pub(crate) async fn bundle_of(
     mirror: &Mirror,
     branches: &[&str],
     max_bytes: usize,
 ) -> Outcome<String> {
-    let file = mirror.git().dir().join(OUTGOING_FILE);
-    let created = create_bundle(mirror, branches, &file).await;
-    let read = match created {
-        Ok(()) => read_bundle(&file, max_bytes).await,
-        Err(refusal) => Err(refusal),
-    };
-    // The scratch file is rewritten for every bundle, so a failure to remove it is harmless.
-    let _ = tokio::fs::remove_file(&file).await;
-    read.map(|bytes| STANDARD.encode(bytes))
-}
-
-async fn create_bundle(mirror: &Mirror, branches: &[&str], file: &std::path::Path) -> Outcome<()> {
     let refs: Vec<String> = branches
         .iter()
         .map(|branch| format!("refs/heads/{branch}"))
         .collect();
-    let target = file.to_string_lossy();
-    let mut args = vec!["bundle", "create", "--quiet", target.as_ref()];
+    let mut args = vec!["bundle", "create", "--quiet", "-"];
     args.extend(refs.iter().map(String::as_str));
-    let created = mirror.git().run(&args).await;
+    let created = mirror.git().run_capped(&args, max_bytes).await;
     created
-        .map(|_| ())
-        .map_err(|failure| internal("cannot create the bundle", &failure))
+        .map(|bundle| STANDARD.encode(bundle))
+        .map_err(|failure| bundle_refusal(&failure, max_bytes))
 }
 
-/// The bytes of a bundle file, if there are at most `max_bytes` of them.
-async fn read_bundle(file: &std::path::Path, max_bytes: usize) -> Outcome<Vec<u8>> {
-    let length = tokio::fs::metadata(file)
-        .await
-        .map_err(|error| Refusal::internal(format!("cannot read the bundle: {error}")))?
-        .len();
-    if length > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
-        return Err(Refusal::gateway(
+/// The refusal for a bundle that could not be made: too large, or a failure of git.
+fn bundle_refusal(failure: &GitFailure, max_bytes: usize) -> Refusal {
+    if failure.is_over_limit() {
+        Refusal::gateway(
             ErrorCode::PayloadTooLarge,
             format!("the bundle is larger than the {max_bytes} bytes the Gateway returns"),
-        ));
+        )
+    } else {
+        Refusal::internal(format!("cannot create the bundle: {}", failure.stderr))
     }
-    tokio::fs::read(file)
-        .await
-        .map_err(|error| Refusal::internal(format!("cannot read the bundle: {error}")))
 }
 
 /// The refusal for a push that did not go through.
