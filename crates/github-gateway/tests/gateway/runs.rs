@@ -257,3 +257,38 @@ async fn only_the_end_of_a_very_long_log_is_returned() {
         returned.len()
     );
 }
+
+/// Makes GitHub serve `log` as the log of jobs 1 to `count`.
+fn stub_job_logs(harness: &Harness, count: u64, log: &str) {
+    let route = |id: u64| Route::get(&format!("/repos/{REPO}/actions/jobs/{id}/logs"));
+    (1..=count).for_each(|id| harness.github.on(route(id), Answer::text(log)));
+}
+
+#[tokio::test]
+async fn logs_beyond_the_size_of_one_response_are_replaced_by_a_note() {
+    let harness = Harness::start().await;
+    harness.github.on(
+        Route::get(&run_path(77)),
+        Answer::ok(&run_json(77, &json!(BRANCH))),
+    );
+    let job = |id: u64| json!({ "id": id, "name": format!("job{id}"), "status": "completed", "conclusion": "failure" });
+    let jobs = json!({ "jobs": (1..=20).map(job).collect::<Vec<_>>() });
+    harness.github.on(
+        Route::get(&format!("{}/jobs", run_path(77))),
+        Answer::ok(&jobs),
+    );
+    let log = "x".repeat(300_000);
+    stub_job_logs(&harness, 20, &log);
+
+    let reply = harness.send(&request("run.logs")).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    let logs = reply.result()["logs"].as_array().unwrap();
+    let total: usize = logs
+        .iter()
+        .map(|entry| entry["log"].as_str().unwrap().len())
+        .sum();
+    assert_eq!(logs.len(), 20);
+    assert!(total < 5 * 1024 * 1024, "{total}");
+    assert!(logs[19]["log"].as_str().unwrap().contains("log omitted"));
+}

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{Operations, from_github, text_at, without_nulls};
 use crate::bundle_import::{import_bundle, invalid};
 use crate::error::{Outcome, Refusal};
-use crate::github_client::{encode_segment, repo_path};
+use crate::github_client::{encode_segment, get_pages, repo_path};
 use crate::history::{connects_to_remote, is_ancestor};
 use crate::mirror::{Mirror, quarantine, release_quarantine};
 use crate::mirror_transfer::{BranchUpdate, push_branch};
@@ -93,7 +93,9 @@ async fn refuse_default_branch(ops: &Operations, params: &GitPushParams) -> Outc
 async fn branch_rules(ops: &Operations, params: &GitPushParams) -> Outcome<BranchRules> {
     let branch = encode_segment(params.branch.as_str());
     let path = repo_path(&params.repository, &format!("/rules/branches/{branch}"));
-    Ok(BranchRules::from_github(&ops.github.get(&path).await?))
+    Ok(BranchRules::from_github(
+        &get_pages(&ops.github, &path, None).await?,
+    ))
 }
 
 /// Checks the push against where the remote branch is: the lease, the branch's rules, and who
@@ -161,11 +163,9 @@ fn refuse_lease_mismatch(lease: &PushLease, remote_tip: Option<&ObjectId>) -> Ou
 }
 
 impl BranchRules {
-    fn from_github(rules: &Value) -> Self {
+    fn from_github(rules: &[Value]) -> Self {
         let types = rules
-            .as_array()
-            .into_iter()
-            .flatten()
+            .iter()
             .filter_map(|rule| rule.get("type")?.as_str())
             .map(str::to_owned)
             .collect();

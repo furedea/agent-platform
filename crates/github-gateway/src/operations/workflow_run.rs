@@ -13,6 +13,10 @@ use crate::push_ledger::BranchAddress;
 
 /// The number of runs `run.list` returns when the request names none.
 const DEFAULT_RUN_LIMIT: u8 = 20;
+/// The most bytes of log text one `run.logs` response holds, over all jobs.
+const LOGS_BUDGET_BYTES: usize = 4 * 1024 * 1024;
+/// What stands in for the log of a job when the response is full.
+const LOG_OMITTED: &str = "(log omitted: the response reached its size limit)";
 /// The most bytes of one job's log returned; the end of a log is where a failure is.
 const LOG_TAIL_BYTES: usize = 256 * 1024;
 
@@ -43,13 +47,23 @@ pub(super) async fn view(ops: &Operations, params: &RunRef) -> Outcome<RunViewRe
 
 pub(super) async fn logs(ops: &Operations, params: &RunRef) -> Outcome<RunLogsResult> {
     ops.github.get(&run_path(params)).await?;
-    let mut logs = Vec::new();
-    for failed in jobs_of(ops, params)
+    let failed: Vec<Value> = jobs_of(ops, params)
         .await?
-        .iter()
-        .filter(|job| is_failed(job))
-    {
-        logs.push(log_of(ops, params, failed).await?);
+        .into_iter()
+        .filter(is_failed)
+        .collect();
+    let mut logs = Vec::new();
+    let mut budget = LOGS_BUDGET_BYTES;
+    for job in &failed {
+        let request = LogRequest {
+            params,
+            job,
+            limit: budget.min(LOG_TAIL_BYTES),
+        };
+        let entry = log_of(ops, &request).await?;
+        budget =
+            budget.saturating_sub(entry.get("log").and_then(Value::as_str).map_or(0, str::len));
+        logs.push(entry);
     }
     from_github(json!({ "logs": logs }))
 }
@@ -65,12 +79,30 @@ pub(super) async fn rerun_failed(
     from_github(json!({ "run_id": params.run_id.get() }))
 }
 
-/// The log of a failed job, cut to its end.
-async fn log_of(ops: &Operations, params: &RunRef, failed: &Value) -> Outcome<Value> {
-    let id = failed.get("id").and_then(Value::as_u64).unwrap_or_default();
-    let path = repo_path(&params.repository, &format!("/actions/jobs/{id}/logs"));
-    let log = ops.github.get_tail(&path, LOG_TAIL_BYTES).await?;
-    Ok(json!({ "job_id": id, "job_name": failed.get("name"), "log": log }))
+/// A failed job whose log is wanted, and the most of it to return.
+struct LogRequest<'a> {
+    params: &'a RunRef,
+    job: &'a Value,
+    limit: usize,
+}
+
+/// The log of a failed job, cut to its end, or a note that the response has no room for it.
+async fn log_of(ops: &Operations, request: &LogRequest<'_>) -> Outcome<Value> {
+    let id = request
+        .job
+        .get("id")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let path = repo_path(
+        &request.params.repository,
+        &format!("/actions/jobs/{id}/logs"),
+    );
+    let log = if request.limit == 0 {
+        LOG_OMITTED.to_owned()
+    } else {
+        ops.github.get_tail(&path, request.limit).await?
+    };
+    Ok(json!({ "job_id": id, "job_name": request.job.get("name"), "log": log }))
 }
 
 /// The jobs of a run, on every page.

@@ -31,7 +31,7 @@ impl BranchOwnership {
 
     /// Whether the App's push left `branch` at `tip`.
     pub(crate) async fn is_pushed_by_app(&self, branch: BranchAddress<'_>, tip: &ObjectId) -> bool {
-        self.ledger.last_push_was(branch, tip) || self.activity_shows_app_push(branch, tip).await
+        owned_by_app(self, branch, tip).await
     }
 
     /// Records a push the Gateway made.
@@ -39,13 +39,28 @@ impl BranchOwnership {
         report_failure(self.ledger.record(branch, oid));
     }
 
-    /// Whether the newest activity of `branch` on GitHub, of any type (a push, a force push, the
-    /// creation of the branch, a merge), is the App's and ends at `tip`.
-    async fn activity_shows_app_push(&self, branch: BranchAddress<'_>, tip: &ObjectId) -> bool {
+    /// The newest activity of `branch` on GitHub, of any type (a push, a force push, the creation
+    /// of the branch, a merge), if GitHub answers.
+    async fn newest_activity(&self, branch: BranchAddress<'_>) -> Option<Value> {
         let path = repo_path(branch.repository, "/activity");
         let query = [("ref", branch.branch), ("per_page", "1")];
-        let activity = self.github.get_with_query(&path, &query).await;
-        activity.is_ok_and(|events| is_push_by(&self.app, &events, tip))
+        self.github.get_with_query(&path, &query).await.ok()
+    }
+}
+
+/// The ledger says the Gateway pushed `tip`, so the branch is the App's unless GitHub positively
+/// shows that someone else pushed that same commit since. Without a ledger entry, GitHub's
+/// newest activity must show the App's push of `tip`.
+async fn owned_by_app(
+    ownership: &BranchOwnership,
+    branch: BranchAddress<'_>,
+    tip: &ObjectId,
+) -> bool {
+    let activity = ownership.newest_activity(branch).await;
+    if ownership.ledger.last_push_was(branch, tip) {
+        !activity.is_some_and(|events| is_push_by_other(&ownership.app, &events, tip))
+    } else {
+        activity.is_some_and(|events| is_push_by(&ownership.app, &events, tip))
     }
 }
 
@@ -61,6 +76,14 @@ fn is_push_by(app: &AppLogin, events: &Value, tip: &ObjectId) -> bool {
     let actor = newest.and_then(|event| event.pointer("/actor/login")?.as_str());
     let after = newest.and_then(|event| event.get("after")?.as_str());
     actor.is_some_and(|login| app.matches(login)) && after == Some(tip.as_str())
+}
+
+/// Whether the newest of `events` ends at `tip` and is by someone other than `app`.
+fn is_push_by_other(app: &AppLogin, events: &Value, tip: &ObjectId) -> bool {
+    let newest = events.as_array().and_then(|events| events.first());
+    let actor = newest.and_then(|event| event.pointer("/actor/login")?.as_str());
+    let after = newest.and_then(|event| event.get("after")?.as_str());
+    after == Some(tip.as_str()) && !actor.is_some_and(|login| app.matches(login))
 }
 
 #[cfg(test)]
@@ -82,6 +105,18 @@ mod tests {
         let events = json!([{"actor": {"login": "furedea-agent[bot]"}, "after": "a".repeat(40)}]);
 
         assert!(is_push_by(&app(), &events, &tip()));
+    }
+
+    #[test]
+    fn someone_else_pushing_the_same_commit_is_seen_and_nothing_else_is() {
+        let other = json!([{"actor": {"login": "kaito"}, "after": "a".repeat(40)}]);
+        let moved = json!([{"actor": {"login": "kaito"}, "after": "b".repeat(40)}]);
+        let own = json!([{"actor": {"login": "furedea-agent[bot]"}, "after": "a".repeat(40)}]);
+
+        assert!(is_push_by_other(&app(), &other, &tip()));
+        assert!(!is_push_by_other(&app(), &moved, &tip()));
+        assert!(!is_push_by_other(&app(), &own, &tip()));
+        assert!(!is_push_by_other(&app(), &json!([]), &tip()));
     }
 
     #[test]

@@ -278,3 +278,51 @@ async fn an_unreachable_or_missing_repository_is_reported_as_such() {
     );
     assert_eq!(missing.code(), "not_found", "{}", missing.json);
 }
+
+#[tokio::test]
+async fn a_ledger_entry_does_not_hide_that_someone_else_pushed_the_same_commit_since() {
+    let (harness, work) = with_repository().await;
+    let first = feature_commit(&work, "a.txt", "one\n");
+    harness.send(&push_request(&first, BRANCH, &absent())).await;
+    stub_last_push(&harness, "kaito", &first.new_oid);
+
+    let reply = push_new_commit_over(&harness, &work, &first.new_oid).await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(first.new_oid));
+}
+
+#[tokio::test]
+async fn a_ledger_entry_stands_when_github_shows_the_app_or_says_nothing() {
+    let (harness, work) = with_repository().await;
+    let first = feature_commit(&work, "a.txt", "one\n");
+    harness.send(&push_request(&first, BRANCH, &absent())).await;
+    stub_last_push(&harness, APP, &first.new_oid);
+
+    let reply = push_new_commit_over(&harness, &work, &first.new_oid).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+}
+
+#[tokio::test]
+async fn rules_beyond_the_first_page_are_seen() {
+    let (harness, work) = with_repository().await;
+    let filler = |index: usize| json!({ "type": "required_signatures", "ruleset_id": index });
+    let path = format!("/repos/{REPO}/rules/branches/{BRANCH_IN_URL}");
+    let first_page: Vec<Value> = (0..100).map(filler).collect();
+    harness.github.on(
+        Route::get(&path).with_param("page", "1"),
+        Answer::ok(&json!(first_page)),
+    );
+    harness.github.on(
+        Route::get(&path).with_param("page", "2"),
+        Answer::ok(&json!([{ "type": "pull_request" }])),
+    );
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+}
