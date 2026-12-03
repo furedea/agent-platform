@@ -134,7 +134,7 @@ async fn read_part(
             .get_text(&base, DIFF_MEDIA_TYPE)
             .await
             .map(|diff| ("diff", Value::String(diff))),
-        PrReadPart::Files => list_of(ops, &format!("{base}/files"), pr_file)
+        PrReadPart::Files => files(ops, &format!("{base}/files"), &target.pull)
             .await
             .map(|files| ("files", files)),
         PrReadPart::Reviews => list_of(ops, &format!("{base}/reviews"), review)
@@ -144,6 +144,21 @@ async fn read_part(
             .await
             .map(|comments| ("review_comments", Value::Array(comments))),
         PrReadPart::Checks => checks(ops, target).await.map(|checks| ("checks", checks)),
+    }
+}
+
+/// The changed files of a pull request. GitHub lists at most 3,000 of them and reports no error
+/// beyond that, so a list shorter than the pull request's own count is refused.
+async fn files(ops: &Operations, path: &str, pull: &Value) -> Outcome<Value> {
+    let files = list_of(ops, path, pr_file).await?;
+    let listed = files.as_array().map_or(0, Vec::len);
+    let expected = pull.get("changed_files").and_then(Value::as_u64);
+    if expected.is_some_and(|expected| u64::try_from(listed).unwrap_or(u64::MAX) < expected) {
+        Err(Refusal::unavailable(
+            "GitHub lists only some of the changed files of this pull request",
+        ))
+    } else {
+        Ok(files)
     }
 }
 

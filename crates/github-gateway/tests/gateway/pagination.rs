@@ -239,3 +239,20 @@ async fn a_list_holding_more_data_than_a_response_may_is_refused() {
 
     assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_file_list_shorter_than_the_pull_request_s_own_count_is_refused() {
+    let harness = Harness::start().await;
+    let pull_json = json!({ "number": 7, "changed_files": 3001 });
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&pull_json));
+    harness.github.on(
+        Route::get(&format!("{}/files", pull())),
+        Answer::ok(&files(0, 1)),
+    );
+
+    let reply = harness.send(&read_request("files")).await;
+
+    assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
+}
