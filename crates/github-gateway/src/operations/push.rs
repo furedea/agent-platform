@@ -44,7 +44,7 @@ pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcom
     };
     check_remote_branch(ops, &plan).await?;
     quarantine(&mut mirror).await?;
-    let pushed = push_checked_history(&mirror, &plan).await;
+    let pushed = push_checked_history(ops, &mirror, &plan).await;
     release_quarantine(&mut mirror).await;
     pushed?;
     ops.ownership.record_push(branch, &params.new_oid);
@@ -67,9 +67,15 @@ fn pushed_json(plan: &PlannedPush<'_>) -> Value {
     }))
 }
 
-/// Checks the bundle's history, then pushes it.
-async fn push_checked_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<()> {
+/// Checks the bundle's history, then pushes it. The default branch is checked again after the
+/// checks that take time, as close to the push as can be: it can change meanwhile.
+async fn push_checked_history(
+    ops: &Operations,
+    mirror: &Mirror,
+    plan: &PlannedPush<'_>,
+) -> Outcome<()> {
     verify_new_history(mirror, plan).await?;
+    refuse_default_branch(ops, plan.params).await?;
     let update = BranchUpdate {
         branch: plan.params.branch.as_str(),
         expected: plan.remote_tip.as_ref(),

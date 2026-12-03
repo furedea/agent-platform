@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::support::fake_github::{Answer, Route};
+use crate::support::fake_github::{Answer, FakeGithub, Route};
 use crate::support::git_fixture::Work;
 use crate::support::harness::{APP, Harness, REPO, Reply};
 use crate::support::scenario::{
@@ -342,5 +342,33 @@ async fn a_repository_that_github_redirects_is_not_followed() {
 
     assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
     assert_eq!(reply.github_status(), Some(301));
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+}
+
+/// A callback that makes GitHub report `BRANCH` as the default branch from then on.
+fn make_default(github: FakeGithub) -> impl Fn() + Send + Sync + 'static {
+    move || switch_default(&github)
+}
+
+fn switch_default(github: &FakeGithub) {
+    let route = Route::get(&format!("/repos/{REPO}"));
+    github.on(route, Answer::ok(&json!({ "default_branch": BRANCH })));
+}
+
+#[tokio::test]
+async fn a_branch_that_becomes_the_default_during_the_checks_is_not_pushed() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+    let first =
+        Answer::ok(&json!({ "default_branch": "main" })).then(make_default(harness.github.clone()));
+    harness
+        .github
+        .on(Route::get(&format!("/repos/{REPO}")), first);
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
     assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
 }

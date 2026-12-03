@@ -125,7 +125,7 @@ async fn github_receives_the_write_token_and_the_token_is_read_again_for_each_re
         Some(format!("Bearer {TOKEN}").as_str())
     );
     assert_eq!(
-        calls[1].authorization.as_deref(),
+        calls.last().unwrap().authorization.as_deref(),
         Some("Bearer ghs_the_rotated_token")
     );
 }

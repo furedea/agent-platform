@@ -59,7 +59,9 @@ struct State {
     calls: Vec<Call>,
 }
 
-/// The server. Dropping it does not stop it; each test starts its own on a free port.
+/// The server. Dropping it does not stop it; each test starts its own on a free port. A clone
+/// stubs and records for the same server.
+#[derive(Clone)]
 pub(crate) struct FakeGithub {
     address: SocketAddr,
     state: Arc<Mutex<State>>,
