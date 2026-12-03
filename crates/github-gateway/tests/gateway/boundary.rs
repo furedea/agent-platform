@@ -106,3 +106,26 @@ async fn a_repository_of_an_untrusted_owner_is_refused_for_every_operation() {
     assert!(harness.github.calls().is_empty());
     assert!(!harness.dir.path().join("mirrors").join("mallory").exists());
 }
+
+#[tokio::test]
+async fn a_second_gateway_cannot_use_the_state_directory_of_a_running_one() {
+    let harness = Harness::start().await;
+    let config = serde_json::from_value::<github_gateway::GatewayConfig>(json!({
+        "token_path": harness.token_path(),
+        "state_dir": harness.dir.path().join("state"),
+        "mirrors_dir": harness.dir.path().join("mirrors"),
+        "audit_log_path": harness.audit_path(),
+        "trusted_owners": ["furedea"],
+        "app_login": "furedea-agent[bot]",
+        "github_api_url": harness.github.url(),
+        "git_remote_template": "/nowhere/{repository}.git",
+    }))
+    .unwrap();
+
+    let second = github_gateway::Gateway::new(&config);
+
+    assert!(matches!(
+        second,
+        Err(github_gateway::StartupError::AlreadyRunning(_))
+    ));
+}

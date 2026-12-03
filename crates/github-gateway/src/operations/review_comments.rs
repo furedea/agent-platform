@@ -60,6 +60,7 @@ async fn comments_of_threads(
     for thread in nodes_of(threads) {
         let gathered = comments_of_thread(ops, thread, spent + bytes_of(&comments)).await?;
         comments.extend(gathered);
+        refuse_over_budget(spent + bytes_of(&comments))?;
     }
     Ok(comments)
 }

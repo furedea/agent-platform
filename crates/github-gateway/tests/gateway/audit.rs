@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{APP, Harness, REPO, TOKEN};
+use crate::support::harness::{APP, BRANCH_TIP, Harness, REPO, TOKEN};
 use crate::support::scenario::{BRANCH, absent, feature_commit, push_request, with_repository};
 
 fn token() -> String {
@@ -26,8 +26,8 @@ fn digest_of(bytes: &[u8]) -> String {
 #[tokio::test]
 async fn a_carried_out_write_is_recorded_with_who_what_where_and_a_digest() {
     let harness = Harness::start().await;
-    let created =
-        json!({ "number": 12, "html_url": "https://github.com/furedea/platform/pull/12" });
+    let created = json!({ "number": 12, "html_url": "https://github.com/furedea/platform/pull/12",
+            "head": { "sha": BRANCH_TIP } });
     harness.github.on(
         Route::post(&format!("/repos/{REPO}/pulls")),
         Answer::status(201, &created),

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{APP, Harness, Options, REPO, assert_all_ok};
+use crate::support::harness::{APP, BRANCH_TIP, Harness, Options, REPO, assert_all_ok};
 
 fn pulls() -> Route {
     Route::post(&format!("/repos/{REPO}/pulls"))
@@ -44,8 +44,7 @@ fn stub_pull(harness: &Harness, author: &str, draft: bool) {
 #[tokio::test]
 async fn a_pull_request_is_created_from_the_agent_branch() {
     let harness = Harness::start().await;
-    let created =
-        json!({ "number": 12, "html_url": "https://github.com/furedea/platform/pull/12" });
+    let created = json!({ "number": 12, "html_url": "https://github.com/furedea/platform/pull/12", "head": { "sha": BRANCH_TIP } });
     harness.github.on(pulls(), Answer::status(201, &created));
     harness.stub_branch("feat/work", APP);
 

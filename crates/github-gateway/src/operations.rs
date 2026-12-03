@@ -35,6 +35,9 @@ pub enum StartupError {
         /// What went wrong.
         source: std::io::Error,
     },
+    /// Another Gateway is running with the same state directory.
+    #[error("another Gateway is already using {0}")]
+    AlreadyRunning(std::path::PathBuf),
     /// The HTTP client for GitHub cannot be built.
     #[error("cannot build the GitHub client: {0}")]
     HttpClient(#[from] reqwest::Error),

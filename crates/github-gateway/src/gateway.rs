@@ -1,6 +1,9 @@
 //! The Gateway core: bytes of a request in, bytes of a response out, with no knowledge of the
 //! transport that carried them.
 
+use std::fs::File;
+use std::path::Path;
+
 use github_gateway_protocol::{ErrorCode, Request, Response};
 
 use crate::audit::{AuditEvent, AuditLog, AuditOutcome};
@@ -10,15 +13,33 @@ use crate::error::{Outcome, Refusal};
 use crate::operations::{Operations, StartupError};
 use crate::request_summary::RequestSummary;
 
+/// The file in the state directory that the running Gateway locks.
+const INSTANCE_LOCK_FILE: &str = "gateway.lock";
 /// What the agent receives when even the error response cannot be built.
 const FALLBACK_RESPONSE: &[u8] = br#"{"code":"internal","message":"the Gateway failed"}"#;
 
 /// The GitHub Gateway.
 #[derive(Debug)]
 pub struct Gateway {
+    /// Held for as long as the Gateway runs: one process at a time uses the state directory.
+    _instance: File,
     operations: Operations,
     audit: AuditLog,
     max_payload_bytes: usize,
+}
+
+/// Takes the lock that keeps a second Gateway from using the same state directory, whose mirrors
+/// and quarantine are not shared between processes.
+fn lock_instance(state_dir: &Path) -> Result<File, StartupError> {
+    let state = |source| StartupError::State {
+        what: "the instance lock",
+        source,
+    };
+    std::fs::create_dir_all(state_dir).map_err(state)?;
+    let file = File::create(state_dir.join(INSTANCE_LOCK_FILE)).map_err(state)?;
+    file.try_lock()
+        .map_err(|_| StartupError::AlreadyRunning(state_dir.to_owned()))?;
+    Ok(file)
 }
 
 /// A request that has been decided: what it was about, if it parsed, and what became of it.
@@ -39,6 +60,7 @@ impl Gateway {
                 source,
             })?;
         Ok(Self {
+            _instance: lock_instance(&config.state_dir)?,
             operations: Operations::new(config)?,
             audit,
             max_payload_bytes: config.max_payload_bytes,

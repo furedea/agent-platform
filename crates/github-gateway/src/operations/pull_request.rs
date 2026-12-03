@@ -55,11 +55,11 @@ pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome
     pull_request_ref(&created)
 }
 
-/// Refuses, and names the pull request, when it was opened from a commit other than the one that
-/// was checked: the branch moved between the check and the request.
+/// Refuses, and names the pull request, when it was not opened from the commit that was checked:
+/// the branch moved between the check and the request, or GitHub did not say.
 fn require_opened_from(created: &Value, tip: &ObjectId) -> Outcome<()> {
     let head = created.pointer("/head/sha").and_then(Value::as_str);
-    if head.is_none_or(|head| head == tip.as_str()) {
+    if head == Some(tip.as_str()) {
         Ok(())
     } else {
         let number = created
@@ -69,7 +69,7 @@ fn require_opened_from(created: &Value, tip: &ObjectId) -> Outcome<()> {
         Err(Refusal::gateway(
             ErrorCode::RefNotAllowed,
             format!(
-                "pull request #{number} was opened from a commit that was not checked: the branch moved"
+                "pull request #{number} was not shown to be opened from the commit that was checked"
             ),
         ))
     }
