@@ -76,8 +76,8 @@ pub struct TrustedOwners(Vec<String>);
 #[error("trusted_owners must name at least one account")]
 pub struct TrustedOwnersError;
 
-/// The login of the GitHub App. GitHub writes it with `[bot]` in REST and without in GraphQL, so
-/// both forms match.
+/// The login of the GitHub App, with or without the `[bot]` suffix in the configuration. Only the
+/// account of type bot matches: a user whose login is the App's slug does not.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(transparent)]
 pub struct AppLogin(String);
@@ -148,9 +148,10 @@ impl AppLogin {
         Self(login.into())
     }
 
-    /// Whether `login` is the App's.
+    /// Whether `login`, as GitHub's REST API writes the login of an account, is the App's. REST
+    /// writes a bot as `<slug>[bot]`, so a user whose login is the bare slug does not match.
     pub(crate) fn matches(&self, login: &str) -> bool {
-        without_bot_suffix(&self.0).eq_ignore_ascii_case(without_bot_suffix(login))
+        format!("{}{BOT_SUFFIX}", without_bot_suffix(&self.0)).eq_ignore_ascii_case(login)
     }
 }
 
@@ -190,6 +191,16 @@ fn check_template(template: &str) -> Result<(), RemoteTemplateError> {
         Ok(())
     } else {
         Err(RemoteTemplateError)
+    }
+}
+
+/// The login REST would give an account GraphQL calls `login` of type `type_name`: GraphQL leaves
+/// the suffix off a bot.
+pub(crate) fn rest_login(login: &str, type_name: Option<&str>) -> String {
+    if type_name == Some("Bot") {
+        format!("{login}{BOT_SUFFIX}")
+    } else {
+        login.to_owned()
     }
 }
 
@@ -233,14 +244,30 @@ mod tests {
         assert!(TrustedOwners::try_from(Vec::new()).is_err());
     }
 
-    #[test]
-    fn the_app_login_matches_with_and_without_the_bot_suffix() {
-        let app = AppLogin::new("furedea-agent[bot]");
+    fn assert_matches_only_the_bot_form(configured: &str) {
+        let app = AppLogin::new(configured);
 
         assert!(app.matches("furedea-agent[bot]"));
-        assert!(app.matches("furedea-agent"));
+        assert!(app.matches("Furedea-Agent[bot]"));
+        assert!(!app.matches("furedea-agent"));
         assert!(!app.matches("furedea"));
         assert!(!app.matches("furedea-agent-two[bot]"));
+    }
+
+    #[test]
+    fn the_app_login_matches_only_the_bot_form_whichever_way_it_is_configured() {
+        assert_matches_only_the_bot_form("furedea-agent[bot]");
+        assert_matches_only_the_bot_form("furedea-agent");
+    }
+
+    #[test]
+    fn a_graphql_bot_gets_the_suffix_and_a_user_does_not() {
+        assert_eq!(
+            rest_login("furedea-agent", Some("Bot")),
+            "furedea-agent[bot]"
+        );
+        assert_eq!(rest_login("furedea-agent", Some("User")), "furedea-agent");
+        assert_eq!(rest_login("furedea-agent", None), "furedea-agent");
     }
 
     #[test]

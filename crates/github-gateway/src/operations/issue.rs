@@ -47,10 +47,18 @@ pub(super) async fn edit(ops: &Operations, params: &IssueEditParams) -> Outcome<
     } else {
         issue
     };
-    change_labels(ops, &path, changes).await?;
-    add_sub_issues(ops, params).await?;
+    change_labels(ops, &path, changes)
+        .await
+        .map_err(|refusal| refusal.with_note(PARTLY_APPLIED))?;
+    add_sub_issues(ops, params)
+        .await
+        .map_err(|refusal| refusal.with_note(PARTLY_APPLIED))?;
     issue_ref(&current)
 }
+
+/// What a failed step of `issue.edit` says about the steps before it.
+const PARTLY_APPLIED: &str =
+    "earlier changes of this request may already be applied and are not rolled back";
 
 /// Refuses a pull request: an Issue edit is not a pull request edit.
 fn refuse_pull_request(issue: &Value, number: impl std::fmt::Display) -> Outcome<()> {

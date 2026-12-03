@@ -53,7 +53,11 @@ fn stub_mutations(harness: &Harness) {
 #[tokio::test]
 async fn a_thread_on_a_pull_request_the_app_opened_is_answered_and_resolved() {
     let harness = Harness::start().await;
-    stub_thread(&harness, 7, &json!({ "login": "furedea-agent" }));
+    stub_thread(
+        &harness,
+        7,
+        &json!({ "login": "furedea-agent", "__typename": "Bot" }),
+    );
     stub_mutations(&harness);
 
     let reply = harness
@@ -102,7 +106,11 @@ async fn a_thread_that_does_not_exist_or_is_not_a_review_thread_is_not_found() {
 async fn a_thread_on_another_pull_request_or_repository_is_not_found() {
     let harness = Harness::start().await;
     stub_mutations(&harness);
-    stub_thread(&harness, 8, &json!({ "login": "furedea-agent" }));
+    stub_thread(
+        &harness,
+        8,
+        &json!({ "login": "furedea-agent", "__typename": "Bot" }),
+    );
     let wrong_number = harness.send(&reply_request(7, "hello")).await;
     stub_thread_in(
         &harness,
@@ -130,7 +138,11 @@ async fn a_thread_on_another_pull_request_or_repository_is_not_found() {
 async fn a_thread_on_a_pull_request_someone_else_opened_is_not_touched() {
     let harness = Harness::start().await;
     stub_mutations(&harness);
-    stub_thread(&harness, 7, &json!({ "login": "renovate" }));
+    stub_thread(
+        &harness,
+        7,
+        &json!({ "login": "renovate", "__typename": "Bot" }),
+    );
     let reply = harness.send(&reply_request(7, "hello")).await;
     let resolve = harness.send(&resolve_request(7)).await;
     stub_thread(&harness, 7, &Value::Null);
@@ -154,6 +166,27 @@ async fn a_thread_on_a_pull_request_someone_else_opened_is_not_touched() {
 }
 
 #[tokio::test]
+async fn a_user_whose_login_is_the_apps_slug_is_not_the_app() {
+    let harness = Harness::start().await;
+    stub_mutations(&harness);
+    stub_thread(
+        &harness,
+        7,
+        &json!({ "login": "furedea-agent", "__typename": "User" }),
+    );
+
+    let reply = harness.send(&resolve_request(7)).await;
+
+    assert_eq!(reply.code(), "not_app_authored", "{}", reply.json);
+    assert!(
+        harness
+            .github
+            .graphql_calls("resolveReviewThread")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn a_secret_in_a_reply_is_refused_before_any_call() {
     let harness = Harness::start().await;
 
@@ -168,7 +201,11 @@ async fn a_secret_in_a_reply_is_refused_before_any_call() {
 #[tokio::test]
 async fn a_graphql_error_is_reported_as_rejected_by_github() {
     let harness = Harness::start().await;
-    stub_thread(&harness, 7, &json!({ "login": "furedea-agent" }));
+    stub_thread(
+        &harness,
+        7,
+        &json!({ "login": "furedea-agent", "__typename": "Bot" }),
+    );
     harness.github.on_graphql(
         "resolveReviewThread",
         &json!({

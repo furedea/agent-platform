@@ -222,3 +222,29 @@ async fn a_secret_in_an_edited_issue_is_refused_without_changing_anything() {
     assert_eq!(in_title.code(), "secret_detected");
     assert!(harness.github.calls_to(&Route::patch(&issue(4))).is_empty());
 }
+
+#[tokio::test]
+async fn a_failed_later_step_of_an_edit_says_earlier_changes_may_be_applied() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let labels = Route::post(&format!("{}/labels", issue(4)));
+    harness.github.on(
+        labels,
+        Answer::status(422, &json!({ "message": "Validation Failed" })),
+    );
+
+    let reply = harness
+        .send(&edit_request(
+            &json!({ "title": "feat: renamed", "add_labels": ["bug"] }),
+        ))
+        .await;
+
+    assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
+    assert_eq!(reply.github_status(), Some(422));
+    assert!(
+        reply.message().contains("not rolled back"),
+        "{}",
+        reply.message()
+    );
+    assert_eq!(harness.github.calls_to(&Route::patch(&issue(4))).len(), 1);
+}

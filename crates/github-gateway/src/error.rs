@@ -71,6 +71,11 @@ impl Refusal {
         }
     }
 
+    /// The same refusal with `note` added to its message.
+    pub(crate) fn with_note(&self, note: &str) -> Self {
+        self.with_message(format!("{}; {note}", self.message))
+    }
+
     /// The cause of the refusal.
     pub(crate) fn cause(&self) -> ErrorCause {
         self.cause

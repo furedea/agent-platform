@@ -25,13 +25,16 @@ const OVER_LIMIT: &str = "git printed more than the Gateway allows";
 /// The most bytes of git's error output kept in a failure.
 const STDERR_MAX_BYTES: usize = 2000;
 /// Configuration every command runs with.
-const FIXED_CONFIG: [(&str, &str); 8] = [
+const FIXED_CONFIG: [(&str, &str); 9] = [
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("credential.helper", ""),
     ("transfer.fsckObjects", "true"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
+    // Objects above this size are streamed rather than held in memory, so a small pack that
+    // inflates to a huge object cannot use up the Gateway's memory while it is indexed.
+    ("core.bigFileThreshold", "1m"),
     ("http.lowSpeedLimit", "1000"),
     ("http.lowSpeedTime", "60"),
 ];

@@ -130,6 +130,16 @@ async fn a_comment_the_app_wrote_is_edited() {
 }
 
 #[tokio::test]
+async fn a_user_whose_login_is_the_apps_slug_did_not_write_as_the_app() {
+    let harness = Harness::start().await;
+    stub_comment(&harness, "furedea-agent");
+
+    let reply = harness.send(&edit_comment("Plan v2")).await;
+
+    assert_eq!(reply.code(), "not_app_authored", "{}", reply.json);
+}
+
+#[tokio::test]
 async fn a_comment_that_does_not_exist_is_not_found() {
     let harness = Harness::start().await;
     harness.github.on(

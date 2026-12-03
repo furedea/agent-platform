@@ -7,11 +7,12 @@ use github_gateway_protocol::{
 use serde_json::{Value, json};
 
 use super::{Operations, from_github, number_at, refuse_secret, require_app_author, text_at};
+use crate::config::rest_login;
 use crate::error::{Outcome, Refusal};
 
 /// What GitHub needs to say which pull request a thread belongs to.
 const THREAD_QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
-    ... on PullRequestReviewThread { id pullRequest { number author { login } \
+    ... on PullRequestReviewThread { id pullRequest { number author { login __typename } \
     repository { nameWithOwner } } } } }";
 const REPLY_MUTATION: &str = "mutation($id: ID!, $body: String!) { \
     addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { \
@@ -71,8 +72,14 @@ async fn require_app_thread(ops: &Operations, thread: &ThreadAddress<'_>) -> Out
     let pull = pull_of_thread(&data)?;
     require_pull_request(pull, thread)?;
     let number = thread.number.get();
-    let author = pull.pointer("/author/login").and_then(Value::as_str);
-    require_app_author(&ops.app, &format!("pull request #{number}"), author)
+    let login = pull.pointer("/author/login").and_then(Value::as_str);
+    let type_name = pull.pointer("/author/__typename").and_then(Value::as_str);
+    let author = login.map(|login| rest_login(login, type_name));
+    require_app_author(
+        &ops.app,
+        &format!("pull request #{number}"),
+        author.as_deref(),
+    )
 }
 
 /// The pull request a thread is on, from the answer to [`THREAD_QUERY`].
