@@ -33,6 +33,7 @@ pub(super) async fn review_comments(
     let mut comments = Vec::new();
     let mut cursor = Value::Null;
     let mut more = true;
+    let mut spent = 0;
     let mut pages = 0;
     while more && pages < MAX_PAGES {
         let variables = json!({ "owner": owner, "name": name, "number": number, "after": cursor });
@@ -40,8 +41,10 @@ pub(super) async fn review_comments(
         let threads = data
             .pointer("/repository/pullRequest/reviewThreads")
             .unwrap_or(&Value::Null);
-        comments.extend(comments_of_threads(ops, threads, bytes_of(&comments)).await?);
-        refuse_over_budget(bytes_of(&comments))?;
+        let gathered = comments_of_threads(ops, threads, spent).await?;
+        spent += bytes_of(&gathered);
+        refuse_over_budget(spent)?;
+        comments.extend(gathered);
         more = has_next_page(threads);
         cursor = end_cursor(threads);
         pages += 1;
@@ -57,10 +60,12 @@ async fn comments_of_threads(
     spent: usize,
 ) -> Outcome<Vec<Value>> {
     let mut comments = Vec::new();
+    let mut used = spent;
     for thread in nodes_of(threads) {
-        let gathered = comments_of_thread(ops, thread, spent + bytes_of(&comments)).await?;
+        let gathered = comments_of_thread(ops, thread, used).await?;
+        used += bytes_of(&gathered);
+        refuse_over_budget(used)?;
         comments.extend(gathered);
-        refuse_over_budget(spent + bytes_of(&comments))?;
     }
     Ok(comments)
 }
@@ -71,6 +76,8 @@ async fn comments_of_thread(ops: &Operations, thread: &Value, spent: usize) -> O
     let thread_id = thread.get("id").cloned().unwrap_or(Value::Null);
     let first = thread.get("comments").unwrap_or(&Value::Null);
     let mut nodes: Vec<Value> = nodes_of(first).to_vec();
+    let mut used = spent + bytes_of(&nodes);
+    refuse_over_budget(used)?;
     let mut cursor = end_cursor(first);
     let mut more = has_next_page(first);
     let mut pages = 1;
@@ -81,8 +88,9 @@ async fn comments_of_thread(ops: &Operations, thread: &Value, spent: usize) -> O
             .graphql(THREAD_COMMENTS_QUERY, &variables)
             .await?;
         let page = data.pointer("/node/comments").unwrap_or(&Value::Null);
+        used += bytes_of(nodes_of(page));
+        refuse_over_budget(used)?;
         nodes.extend_from_slice(nodes_of(page));
-        refuse_over_budget(spent + bytes_of(&nodes))?;
         more = has_next_page(page);
         cursor = end_cursor(page);
         pages += 1;
