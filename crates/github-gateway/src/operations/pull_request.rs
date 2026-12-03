@@ -14,8 +14,6 @@ use super::{
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{get_pages, repo_path};
 
-/// The media type that makes GitHub answer with a pull request's unified diff.
-const DIFF_MEDIA_TYPE: &str = "application/vnd.github.diff";
 /// The mutation that turns a pull request into a draft.
 const CONVERT_TO_DRAFT: &str = "mutation($id: ID!) { convertPullRequestToDraft(input: \
     {pullRequestId: $id}) { pullRequest { id } } }";
@@ -131,7 +129,7 @@ async fn read_part(
     match part {
         PrReadPart::Diff => ops
             .github
-            .get_text(&base, DIFF_MEDIA_TYPE)
+            .get_diff(&base, ops.max_payload_bytes)
             .await
             .map(|diff| ("diff", Value::String(diff))),
         PrReadPart::Files => files(ops, &format!("{base}/files"), &target.pull)

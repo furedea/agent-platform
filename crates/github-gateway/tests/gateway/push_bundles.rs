@@ -164,3 +164,16 @@ async fn content_the_remote_already_holds_is_not_scanned_again() {
 
     assert!(reply.is_ok(), "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_token_that_appears_only_in_a_file_name_is_refused_and_not_echoed() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, &format!("docs/{}.txt", token()), "harmless\n");
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    secret_detected(&reply, harness.remotes.tip(REPO, BRANCH).as_deref());
+    assert!(reply.message().contains("name"));
+}

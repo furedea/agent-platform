@@ -23,6 +23,8 @@ const PAGE_SIZE_TEXT: &str = "100";
 const MAX_LIST_BYTES: usize = 32 * 1024 * 1024;
 /// The most pages the Gateway reads of one list.
 pub(crate) const MAX_PAGES: usize = 50;
+/// The media type that makes GitHub answer with a pull request's unified diff.
+const DIFF_MEDIA_TYPE: &str = "application/vnd.github.diff";
 /// The most characters of GitHub's own error message the Gateway passes on.
 const GITHUB_MESSAGE_MAX_CHARS: usize = 500;
 /// The agent string the Gateway identifies itself with.
@@ -119,9 +121,17 @@ impl GithubClient {
         self.json(Call::read(path, query, JSON_MEDIA_TYPE)).await
     }
 
-    /// Reads text in the media type `accept`; a missing resource is `not_found`.
-    pub(crate) async fn get_text(&self, path: &str, accept: &str) -> Outcome<String> {
-        self.execute(Call::read(path, &[], accept)).await
+    /// Reads a pull request's unified diff, refusing one larger than `max_bytes`; a missing
+    /// resource is `not_found`.
+    pub(crate) async fn get_diff(&self, path: &str, max_bytes: usize) -> Outcome<String> {
+        let token = self.token.read().await?;
+        let call = Call::read(path, &[], DIFF_MEDIA_TYPE);
+        let response = self
+            .request_for(&call, &token)
+            .send()
+            .await
+            .map_err(|_| Refusal::unavailable("GitHub could not be reached"))?;
+        limited_body(response, BodyLimit::Cap(max_bytes)).await
     }
 
     /// Reads text, keeping only its last `limit` bytes or so, without holding all of it in memory;
@@ -134,7 +144,7 @@ impl GithubClient {
             .send()
             .await
             .map_err(|_| Refusal::unavailable("GitHub could not be reached"))?;
-        tail_of_answer(response, limit).await
+        limited_body(response, BodyLimit::Tail(limit)).await
     }
 
     /// Creates something; GitHub's refusal, including 404, is reported with its status.
@@ -289,15 +299,51 @@ pub(crate) fn encode_segment(segment: &str) -> String {
     utf8_percent_encode(segment, NON_ALPHANUMERIC).to_string()
 }
 
-/// The end of a successful answer, or the refusal for an unsuccessful one.
-async fn tail_of_answer(response: reqwest::Response, limit: usize) -> Outcome<String> {
-    if response.status().is_success() {
-        read_tail(response, limit).await
-    } else {
-        Err(refusal_for(
+/// How much of a response body is kept.
+#[derive(Debug, Clone, Copy)]
+enum BodyLimit {
+    /// The end of the body, this many bytes.
+    Tail(usize),
+    /// The whole body, which must not be longer than this.
+    Cap(usize),
+}
+
+/// The body of a successful answer, kept as `limit` says, or the refusal for an unsuccessful one.
+async fn limited_body(response: reqwest::Response, limit: BodyLimit) -> Outcome<String> {
+    if !response.status().is_success() {
+        return Err(refusal_for(
             &Reply::read(response).await?,
             MissingMeans::NotFound,
+        ));
+    }
+    match limit {
+        BodyLimit::Tail(bytes) => read_tail(response, bytes).await,
+        BodyLimit::Cap(bytes) => read_capped(response, bytes).await,
+    }
+}
+
+/// A response body of at most `max_bytes`, read chunk by chunk; a longer one is refused.
+async fn read_capped(mut response: reqwest::Response, max_bytes: usize) -> Outcome<String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| Refusal::unavailable("GitHub's answer could not be read"))?
+    {
+        body.extend_from_slice(&chunk);
+        refuse_over(max_bytes, body.len())?;
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+fn refuse_over(max_bytes: usize, length: usize) -> Outcome<()> {
+    if length > max_bytes {
+        Err(Refusal::gateway(
+            ErrorCode::PayloadTooLarge,
+            format!("GitHub's answer is larger than the {max_bytes} bytes the Gateway returns"),
         ))
+    } else {
+        Ok(())
     }
 }
 

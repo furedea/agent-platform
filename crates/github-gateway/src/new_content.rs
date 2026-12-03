@@ -34,6 +34,7 @@ pub(crate) async fn refuse_secrets_in_new_content(
     new_oid: &ObjectId,
 ) -> Outcome<()> {
     let listed = new_objects(mirror, new_oid).await?;
+    refuse_secrets_in_names(&listed)?;
     let scanned = scanned_objects(mirror, listed).await?;
     refuse_oversized(&scanned)?;
     for batch in batches(scanned) {
@@ -61,6 +62,24 @@ async fn new_objects(mirror: &Mirror, new_oid: &ObjectId) -> Outcome<Vec<NewObje
         .lines()
         .map(new_object)
         .collect())
+}
+
+/// Refuses a push that adds a file or directory whose name holds a credential. The name is not
+/// repeated in the refusal.
+fn refuse_secrets_in_names(objects: &[NewObject]) -> Outcome<()> {
+    let found = objects
+        .iter()
+        .find_map(|object| find_secret(object.path.as_bytes()));
+    match found {
+        Some(kind) => Err(Refusal::gateway(
+            ErrorCode::SecretDetected,
+            format!(
+                "{} was found in a file or directory name",
+                kind.description()
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The refusal for a listing that failed: too long, or the bundle's history is incomplete.

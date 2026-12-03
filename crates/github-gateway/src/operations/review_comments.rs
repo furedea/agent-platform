@@ -40,8 +40,8 @@ pub(super) async fn review_comments(
         let threads = data
             .pointer("/repository/pullRequest/reviewThreads")
             .unwrap_or(&Value::Null);
-        comments.extend(comments_of_threads(ops, threads).await?);
-        refuse_over_budget(&comments)?;
+        comments.extend(comments_of_threads(ops, threads, bytes_of(&comments)).await?);
+        refuse_over_budget(bytes_of(&comments))?;
         more = has_next_page(threads);
         cursor = end_cursor(threads);
         pages += 1;
@@ -49,17 +49,24 @@ pub(super) async fn review_comments(
     if more { Err(too_long()) } else { Ok(comments) }
 }
 
-/// The comments of the threads on one page of threads.
-async fn comments_of_threads(ops: &Operations, threads: &Value) -> Outcome<Vec<Value>> {
+/// The comments of the threads on one page of threads, when `spent` bytes of comment text are
+/// already gathered.
+async fn comments_of_threads(
+    ops: &Operations,
+    threads: &Value,
+    spent: usize,
+) -> Outcome<Vec<Value>> {
     let mut comments = Vec::new();
     for thread in nodes_of(threads) {
-        comments.extend(comments_of_thread(ops, thread).await?);
+        let gathered = comments_of_thread(ops, thread, spent + bytes_of(&comments)).await?;
+        comments.extend(gathered);
     }
     Ok(comments)
 }
 
-/// Every comment of one thread, following its pages.
-async fn comments_of_thread(ops: &Operations, thread: &Value) -> Outcome<Vec<Value>> {
+/// Every comment of one thread, following its pages, when `spent` bytes of comment text are
+/// already gathered.
+async fn comments_of_thread(ops: &Operations, thread: &Value, spent: usize) -> Outcome<Vec<Value>> {
     let thread_id = thread.get("id").cloned().unwrap_or(Value::Null);
     let first = thread.get("comments").unwrap_or(&Value::Null);
     let mut nodes: Vec<Value> = nodes_of(first).to_vec();
@@ -74,7 +81,7 @@ async fn comments_of_thread(ops: &Operations, thread: &Value) -> Outcome<Vec<Val
             .await?;
         let page = data.pointer("/node/comments").unwrap_or(&Value::Null);
         nodes.extend_from_slice(nodes_of(page));
-        refuse_over_budget(&nodes)?;
+        refuse_over_budget(spent + bytes_of(&nodes))?;
         more = has_next_page(page);
         cursor = end_cursor(page);
         pages += 1;
@@ -134,9 +141,9 @@ fn end_cursor(connection: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Refuses when the comments gathered so far hold more text than a response may.
-fn refuse_over_budget(comments: &[Value]) -> Outcome<()> {
-    let bytes: usize = comments
+/// The bytes of text in `comments`.
+fn bytes_of(comments: &[Value]) -> usize {
+    comments
         .iter()
         .map(|comment| {
             comment
@@ -144,7 +151,11 @@ fn refuse_over_budget(comments: &[Value]) -> Outcome<()> {
                 .and_then(Value::as_str)
                 .map_or(0, str::len)
         })
-        .sum();
+        .sum()
+}
+
+/// Refuses when the comments gathered so far hold more text than a response may.
+fn refuse_over_budget(bytes: usize) -> Outcome<()> {
     if bytes > COMMENTS_BUDGET_BYTES {
         Err(Refusal::gateway(
             ErrorCode::PayloadTooLarge,

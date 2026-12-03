@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{APP, Harness, REPO, assert_all_ok};
+use crate::support::harness::{APP, Harness, Options, REPO, assert_all_ok};
 
 fn pulls() -> Route {
     Route::post(&format!("/repos/{REPO}/pulls"))
@@ -302,4 +302,19 @@ async fn reading_a_pull_request_that_does_not_exist_is_not_found() {
     let reply = harness.send(&read_request(&json!(["diff"]))).await;
 
     assert_eq!(reply.code(), "not_found", "{}", reply.json);
+}
+
+#[tokio::test]
+async fn a_diff_larger_than_a_response_may_be_is_refused() {
+    let harness = Harness::start_with(&Options {
+        max_payload_bytes: 4096,
+    })
+    .await;
+    stub_pr_read(&harness);
+    let diff = Route::get(&pull(7)).accepting("diff");
+    harness.github.on(diff, Answer::text(&"+x\n".repeat(5000)));
+
+    let reply = harness.send(&read_request(&json!(["diff"]))).await;
+
+    assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
 }
