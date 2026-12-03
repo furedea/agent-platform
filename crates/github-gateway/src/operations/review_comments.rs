@@ -8,10 +8,7 @@ use crate::config::rest_login;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::MAX_PAGES;
 
-/// What each comment counts for besides its text, for its other fields and its place in the JSON,
-/// so that many short comments are bounded too.
-const COMMENT_OVERHEAD_BYTES: usize = 512;
-/// The most bytes of comment text one `pr.read` returns.
+/// The most bytes of review comments, as JSON, that one `pr.read` returns.
 const COMMENTS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 
 /// What GitHub needs to list a pull request's threads, a page at a time.
@@ -144,14 +141,11 @@ fn end_cursor(connection: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The bytes of text in `comments`, with an allowance for each comment's other fields.
+/// The bytes of `comments` as JSON, so that every field counts, the path of each included.
 fn bytes_of(comments: &[Value]) -> usize {
     comments
         .iter()
-        .map(|comment| {
-            let body = comment.get("body").and_then(Value::as_str);
-            body.map_or(0, str::len) + COMMENT_OVERHEAD_BYTES
-        })
+        .map(|comment| comment.to_string().len())
         .sum()
 }
 

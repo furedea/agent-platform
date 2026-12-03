@@ -1,6 +1,6 @@
 //! The `github-gateway` process: serves the Gateway on a Unix domain socket.
 
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -28,10 +28,26 @@ async fn run() -> Result<(), String> {
     let config = ServiceConfig::load(&config_path).map_err(|error| error.to_string())?;
     let gateway = Gateway::new(&config.gateway).map_err(|error| error.to_string())?;
     let listener = bind(&config.socket_path)?;
+    let bound = socket_identity(&config.socket_path);
     let result = serve_until_stopped(listener, gateway).await;
-    // The socket file is recreated at the next start, so a failure to remove it is harmless.
-    let _ = std::fs::remove_file(&config.socket_path);
+    remove_own_socket(&config.socket_path, bound);
     result
+}
+
+/// The device and inode of the socket file at `path`, which tell it from one a later process
+/// binds at the same path.
+fn socket_identity(path: &Path) -> Option<(u64, u64)> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// Removes the socket file this process bound, and no other: a replacement that started while
+/// this process was stopping has bound its own at the same path.
+fn remove_own_socket(path: &Path, bound: Option<(u64, u64)>) {
+    if bound.is_some() && socket_identity(path) == bound {
+        // The socket file is recreated at the next start, so a failure to remove it is harmless.
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Serves until the listener fails or the process is told to stop, and then lets the requests
