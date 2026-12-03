@@ -17,6 +17,8 @@ use crate::gateway::Gateway;
 const MAX_CONNECTIONS: usize = 8;
 /// How long to wait before accepting again after an error that goes away.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+/// How long a client may take to receive its response.
+const WRITE_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long a client may take to send its request.
 const READ_TIMEOUT: Duration = Duration::from_mins(1);
 
@@ -99,7 +101,11 @@ where
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no request arrived"))??;
     let response = gateway.handle(&request, caller).await;
-    write_response_line(writer, &response).await
+    tokio::time::timeout(WRITE_TIMEOUT, write_response_line(writer, &response))
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "the response was not read")
+        })?
 }
 
 /// Serves one connection, and reports why it failed if it did. The permit is returned when the

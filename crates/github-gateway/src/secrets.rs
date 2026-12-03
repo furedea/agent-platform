@@ -28,7 +28,7 @@ struct Pattern {
 }
 
 /// The regular expression of each kind of credential.
-const PATTERN_SOURCES: [(SecretKind, &str); 7] = [
+const PATTERN_SOURCES: [(SecretKind, &str); 8] = [
     (
         SecretKind::GithubToken,
         r"\bgh[pousr]_[A-Za-z0-9]{36,255}\b",
@@ -49,8 +49,9 @@ const PATTERN_SOURCES: [(SecretKind, &str); 7] = [
     (SecretKind::GoogleApiKey, r"\bAIza[0-9A-Za-z_-]{35}\b"),
     (
         SecretKind::ModelApiKey,
-        r"\bsk-(?:ant-|proj-)[A-Za-z0-9_-]{20,}",
+        r"\bsk-(?:ant-|proj-|admin-|svcacct-)[A-Za-z0-9_-]{20,}",
     ),
+    (SecretKind::ModelApiKey, r"\bsk-[A-Za-z0-9]{32,}\b"),
 ];
 
 /// Every pattern, compiled once. A pattern that fails to compile is a bug that the tests of this
@@ -145,10 +146,19 @@ mod tests {
             found(&["AIza", "SyA-1234567890abcdefghijklmnopqrstu"].concat()),
             Some(SecretKind::GoogleApiKey)
         );
-        assert_eq!(
-            found(&["sk-", "ant-api03-abcdefghijklmnopqrstu"].concat()),
-            Some(SecretKind::ModelApiKey)
+        let model_keys = [
+            ["sk-", "ant-api03-abcdefghijklmnopqrstu"].concat(),
+            ["sk-", "proj-abcdefghijklmnopqrstuvwxyz"].concat(),
+            ["sk-", "admin-abcdefghijklmnopqrstuvwx"].concat(),
+            ["sk-", "svcacct-abcdefghijklmnopqrstuv"].concat(),
+            ["sk-", &"A1b2".repeat(12)].concat(),
+        ];
+        assert!(
+            model_keys
+                .iter()
+                .all(|key| found(key) == Some(SecretKind::ModelApiKey))
         );
+        assert_eq!(found("sk-learn and sk-short are not keys"), None);
     }
 
     #[test]
