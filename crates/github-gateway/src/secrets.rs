@@ -28,36 +28,33 @@ struct Pattern {
 }
 
 /// The regular expression of each kind of credential.
+///
+/// A pattern has no boundary: a credential is a credential next to any character, a letter or an
+/// invalid byte included. Unicode is off so that a pattern works on bytes that are not text.
 const PATTERN_SOURCES: [(SecretKind, &str); 8] = [
+    (SecretKind::GithubToken, r"(?-u)gh[pousr]_[A-Za-z0-9]{36,}"),
     (
         SecretKind::GithubToken,
-        r"(?:^|[^A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36,255}(?:[^A-Za-z0-9]|$)",
-    ),
-    (
-        SecretKind::GithubToken,
-        r"(?:^|[^A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,255}(?:[^A-Za-z0-9_]|$)",
+        r"(?-u)github_pat_[A-Za-z0-9_]{22,}",
     ),
     (
         SecretKind::PrivateKey,
-        r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----",
+        r"(?-u)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----",
     ),
     (
         SecretKind::AwsAccessKey,
-        r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)",
-    ),
-    (SecretKind::SlackToken, r"xox[abeoprs]-[A-Za-z0-9-]{10,}"),
-    (
-        SecretKind::GoogleApiKey,
-        r"(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?:[^0-9A-Za-z_-]|$)",
+        r"(?-u)(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9]{16}",
     ),
     (
-        SecretKind::ModelApiKey,
-        r"(?:^|[^A-Za-z0-9])sk-(?:ant-|proj-|admin-|svcacct-)[A-Za-z0-9_-]{20,}",
+        SecretKind::SlackToken,
+        r"(?-u)xox[abeoprs]-[A-Za-z0-9-]{10,}",
     ),
+    (SecretKind::GoogleApiKey, r"(?-u)AIza[0-9A-Za-z_-]{35}"),
     (
         SecretKind::ModelApiKey,
-        r"(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9]{32,}(?:[^A-Za-z0-9]|$)",
+        r"(?-u)sk-(?:ant-|proj-|admin-|svcacct-)[A-Za-z0-9_-]{20,}",
     ),
+    (SecretKind::ModelApiKey, r"(?-u)sk-[A-Za-z0-9]{32,}"),
 ];
 
 /// Every pattern, compiled once. A pattern that fails to compile is a bug that the tests of this
@@ -129,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_next_to_an_underscore_or_other_punctuation_is_still_found() {
+    fn a_token_next_to_any_character_or_byte_is_still_found() {
         let token = format!("ghp_{}", "x".repeat(36));
 
         assert_eq!(found(&format!("_{token}")), Some(SecretKind::GithubToken));
@@ -139,7 +136,11 @@ mod tests {
             Some(SecretKind::GithubToken)
         );
         assert_eq!(found(&token), Some(SecretKind::GithubToken));
-        assert_eq!(found(&format!("a{token}")), None);
+        assert_eq!(found(&format!("a{token}")), Some(SecretKind::GithubToken));
+        let mut bytes = vec![0xff];
+        bytes.extend_from_slice(token.as_bytes());
+        bytes.push(0xff);
+        assert_eq!(find_secret(&bytes), Some(SecretKind::GithubToken));
     }
 
     #[test]
