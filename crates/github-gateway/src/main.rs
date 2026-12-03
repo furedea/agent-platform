@@ -85,14 +85,26 @@ fn bind(path: &Path) -> Result<UnixListener, String> {
         .map_err(|error| format!("cannot listen on {}: {error}", path.display()))
 }
 
-/// Removes a socket file left by a previous run, and refuses to remove any other kind of file.
+/// Removes a socket file left by a previous run, and refuses to remove any other kind of file or
+/// a socket that something is still listening on.
 fn remove_stale_socket(path: &Path) -> Result<(), String> {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return Ok(());
     };
-    if metadata.file_type().is_socket() {
-        std::fs::remove_file(path).map_err(|error| error.to_string())
-    } else {
-        Err(format!("{} exists and is not a socket", path.display()))
+    if !metadata.file_type().is_socket() {
+        return Err(format!("{} exists and is not a socket", path.display()));
+    }
+    match std::os::unix::net::UnixStream::connect(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            std::fs::remove_file(path).map_err(|error| error.to_string())
+        }
+        Ok(_) => Err(format!(
+            "another process is listening on {}",
+            path.display()
+        )),
+        Err(error) => Err(format!(
+            "cannot tell whether {} is in use: {error}",
+            path.display()
+        )),
     }
 }
