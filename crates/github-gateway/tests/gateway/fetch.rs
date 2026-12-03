@@ -151,3 +151,23 @@ async fn a_bundle_too_large_to_return_is_refused_by_size() {
 
     assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn objects_on_github_that_fail_the_strict_checks_do_not_stop_the_mirror() {
+    let (harness, work) = with_repository().await;
+    let main = work.git(&["rev-parse", "main"]);
+    let legacy = work.malformed_commit(&main);
+    work.git(&[
+        "push",
+        "--quiet",
+        "origin",
+        &format!("{legacy}:refs/heads/chore/legacy"),
+    ]);
+
+    let reply = harness
+        .send(&fetch_request(Some(&json!(["chore/legacy"]))))
+        .await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["refs"][0]["oid"], legacy);
+}

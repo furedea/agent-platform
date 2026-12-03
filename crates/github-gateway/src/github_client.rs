@@ -432,8 +432,16 @@ fn graphql_refusal(errors: &[Value]) -> Refusal {
     let is_missing = errors
         .iter()
         .any(|error| error.get("type").and_then(Value::as_str) == Some("NOT_FOUND"));
+    let is_rate_limited = errors
+        .iter()
+        .any(|error| error.get("type").and_then(Value::as_str) == Some("RATE_LIMITED"));
     if is_missing {
         Refusal::not_found(clip(&message))
+    } else if is_rate_limited {
+        Refusal::unavailable(format!(
+            "GitHub is rate limiting the Gateway: {}",
+            clip(&message)
+        ))
     } else {
         Refusal::github_rejected(StatusCode::OK.as_u16(), clip(&message))
     }
@@ -457,8 +465,12 @@ fn is_rate_limited(reply: &Reply) -> bool {
         .headers
         .get("x-ratelimit-remaining")
         .is_some_and(|remaining| remaining == "0");
+    let asked_to_wait = reply.headers.contains_key("retry-after");
+    let says_so = github_message(&reply.body)
+        .to_lowercase()
+        .contains("rate limit");
     reply.status == StatusCode::TOO_MANY_REQUESTS
-        || (reply.status == StatusCode::FORBIDDEN && exhausted)
+        || (reply.status == StatusCode::FORBIDDEN && (exhausted || asked_to_wait || says_so))
 }
 
 /// The `message` GitHub put in an error body, or the body itself.
@@ -534,6 +546,33 @@ mod tests {
             ErrorCause::Gateway(ErrorCode::GithubUnavailable)
         );
         assert!(rejected_with(cause(403, MissingMeans::Rejected), 403));
+    }
+
+    #[test]
+    fn a_secondary_rate_limit_is_unavailability_however_it_is_announced() {
+        let unavailable = ErrorCause::Gateway(ErrorCode::GithubUnavailable);
+        let waiting = reply(403, &[("retry-after", "60")]);
+        let mut worded = reply(403, &[]);
+        worded.body = r#"{"message":"You have exceeded a secondary rate limit."}"#.to_owned();
+
+        assert_eq!(
+            refusal_for(&waiting, MissingMeans::Rejected).cause(),
+            unavailable
+        );
+        assert_eq!(
+            refusal_for(&worded, MissingMeans::Rejected).cause(),
+            unavailable
+        );
+    }
+
+    #[test]
+    fn a_graphql_rate_limit_is_unavailability() {
+        let limited = graphql_refusal(&[json!({"type": "RATE_LIMITED", "message": "slow down"})]);
+
+        assert_eq!(
+            limited.cause(),
+            ErrorCause::Gateway(ErrorCode::GithubUnavailable)
+        );
     }
 
     #[test]

@@ -25,11 +25,14 @@ const OVER_LIMIT: &str = "git printed more than the Gateway allows";
 /// The most bytes of git's error output kept in a failure.
 const STDERR_MAX_BYTES: usize = 2000;
 /// Configuration every command runs with.
-const FIXED_CONFIG: [(&str, &str); 9] = [
+const FIXED_CONFIG: [(&str, &str); 10] = [
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("credential.helper", ""),
     ("transfer.fsckObjects", "true"),
+    // What GitHub holds is trusted, and old repositories hold objects that fail the checks. The
+    // objects an agent sends are checked by `index-pack --strict`.
+    ("fetch.fsckObjects", "false"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
     // Objects above this size are streamed rather than held in memory, so a small pack that
