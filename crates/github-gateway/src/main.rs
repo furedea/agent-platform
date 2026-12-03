@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use github_gateway::{Gateway, ServiceConfig, serve};
+use github_gateway::{Gateway, ServiceConfig, serve_until};
 use tokio::net::UnixListener;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -34,14 +34,19 @@ async fn run() -> Result<(), String> {
     result
 }
 
-/// Serves until the listener fails or the process is told to stop.
+/// Serves until the listener fails or the process is told to stop, and then lets the requests
+/// under way finish.
 async fn serve_until_stopped(listener: UnixListener, gateway: Gateway) -> Result<(), String> {
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
-    tokio::select! {
-        served = serve(listener, Arc::new(gateway)) => served.map_err(|error| error.to_string()),
-        _ = terminate.recv() => Ok(()),
-        _ = tokio::signal::ctrl_c() => Ok(()),
-    }
+    let stopped = async {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    };
+    serve_until(listener, Arc::new(gateway), stopped)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// The configuration path given as `--config <path>`.

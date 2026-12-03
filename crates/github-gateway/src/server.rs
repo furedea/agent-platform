@@ -2,6 +2,7 @@
 //!
 //! A connection carries one request line and one response line, as newline-delimited JSON.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use crate::gateway::Gateway;
 
 /// The most connections served at once. Each can hold a request of `max_payload_bytes`.
 const MAX_CONNECTIONS: usize = 8;
+/// How long to wait for requests under way when the Gateway is told to stop.
+const DRAIN_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long to wait before accepting again after an error that goes away.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// How long a client may take to receive its response.
@@ -30,10 +33,48 @@ const READ_TIMEOUT: Duration = Duration::from_mins(1);
 ///
 /// Returns the error that stopped the listener from accepting, if it is not one that passes.
 pub async fn serve(listener: UnixListener, gateway: Arc<Gateway>) -> std::io::Result<()> {
+    serve_until(listener, gateway, std::future::pending()).await
+}
+
+/// Like [`serve`], and when `shutdown` completes stops accepting and waits, for a minute at most,
+/// for the requests under way to finish, so that an effect on GitHub is not left without its
+/// response, audit record, or ledger entry.
+///
+/// # Errors
+///
+/// Returns the error that stopped the listener from accepting, if it is not one that passes.
+pub async fn serve_until<S>(
+    listener: UnixListener,
+    gateway: Arc<Gateway>,
+    shutdown: S,
+) -> std::io::Result<()>
+where
+    S: Future<Output = ()>,
+{
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let result = tokio::select! {
+        served = accept_forever(&listener, &gateway, &permits) => served,
+        () = shutdown => Ok(()),
+    };
+    drain(&permits).await;
+    result
+}
+
+async fn accept_forever(
+    listener: &UnixListener,
+    gateway: &Arc<Gateway>,
+    permits: &Arc<Semaphore>,
+) -> std::io::Result<()> {
     loop {
-        accept_one(&listener, &gateway, &permits).await?;
+        accept_one(listener, gateway, permits).await?;
     }
+}
+
+/// Waits until every connection task has returned its permit.
+async fn drain(permits: &Arc<Semaphore>) {
+    let all = u32::try_from(MAX_CONNECTIONS).unwrap_or(u32::MAX);
+    // After the wait, whether it ended or ran out, the process is about to exit.
+    let _ = tokio::time::timeout(DRAIN_TIMEOUT, permits.acquire_many(all)).await;
 }
 
 /// Waits for room for one more connection, then accepts and serves one.

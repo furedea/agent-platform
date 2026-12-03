@@ -17,13 +17,12 @@ const BATCH_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest file or message the Gateway scans. A bundle that is small compressed can hold a
 /// blob that is far larger, so the size of what a push adds is bounded, not only the request's.
 const MAX_OBJECT_BYTES: u64 = 32 * 1024 * 1024;
-/// The most bytes of object listing, about a million objects, that a push may add.
-const MAX_LISTING_BYTES: usize = 64 * 1024 * 1024;
+/// The most bytes of object listing, about a quarter of a million objects, that a push may add.
+const MAX_LISTING_BYTES: usize = 16 * 1024 * 1024;
 /// The most content, in total, that a push may add.
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// An object a push would add: where it was found, and how large it is.
-#[derive(Clone)]
 struct NewObject {
     oid: String,
     path: String,
@@ -110,16 +109,17 @@ fn new_object(line: &str) -> NewObject {
 
 /// The objects that can hold a credential (commits, tags, files, and directories, whose entries
 /// hold names), with their sizes, which git reports without reading their content.
-async fn scanned_objects(mirror: &Mirror, listed: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
+async fn scanned_objects(mirror: &Mirror, mut listed: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
     let mut scanned = Vec::new();
-    for chunk in listed.chunks(SIZE_CHECK_OBJECTS) {
+    while !listed.is_empty() {
+        let chunk = listed.split_off(listed.len().saturating_sub(SIZE_CHECK_OBJECTS));
         scanned.extend(sized_chunk(mirror, chunk).await?);
     }
     Ok(scanned)
 }
 
 /// The objects of `chunk` that can hold a credential, with their sizes.
-async fn sized_chunk(mirror: &Mirror, chunk: &[NewObject]) -> Outcome<Vec<NewObject>> {
+async fn sized_chunk(mirror: &Mirror, chunk: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
     let input: String = chunk
         .iter()
         .flat_map(|object| [object.oid.as_str(), "\n"])
@@ -132,8 +132,7 @@ async fn sized_chunk(mirror: &Mirror, chunk: &[NewObject]) -> Outcome<Vec<NewObj
         .map_err(|failure| internal("cannot read pushed objects", &failure))?;
     let lines = String::from_utf8_lossy(&answer).into_owned();
     let sized: Outcome<Vec<Option<NewObject>>> = chunk
-        .iter()
-        .cloned()
+        .into_iter()
         .zip(lines.lines())
         .map(|(object, line)| with_size(object, line))
         .collect();

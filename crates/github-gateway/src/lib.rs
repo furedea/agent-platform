@@ -33,4 +33,4 @@ pub use config::{
 };
 pub use gateway::Gateway;
 pub use operations::StartupError;
-pub use server::{serve, serve_stream};
+pub use server::{serve, serve_stream, serve_until};
