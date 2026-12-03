@@ -27,11 +27,24 @@ async fn run() -> Result<(), String> {
     let config_path = config_path_from_arguments()?;
     let config = ServiceConfig::load(&config_path).map_err(|error| error.to_string())?;
     let gateway = Gateway::new(&config.gateway).map_err(|error| error.to_string())?;
+    let _socket_lock = lock_socket(&config.socket_path)?;
     let listener = bind(&config.socket_path)?;
     let bound = socket_identity(&config.socket_path);
     let result = serve_until_stopped(listener, gateway).await;
     remove_own_socket(&config.socket_path, bound);
     result
+}
+
+/// Takes a lock beside the socket for as long as the process runs, so that two processes for the
+/// same socket path cannot both replace a stale socket, or one replace the other's live one.
+fn lock_socket(path: &Path) -> Result<std::fs::File, String> {
+    let mut lock_path = path.as_os_str().to_owned();
+    lock_path.push(".lock");
+    let file = std::fs::File::create(&lock_path)
+        .map_err(|error| format!("cannot create the lock of {}: {error}", path.display()))?;
+    file.try_lock()
+        .map_err(|_| format!("another process is serving {}", path.display()))?;
+    Ok(file)
 }
 
 /// The device and inode of the socket file at `path`, which tell it from one a later process

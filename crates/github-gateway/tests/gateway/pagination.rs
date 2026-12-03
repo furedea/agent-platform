@@ -306,3 +306,34 @@ async fn a_pull_request_with_endless_review_threads_costs_a_bounded_number_of_ca
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
     assert!(harness.github.graphql_calls("reviewThreads").len() <= 101);
 }
+
+#[tokio::test]
+async fn logs_of_a_run_with_very_many_failed_jobs_cost_a_bounded_number_of_calls() {
+    let harness = Harness::start().await;
+    let run = format!("/repos/{REPO}/actions/runs/77");
+    harness
+        .github
+        .on(Route::get(&run), Answer::ok(&json!({ "id": 77 })));
+    let listing = format!("{run}/jobs");
+    harness
+        .github
+        .on(paged(&listing, "1"), Answer::ok(&jobs(0, 100, "failure")));
+    harness
+        .github
+        .on(paged(&listing, "2"), Answer::ok(&jobs(100, 20, "failure")));
+    let log_route = |id: u64| Route::get(&format!("/repos/{REPO}/actions/jobs/{id}/logs"));
+    (1..=120).for_each(|id| harness.github.on(log_route(id), Answer::text("x")));
+
+    let reply = harness
+        .send(&json!({ "op": "run.logs", "params": { "repository": REPO, "run_id": 77 } }))
+        .await;
+
+    assert_eq!(reply.result()["logs"].as_array().unwrap().len(), 120);
+    let fetched = harness
+        .github
+        .calls()
+        .iter()
+        .filter(|call| call.path.ends_with("/logs"))
+        .count();
+    assert!(fetched <= 100, "{fetched}");
+}

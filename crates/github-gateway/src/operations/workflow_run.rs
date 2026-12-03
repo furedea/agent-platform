@@ -13,10 +13,13 @@ use crate::push_ledger::BranchAddress;
 
 /// The number of runs `run.list` returns when the request names none.
 const DEFAULT_RUN_LIMIT: u8 = 20;
+/// The most failed jobs whose logs one `run.logs` fetches; the rest get a note, so a run of many
+/// jobs costs a bounded number of calls to GitHub.
+const MAX_LOGGED_JOBS: usize = 100;
 /// The most bytes of log text one `run.logs` response holds, over all jobs.
 const LOGS_BUDGET_BYTES: usize = 4 * 1024 * 1024;
 /// What stands in for the log of a job when the response is full.
-const LOG_OMITTED: &str = "(log omitted: the response reached its size limit)";
+const LOG_OMITTED: &str = "(log omitted: the response reached its size or job limit)";
 /// The most bytes of one job's log returned; the end of a log is where a failure is.
 const LOG_TAIL_BYTES: usize = 256 * 1024;
 
@@ -54,11 +57,11 @@ pub(super) async fn logs(ops: &Operations, params: &RunRef) -> Outcome<RunLogsRe
         .collect();
     let mut logs = Vec::new();
     let mut budget = LOGS_BUDGET_BYTES;
-    for job in &failed {
+    for (index, job) in failed.iter().enumerate() {
         let request = LogRequest {
             params,
             job,
-            limit: budget.min(LOG_TAIL_BYTES),
+            limit: log_limit(index, budget),
         };
         let entry = log_of(ops, &request).await?;
         budget =
@@ -77,6 +80,15 @@ pub(super) async fn rerun_failed(
     let path = format!("{}/rerun-failed-jobs", run_path(params));
     ops.github.post(&path, &json!({})).await?;
     from_github(json!({ "run_id": params.run_id.get() }))
+}
+
+/// The most of the log of failed job number `index` to return, when `budget` bytes are left.
+fn log_limit(index: usize, budget: usize) -> usize {
+    if index < MAX_LOGGED_JOBS {
+        budget.min(LOG_TAIL_BYTES)
+    } else {
+        0
+    }
 }
 
 /// A failed job whose log is wanted, and the most of it to return.
