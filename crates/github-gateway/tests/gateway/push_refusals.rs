@@ -372,3 +372,27 @@ async fn a_branch_that_becomes_the_default_during_the_checks_is_not_pushed() {
     assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
     assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
 }
+
+/// A callback that makes GitHub's activity record say `kaito` pushed `tip` from then on.
+fn someone_else_pushes(github: FakeGithub, tip: String) -> impl Fn() + Send + Sync + 'static {
+    move || {
+        let activity = json!([{ "actor": { "login": "kaito" }, "after": tip }]);
+        github.on(activity_route(), Answer::ok(&activity));
+    }
+}
+
+#[tokio::test]
+async fn a_branch_someone_else_moved_and_restored_during_the_checks_is_not_pushed() {
+    let (harness, work) = with_repository().await;
+    let tip = branch_pushed_directly(&work);
+    let activity = json!([{ "actor": { "login": APP }, "after": tip }]);
+    let switch = someone_else_pushes(harness.github.clone(), tip.clone());
+    harness
+        .github
+        .on(activity_route(), Answer::ok(&activity).then(switch));
+
+    let reply = push_new_commit_over(&harness, &work, &tip).await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
+}

@@ -76,6 +76,7 @@ async fn push_checked_history(
 ) -> Outcome<()> {
     verify_new_history(mirror, plan).await?;
     refuse_default_branch(ops, plan.params).await?;
+    require_branch_still_the_apps(ops, plan).await?;
     let update = BranchUpdate {
         branch: plan.params.branch.as_str(),
         expected: plan.remote_tip.as_ref(),
@@ -129,6 +130,15 @@ async fn require_pushed_by_app(
             ErrorCode::RefNotAllowed,
             format!("{} was not last pushed by the GitHub App", branch.branch),
         ))
+    }
+}
+
+/// Checks again that the App pushed the existing branch last, as close to the push as can be: the
+/// lease holds the commit, not the history of who moved the branch and back meanwhile.
+async fn require_branch_still_the_apps(ops: &Operations, plan: &PlannedPush<'_>) -> Outcome<()> {
+    match &plan.remote_tip {
+        Some(tip) => require_pushed_by_app(ops, branch_of(plan.params), tip).await,
+        None => Ok(()),
     }
 }
 
