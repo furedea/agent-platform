@@ -70,7 +70,8 @@ fn report_failure(result: std::io::Result<()>) {
     }
 }
 
-/// Whether the newest of `events`, GitHub's activity list, is by `app` and ends at `tip`.
+/// Whether the newest of `events`, GitHub's activity list, is by `app` and ends at `tip`. The user
+/// of an activity is its `actor` field, as GitHub's "List repository activities" documents.
 fn is_push_by(app: &AppLogin, events: &Value, tip: &ObjectId) -> bool {
     let newest = events.as_array().and_then(|events| events.first());
     let actor = newest.and_then(|event| event.pointer("/actor/login")?.as_str());
