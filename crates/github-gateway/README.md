@@ -85,6 +85,9 @@ Lists that GitHub serves a page at a time (files, reviews, check runs, jobs, rev
 the comments of a thread) are read in full. A list longer than fifty pages is refused with
 `github_unavailable` rather than returned incomplete.
 
+When told to stop (SIGTERM or Ctrl-C), the Gateway stops accepting and waits up to eleven minutes
+for the requests under way, so a supervisor's stop timeout must be longer than that.
+
 The memory of a git child is not capped: a pack that is small but inflates to one very large commit
 or tag can make `index-pack` use memory in proportion to that object before the size checks run.
 What bounds it is `max_payload_bytes`, the eight connections served at once, and the ten-minute

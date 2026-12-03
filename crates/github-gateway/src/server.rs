@@ -16,8 +16,9 @@ use crate::gateway::Gateway;
 
 /// The most connections served at once. Each can hold a request of `max_payload_bytes`.
 const MAX_CONNECTIONS: usize = 8;
-/// How long to wait for requests under way when the Gateway is told to stop.
-const DRAIN_TIMEOUT: Duration = Duration::from_mins(1);
+/// How long to wait for requests under way when the Gateway is told to stop: a minute longer than
+/// a git command may run. A supervisor must wait at least this long before it kills the process.
+const DRAIN_TIMEOUT: Duration = Duration::from_mins(11);
 /// How long to wait before accepting again after an error that goes away.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// How long a client may take to receive its response.
@@ -36,7 +37,7 @@ pub async fn serve(listener: UnixListener, gateway: Arc<Gateway>) -> std::io::Re
     serve_until(listener, gateway, std::future::pending()).await
 }
 
-/// Like [`serve`], and when `shutdown` completes stops accepting and waits, for a minute at most,
+/// Like [`serve`], and when `shutdown` completes stops accepting and waits, for eleven minutes at most (longer than the ten a git command may run),
 /// for the requests under way to finish, so that an effect on GitHub is not left without its
 /// response, audit record, or ledger entry.
 ///
