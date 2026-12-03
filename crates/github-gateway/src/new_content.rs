@@ -10,6 +10,8 @@ use crate::secrets::find_secret;
 
 /// The most objects read from git in one command, to bound memory.
 const BATCH_OBJECTS: usize = 256;
+/// The most objects whose sizes are asked of git in one command.
+const SIZE_CHECK_OBJECTS: usize = 4096;
 /// The most content read from git in one command, unless one object alone is larger.
 const BATCH_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest file or message the Gateway scans. A bundle that is small compressed can hold a
@@ -21,6 +23,7 @@ const MAX_LISTING_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// An object a push would add: where it was found, and how large it is.
+#[derive(Clone)]
 struct NewObject {
     oid: String,
     path: String,
@@ -108,7 +111,16 @@ fn new_object(line: &str) -> NewObject {
 /// The objects that can hold a credential (commits, tags, files, and directories, whose entries
 /// hold names), with their sizes, which git reports without reading their content.
 async fn scanned_objects(mirror: &Mirror, listed: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
-    let input: String = listed
+    let mut scanned = Vec::new();
+    for chunk in listed.chunks(SIZE_CHECK_OBJECTS) {
+        scanned.extend(sized_chunk(mirror, chunk).await?);
+    }
+    Ok(scanned)
+}
+
+/// The objects of `chunk` that can hold a credential, with their sizes.
+async fn sized_chunk(mirror: &Mirror, chunk: &[NewObject]) -> Outcome<Vec<NewObject>> {
+    let input: String = chunk
         .iter()
         .flat_map(|object| [object.oid.as_str(), "\n"])
         .collect();
@@ -119,8 +131,9 @@ async fn scanned_objects(mirror: &Mirror, listed: Vec<NewObject>) -> Outcome<Vec
         .await
         .map_err(|failure| internal("cannot read pushed objects", &failure))?;
     let lines = String::from_utf8_lossy(&answer).into_owned();
-    let sized: Outcome<Vec<Option<NewObject>>> = listed
-        .into_iter()
+    let sized: Outcome<Vec<Option<NewObject>>> = chunk
+        .iter()
+        .cloned()
         .zip(lines.lines())
         .map(|(object, line)| with_size(object, line))
         .collect();

@@ -31,11 +31,11 @@ struct Pattern {
 const PATTERN_SOURCES: [(SecretKind, &str); 8] = [
     (
         SecretKind::GithubToken,
-        r"\bgh[pousr]_[A-Za-z0-9]{36,255}\b",
+        r"(?:^|[^A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36,255}(?:[^A-Za-z0-9]|$)",
     ),
     (
         SecretKind::GithubToken,
-        r"\bgithub_pat_[A-Za-z0-9_]{22,255}\b",
+        r"(?:^|[^A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,255}(?:[^A-Za-z0-9_]|$)",
     ),
     (
         SecretKind::PrivateKey,
@@ -43,15 +43,21 @@ const PATTERN_SOURCES: [(SecretKind, &str); 8] = [
     ),
     (
         SecretKind::AwsAccessKey,
-        r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9]{16}\b",
+        r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)",
     ),
-    (SecretKind::SlackToken, r"\bxox[abeoprs]-[A-Za-z0-9-]{10,}"),
-    (SecretKind::GoogleApiKey, r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    (SecretKind::SlackToken, r"xox[abeoprs]-[A-Za-z0-9-]{10,}"),
+    (
+        SecretKind::GoogleApiKey,
+        r"(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?:[^0-9A-Za-z_-]|$)",
+    ),
     (
         SecretKind::ModelApiKey,
-        r"\bsk-(?:ant-|proj-|admin-|svcacct-)[A-Za-z0-9_-]{20,}",
+        r"(?:^|[^A-Za-z0-9])sk-(?:ant-|proj-|admin-|svcacct-)[A-Za-z0-9_-]{20,}",
     ),
-    (SecretKind::ModelApiKey, r"\bsk-[A-Za-z0-9]{32,}\b"),
+    (
+        SecretKind::ModelApiKey,
+        r"(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9]{32,}(?:[^A-Za-z0-9]|$)",
+    ),
 ];
 
 /// Every pattern, compiled once. A pattern that fails to compile is a bug that the tests of this
@@ -120,6 +126,20 @@ mod tests {
             found(&format!("{}{}", "github_pat_", "A1_".repeat(10))),
             Some(SecretKind::GithubToken)
         );
+    }
+
+    #[test]
+    fn a_token_next_to_an_underscore_or_other_punctuation_is_still_found() {
+        let token = format!("ghp_{}", "x".repeat(36));
+
+        assert_eq!(found(&format!("_{token}")), Some(SecretKind::GithubToken));
+        assert_eq!(found(&format!("{token}_")), Some(SecretKind::GithubToken));
+        assert_eq!(
+            found(&format!("key=\"{token}\"")),
+            Some(SecretKind::GithubToken)
+        );
+        assert_eq!(found(&token), Some(SecretKind::GithubToken));
+        assert_eq!(found(&format!("a{token}")), None);
     }
 
     #[test]

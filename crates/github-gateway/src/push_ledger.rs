@@ -113,9 +113,9 @@ fn append_line(file: &Mutex<File>, entry: &Entry) -> std::io::Result<()> {
 /// The latest entry for every branch; a line that is not an entry is skipped.
 fn read_entries(path: &Path) -> std::io::Result<HashMap<BranchKey, String>> {
     Ok(BufReader::new(File::open(path)?)
-        .lines()
+        .split(b'\n')
         .map_while(Result::ok)
-        .filter_map(|line| serde_json::from_str::<Entry>(&line).ok())
+        .filter_map(|line| serde_json::from_slice::<Entry>(&line).ok())
         .map(Entry::into_pair)
         .collect())
 }
@@ -188,6 +188,21 @@ mod tests {
 
         assert!(!ledger.last_push_was(at(&repo, "feat/x"), &oid('a')));
         assert!(reopened.last_push_was(at(&repo, "feat/x"), &oid('b')));
+    }
+
+    #[test]
+    fn a_line_that_is_not_text_costs_only_that_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = r#"{"repository":"furedea/repo","branch":"feat/x","oid":"cccccccccccccccccccccccccccccccccccccccc"}"#;
+        let mut content = vec![0xff, 0xfe, b'\n'];
+        content.extend_from_slice(entry.as_bytes());
+        content.push(b'\n');
+        std::fs::write(dir.path().join(LEDGER_FILE), content).unwrap();
+        let repo = repository("furedea/repo");
+
+        let ledger = PushLedger::open(dir.path()).unwrap();
+
+        assert!(ledger.last_push_was(at(&repo, "feat/x"), &oid('c')));
     }
 
     #[test]
