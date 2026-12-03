@@ -13,7 +13,8 @@ pub(super) async fn repo_fetch(
     ops: &Operations,
     params: &RepoFetchParams,
 ) -> Outcome<RepoFetchResult> {
-    let branches = branches_to_fetch(ops, params).await?;
+    let repository = ops.github.get(&repo_path(&params.repository, "")).await?;
+    let branches = branches_to_fetch(params, &repository)?;
     let token = ops.github.token().await?;
     let mirror = ops.mirrors.open(&params.repository, token).await?;
     mirror.sync().await?;
@@ -26,14 +27,18 @@ pub(super) async fn repo_fetch(
     from_github(json!({ "bundle": bundle, "refs": refs }))
 }
 
-/// The branches to fetch: the requested ones, or else the repository's default branch.
-async fn branches_to_fetch(ops: &Operations, params: &RepoFetchParams) -> Outcome<Vec<String>> {
-    if let Some(branches) = &params.branches {
-        let names = branches.as_slice().iter().map(BranchName::as_str);
-        return Ok(names.map(str::to_owned).collect());
+/// The branches to fetch: the requested ones, or else the repository's default branch. The
+/// repository's existence is checked first, so a mirror is never made for one that does not exist.
+fn branches_to_fetch(params: &RepoFetchParams, repository: &Value) -> Outcome<Vec<String>> {
+    match &params.branches {
+        Some(branches) => Ok(branches
+            .as_slice()
+            .iter()
+            .map(BranchName::as_str)
+            .map(str::to_owned)
+            .collect()),
+        None => Ok(vec![text_at(repository, "/default_branch")?.to_owned()]),
     }
-    let repository = ops.github.get(&repo_path(&params.repository, "")).await?;
-    Ok(vec![text_at(&repository, "/default_branch")?.to_owned()])
 }
 
 /// A branch and its tip, as the result names them.

@@ -20,8 +20,8 @@ const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int
 /// What GitHub needs to list the comments of a thread beyond the first page.
 const THREAD_COMMENTS_QUERY: &str = "query($id: ID!, $after: String) { node(id: $id) { \
     ... on PullRequestReviewThread { comments(first: 100, after: $after) { \
-    pageInfo { hasNextPage endCursor } nodes { databaseId author { login } path line body \
-    createdAt } } } } }";
+    pageInfo { hasNextPage endCursor } nodes { databaseId author { login __typename } path line \
+    body createdAt } } } } }";
 
 /// The review comments of a pull request, each with the thread it belongs to.
 pub(super) async fn review_comments(

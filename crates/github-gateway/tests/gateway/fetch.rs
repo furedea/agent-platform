@@ -4,6 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
+use crate::support::fake_github::{Answer, Route};
 use crate::support::git_fixture::git;
 use crate::support::harness::{Harness, Options, REPO};
 use crate::support::scenario::{BRANCH, feature_commit, with_repository};
@@ -47,7 +48,7 @@ async fn the_default_branch_is_fetched_when_no_branch_is_named() {
 }
 
 #[tokio::test]
-async fn the_named_branches_are_fetched_without_asking_github_for_the_default() {
+async fn the_named_branches_are_fetched_and_the_default_branch_is_not_asked_for() {
     let (harness, work) = with_repository().await;
     let prepared = feature_commit(&work, "a.txt", "one\n");
     work.push_directly(BRANCH);
@@ -67,7 +68,7 @@ async fn the_named_branches_are_fetched_without_asking_github_for_the_default() 
         heads.contains(&format!("{} refs/heads/{BRANCH}", prepared.new_oid)),
         "{heads}"
     );
-    assert!(harness.github.calls().is_empty());
+    assert_eq!(harness.github.calls().len(), 1, "only the existence check");
 }
 
 #[tokio::test]
@@ -82,14 +83,20 @@ async fn a_branch_that_does_not_exist_is_not_found() {
 }
 
 #[tokio::test]
-async fn a_repository_that_does_not_exist_is_not_found() {
+async fn a_repository_that_does_not_exist_is_not_found_and_leaves_no_mirror() {
     let harness = Harness::start().await;
+    let missing = Route::get("/repos/furedea/ghost");
+    harness.github.on(
+        missing,
+        Answer::status(404, &json!({ "message": "Not Found" })),
+    );
 
     let reply = harness
         .send(&json!({ "op": "repo.fetch", "params": { "repository": "furedea/ghost", "branches": ["main"] } }))
         .await;
 
     assert_eq!(reply.code(), "not_found", "{}", reply.json);
+    assert!(!harness.dir.path().join("mirrors").exists());
 }
 
 #[tokio::test]
@@ -136,6 +143,7 @@ async fn a_bundle_too_large_to_return_is_refused_by_size() {
     })
     .await;
     let work = harness.remotes.create(REPO);
+    harness.stub_repository(REPO, "main");
     work.commit("big.bin", &noise(200_000));
     work.git(&["push", "--quiet", "origin", "main"]);
 

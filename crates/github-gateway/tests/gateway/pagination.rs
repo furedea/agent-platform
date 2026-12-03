@@ -187,3 +187,32 @@ async fn review_comments_holding_more_text_than_a_response_may_are_refused() {
 
     assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_bot_author_on_a_later_page_of_a_thread_is_written_as_rest_writes_it() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let first = json!({ "databaseId": 1, "author": { "login": "kaito", "__typename": "User" },
+        "path": "a.rs", "line": 1, "body": "b", "createdAt": "2026-12-02T00:00:00Z" });
+    let mut paged = thread_with_comments(&[first]);
+    paged["comments"]["pageInfo"] = json!({ "hasNextPage": true, "endCursor": "c1" });
+    harness
+        .github
+        .on_graphql("reviewThreads", &threads_page(&[paged], false));
+    let reply_by_the_app = json!({ "databaseId": 2, "author": { "login": "furedea-agent", "__typename": "Bot" },
+        "path": "a.rs", "line": 1, "body": "b", "createdAt": "2026-12-02T00:00:00Z" });
+    let more = json!({ "data": { "node": { "comments": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [reply_by_the_app] } } } });
+    harness
+        .github
+        .on_graphql("comments(first: 100, after: $after)", &more);
+
+    let reply = harness.send(&read_request("review_comments")).await;
+
+    assert_eq!(
+        reply.result()["review_comments"][1]["author"],
+        "furedea-agent[bot]"
+    );
+}
