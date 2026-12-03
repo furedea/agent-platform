@@ -122,6 +122,19 @@ impl GithubClient {
         self.execute(Call::read(path, &[], accept)).await
     }
 
+    /// Reads text, keeping only its last `limit` bytes or so, without holding all of it in memory;
+    /// a missing resource is `not_found`.
+    pub(crate) async fn get_tail(&self, path: &str, limit: usize) -> Outcome<String> {
+        let token = self.token.read().await?;
+        let call = Call::read(path, &[], JSON_MEDIA_TYPE);
+        let response = self
+            .request_for(&call, &token)
+            .send()
+            .await
+            .map_err(|_| Refusal::unavailable("GitHub could not be reached"))?;
+        tail_of_answer(response, limit).await
+    }
+
     /// Creates something; GitHub's refusal, including 404, is reported with its status.
     pub(crate) async fn post(&self, path: &str, body: &Value) -> Outcome<Value> {
         self.json(Call::write(Method::POST, path, Some(body))).await
@@ -253,6 +266,48 @@ pub(crate) fn repo_path(repository: &Repository, tail: &str) -> String {
 /// Encodes one path segment, such as a label name, so `/` and `?` stay inside it.
 pub(crate) fn encode_segment(segment: &str) -> String {
     utf8_percent_encode(segment, NON_ALPHANUMERIC).to_string()
+}
+
+/// The end of a successful answer, or the refusal for an unsuccessful one.
+async fn tail_of_answer(response: reqwest::Response, limit: usize) -> Outcome<String> {
+    if response.status().is_success() {
+        read_tail(response, limit).await
+    } else {
+        Err(refusal_for(
+            &Reply::read(response).await?,
+            MissingMeans::NotFound,
+        ))
+    }
+}
+
+/// The end of a response body, at most `limit` bytes, read chunk by chunk.
+async fn read_tail(mut response: reqwest::Response, limit: usize) -> Outcome<String> {
+    let mut tail = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| Refusal::unavailable("GitHub's answer could not be read"))?
+    {
+        tail.extend_from_slice(&chunk);
+        keep_end(&mut tail, limit * 2);
+    }
+    keep_end(&mut tail, limit);
+    Ok(String::from_utf8_lossy(without_partial_character(&tail)).into_owned())
+}
+
+/// Drops the start of `bytes` until at most `limit` bytes are left.
+fn keep_end(bytes: &mut Vec<u8>, limit: usize) {
+    let excess = bytes.len().saturating_sub(limit);
+    bytes.drain(..excess);
+}
+
+/// `bytes` without the tail of a UTF-8 character that was cut at its start.
+fn without_partial_character(bytes: &[u8]) -> &[u8] {
+    let partial = bytes
+        .iter()
+        .take_while(|byte| **byte & 0xC0 == 0x80)
+        .count();
+    bytes.get(partial..).unwrap_or_default()
 }
 
 /// The body of a successful answer, or the refusal for an unsuccessful one.
@@ -409,6 +464,17 @@ mod tests {
 
         assert_eq!(missing.cause(), ErrorCause::Gateway(ErrorCode::NotFound));
         assert!(matches!(other.cause(), ErrorCause::GithubRejected(_)));
+    }
+
+    #[test]
+    fn the_end_of_a_long_body_is_kept_without_a_cut_character() {
+        let mut bytes = "あ".repeat(10).into_bytes();
+        keep_end(&mut bytes, 7);
+
+        let kept = without_partial_character(&bytes);
+
+        assert_eq!(String::from_utf8_lossy(kept), "ああ");
+        assert_eq!(kept.len(), 6);
     }
 
     #[test]

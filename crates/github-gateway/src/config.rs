@@ -93,6 +93,12 @@ pub struct RemoteTemplate(String);
 pub struct RemoteTemplateError;
 
 impl GatewayConfig {
+    /// The largest bundle `repo.fetch` returns, in bytes: the most that fits in a response of
+    /// `max_payload_bytes` once it is encoded as base64.
+    pub(crate) fn max_bundle_bytes(&self) -> usize {
+        self.max_payload_bytes / 4 * 3
+    }
+
     /// The API base URL without a trailing slash.
     pub(crate) fn api_url(&self) -> &str {
         self.github_api_url.trim_end_matches('/')

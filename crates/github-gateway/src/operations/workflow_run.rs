@@ -69,11 +69,8 @@ pub(super) async fn rerun_failed(
 async fn log_of(ops: &Operations, params: &RunRef, failed: &Value) -> Outcome<Value> {
     let id = failed.get("id").and_then(Value::as_u64).unwrap_or_default();
     let path = repo_path(&params.repository, &format!("/actions/jobs/{id}/logs"));
-    let log = ops
-        .github
-        .get_text(&path, "application/vnd.github+json")
-        .await?;
-    Ok(json!({ "job_id": id, "job_name": failed.get("name"), "log": tail_of(&log) }))
+    let log = ops.github.get_tail(&path, LOG_TAIL_BYTES).await?;
+    Ok(json!({ "job_id": id, "job_name": failed.get("name"), "log": log }))
 }
 
 /// The jobs of a run, on every page.
@@ -99,6 +96,7 @@ async fn require_run_of_app_branch(
         return Err(not_allowed("the run is of the default branch"));
     }
     let tip = branch_tip(ops, BranchAddress { repository, branch }).await?;
+    require_run_of_tip(run_json, &tip)?;
     if ops
         .ownership
         .is_pushed_by_app(BranchAddress { repository, branch }, &tip)
@@ -109,6 +107,20 @@ async fn require_run_of_app_branch(
         Err(Refusal::gateway(
             ErrorCode::NotAppAuthored,
             format!("{branch} was not last pushed by the GitHub App"),
+        ))
+    }
+}
+
+/// Refuses a run of any commit but the branch's current tip. A run keeps its branch name after the
+/// branch is deleted, so a run of someone else's commit could otherwise be rerun once the App
+/// creates a branch of the same name.
+fn require_run_of_tip(run_json: &Value, tip: &ObjectId) -> Outcome<()> {
+    if run_json.get("head_sha").and_then(Value::as_str) == Some(tip.as_str()) {
+        Ok(())
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::NotAppAuthored,
+            "the run is not of the branch's current commit",
         ))
     }
 }
@@ -156,14 +168,6 @@ fn is_failed(job: &Value) -> bool {
     )
 }
 
-/// The last bytes of a log, cut at a character boundary.
-fn tail_of(log: &str) -> &str {
-    let start = (log.len().saturating_sub(LOG_TAIL_BYTES)..=log.len())
-        .find(|start| log.is_char_boundary(*start))
-        .unwrap_or(log.len());
-    log.get(start..).unwrap_or_default()
-}
-
 /// A workflow run as the protocol names it.
 fn run(run: &Value) -> Value {
     without_nulls(json!({
@@ -192,17 +196,6 @@ fn job(job: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_log_is_cut_to_its_end_at_a_character_boundary() {
-        let log = format!("{}{}", "あ".repeat(LOG_TAIL_BYTES), "end");
-
-        let tail = tail_of(&log);
-
-        assert!(tail.len() <= LOG_TAIL_BYTES);
-        assert!(tail.ends_with("end"));
-        assert_eq!(tail_of("short"), "short");
-    }
 
     #[test]
     fn only_failed_and_timed_out_jobs_count_as_failed() {

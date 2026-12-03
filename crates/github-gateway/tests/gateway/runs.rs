@@ -125,10 +125,16 @@ async fn reading_a_run_that_does_not_exist_is_not_found() {
     assert_all_refused(&replies, "not_found");
 }
 
+/// Makes GitHub report `run` as run 77 and `tip` as the tip of the branch. A run built by
+/// `run_json` is of the tip; one given its own `head_sha` keeps it.
 fn stub_run_of(harness: &Harness, run: &Value, tip: &str) {
+    let mut run = run.clone();
+    if run["head_sha"].as_str() == Some(&"c".repeat(40)) {
+        run["head_sha"] = json!(tip);
+    }
     harness
         .github
-        .on(Route::get(&run_path(77)), Answer::ok(run));
+        .on(Route::get(&run_path(77)), Answer::ok(&run));
     harness.stub_repository(REPO, "main");
     let reference = json!({ "object": { "sha": tip } });
     harness.github.on(
@@ -204,4 +210,50 @@ async fn a_run_of_the_default_branch_a_tag_or_a_fork_is_not_rerun() {
 
     assert_all_refused(&[on_default, on_a_tag, from_a_fork], "ref_not_allowed");
     assert!(harness.github.calls_to(&rerun_route()).is_empty());
+}
+
+#[tokio::test]
+async fn a_run_of_an_older_commit_of_the_branch_is_not_rerun() {
+    let harness = Harness::start().await;
+    let tip = "d".repeat(40);
+    let mut stale = run_json(77, &json!(BRANCH));
+    stale["head_sha"] = json!("e".repeat(40));
+    stub_run_of(&harness, &stale, &tip);
+    let activity = json!([{ "actor": { "login": APP }, "after": tip }]);
+    harness.github.on(
+        Route::get(&format!("/repos/{REPO}/activity")),
+        Answer::ok(&activity),
+    );
+
+    let reply = harness.send(&request("run.rerun_failed")).await;
+
+    assert_eq!(reply.code(), "not_app_authored", "{}", reply.json);
+    assert!(harness.github.calls_to(&rerun_route()).is_empty());
+}
+
+#[tokio::test]
+async fn only_the_end_of_a_very_long_log_is_returned() {
+    let harness = Harness::start().await;
+    harness.github.on(
+        Route::get(&run_path(77)),
+        Answer::ok(&run_json(77, &json!(BRANCH))),
+    );
+    let jobs = json!({ "jobs": [{ "id": 1, "name": "build", "status": "completed", "conclusion": "failure" }] });
+    harness.github.on(
+        Route::get(&format!("{}/jobs", run_path(77))),
+        Answer::ok(&jobs),
+    );
+    let log = format!("{}the real error\n", "noise\n".repeat(400_000));
+    let route = Route::get(&format!("/repos/{REPO}/actions/jobs/1/logs"));
+    harness.github.on(route, Answer::text(&log));
+
+    let reply = harness.send(&request("run.logs")).await;
+
+    let returned = reply.result()["logs"][0]["log"].as_str().unwrap();
+    assert!(returned.ends_with("the real error\n"));
+    assert!(
+        returned.len() <= 256 * 1024 && returned.len() > 128 * 1024,
+        "{}",
+        returned.len()
+    );
 }

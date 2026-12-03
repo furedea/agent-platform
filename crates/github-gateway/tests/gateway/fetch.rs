@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::support::git_fixture::git;
-use crate::support::harness::{Harness, REPO};
+use crate::support::harness::{Harness, Options, REPO};
 use crate::support::scenario::{BRANCH, feature_commit, with_repository};
 
 fn fetch_request(branches: Option<&Value>) -> Value {
@@ -115,4 +115,38 @@ async fn the_fetched_bundle_can_be_cloned_by_the_agent() {
 
     let readme = std::fs::read_to_string(clone.join("README.md")).unwrap();
     assert_eq!(readme, "# project\n");
+}
+
+/// Text that does not compress much.
+fn noise(length: usize) -> String {
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        char::from(b'!' + u8::try_from(state % 90).unwrap())
+    };
+    (0..length).map(|_| next()).collect()
+}
+
+#[tokio::test]
+async fn a_bundle_too_large_to_return_is_refused_by_size() {
+    let harness = Harness::start_with(&Options {
+        max_payload_bytes: 4096,
+    })
+    .await;
+    let work = harness.remotes.create(REPO);
+    work.commit("big.bin", &noise(200_000));
+    work.git(&["push", "--quiet", "origin", "main"]);
+
+    let reply = harness.send(&fetch_request(Some(&json!(["main"])))).await;
+
+    assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
+    assert!(
+        !harness
+            .dir
+            .path()
+            .join("mirrors/furedea/platform.git/outgoing.bundle")
+            .exists()
+    );
 }

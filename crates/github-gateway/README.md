@@ -64,11 +64,11 @@ unknown op or field is `invalid_request`.
 - **"The App was last to push this branch."** Commits agents make carry the owner as author and
   committer, so commit metadata cannot show who pushed. The Gateway keeps a ledger
   (`state_dir/push_ledger.jsonl`) of the commit it last pushed to each branch. A branch is the
-  App's when the ledger holds its current tip. Otherwise the newest push event of
-  `GET /repos/{r}/activity?ref={branch}&activity_type=push` must be by `app_login` and end at the
-  tip. Anything else, an unavailable activity record included, refuses the request. GitHub reports
-  a force push and the creation of a branch as other activity types, so after the ledger is lost
-  such a branch is refused until the Gateway pushes it again.
+  App's when the ledger holds its current tip. Otherwise the newest activity of
+  `GET /repos/{r}/activity?ref={branch}` (a push, a force push, the creation of the branch, or a
+  merge) must be by `app_login` and end at the tip. Anything else, an unavailable activity record
+  included, refuses the request. The ledger is updated in memory before it is written, so a failed
+  write loses an entry only at a restart, and the activity record then recovers it.
 - **Secrets.** Titles, bodies, and replies are scanned, and so is every commit message and file
   that a push adds beyond what the remote already holds. A push that adds a file larger than
   32 MiB, or more than 256 MiB in total, is refused with `payload_too_large`, because a small

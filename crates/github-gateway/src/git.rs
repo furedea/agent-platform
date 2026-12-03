@@ -13,7 +13,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use tokio::io::AsyncWriteExt;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 
 use crate::token::Token;
 
@@ -238,16 +238,18 @@ async fn run_within(
     output_of(&output)
 }
 
-/// Feeds `input` to `child` and waits for it. A child that is still running when this future is
-/// dropped is killed.
+/// Feeds `input` to `child` while reading what it prints, so neither side waits on the other's
+/// full pipe, and waits for it to end. A child that is still running when this future is dropped
+/// is killed.
 async fn finish(mut child: Child, input: Option<&[u8]>) -> std::io::Result<Output> {
-    feed(&mut child, input).await;
-    child.wait_with_output().await
+    let stdin = child.stdin.take();
+    let ((), output) = tokio::join!(feed(stdin, input), child.wait_with_output());
+    output
 }
 
-/// Writes `input` to the standard input of `child`, and closes it.
-async fn feed(child: &mut Child, input: Option<&[u8]>) {
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+/// Writes `input` to a child's standard input, and closes it.
+async fn feed(stdin: Option<ChildStdin>, input: Option<&[u8]>) {
+    if let (Some(input), Some(mut stdin)) = (input, stdin) {
         // A command that stops reading early closes the pipe; its exit status tells why.
         let _ = stdin.write_all(input).await;
     }
@@ -368,6 +370,19 @@ mod tests {
 
         assert!(failure.mentions("in time"), "{}", failure.stderr);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_command_that_prints_as_much_as_it_is_fed_does_not_deadlock() {
+        let input = vec![b'x'; 8 * 1024 * 1024];
+
+        let output = block_on(run_within(
+            Command::new("cat"),
+            Some(&input),
+            Duration::from_mins(1),
+        ));
+
+        assert_eq!(output.unwrap().len(), input.len());
     }
 
     #[test]

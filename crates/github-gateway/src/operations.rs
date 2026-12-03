@@ -48,6 +48,7 @@ pub(crate) struct Operations {
     trusted_owners: TrustedOwners,
     ownership: BranchOwnership,
     mirrors: Mirrors,
+    max_bundle_bytes: usize,
 }
 
 impl Operations {
@@ -65,6 +66,7 @@ impl Operations {
                 config.mirrors_dir.clone(),
                 config.git_remote_template.clone(),
             ),
+            max_bundle_bytes: config.max_bundle_bytes(),
             app: config.app_login.clone(),
             trusted_owners: config.trusted_owners.clone(),
             github,

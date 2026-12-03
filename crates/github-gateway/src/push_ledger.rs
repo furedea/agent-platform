@@ -76,9 +76,9 @@ impl PushLedger {
             branch: key.branch.clone(),
             oid: oid.as_str().to_owned(),
         };
-        append_line(&self.file, &entry)?;
-        lock(&self.latest).insert(key, entry.oid);
-        Ok(())
+        // Remembered before it is written, so a failed write loses the entry only at a restart.
+        lock(&self.latest).insert(key, entry.oid.clone());
+        append_line(&self.file, &entry)
     }
 }
 
@@ -157,6 +157,23 @@ mod tests {
         assert!(!reopened.last_push_was(at(&repo, "feat/x"), &oid('b')));
         assert!(!reopened.last_push_was(at(&repo, "feat/y"), &oid('a')));
         assert!(!reopened.last_push_was(at(&other, "feat/x"), &oid('a')));
+    }
+
+    #[test]
+    fn a_push_is_remembered_even_when_the_ledger_file_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LEDGER_FILE);
+        std::fs::write(&path, "").unwrap();
+        let ledger = PushLedger {
+            file: Mutex::new(File::open(&path).unwrap()),
+            latest: Mutex::new(HashMap::new()),
+        };
+        let repo = repository("furedea/agent-platform");
+
+        let written = ledger.record(at(&repo, "feat/x"), &oid('a'));
+
+        assert!(written.is_err());
+        assert!(ledger.last_push_was(at(&repo, "feat/x"), &oid('a')));
     }
 
     #[test]

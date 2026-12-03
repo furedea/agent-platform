@@ -80,7 +80,7 @@ async fn a_branch_pushed_by_the_app_according_to_github_is_updated_without_the_l
         .github
         .calls_to(&Route::get(&format!("/repos/{REPO}/activity")));
     assert!(
-        queries[0].query.contains("activity_type=push"),
+        !queries[0].query.contains("activity_type"),
         "{}",
         queries[0].query
     );

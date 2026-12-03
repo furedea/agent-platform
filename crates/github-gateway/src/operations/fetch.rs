@@ -22,7 +22,7 @@ pub(super) async fn repo_fetch(
         refs.push(tip_of(&mirror, branch).await?);
     }
     let names: Vec<&str> = branches.iter().map(String::as_str).collect();
-    let bundle = bundle_of(&mirror, &names).await?;
+    let bundle = bundle_of(&mirror, &names, ops.max_bundle_bytes).await?;
     from_github(json!({ "bundle": bundle, "refs": refs }))
 }
 

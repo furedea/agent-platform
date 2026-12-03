@@ -48,10 +48,6 @@ fn quarantine_exists(harness: &Harness) -> bool {
     mirror.join("quarantine").exists()
 }
 
-fn token() -> String {
-    format!("{}{}", "ghp_", "a1B2c3D4".repeat(5))
-}
-
 #[tokio::test]
 async fn refused_pushes_leave_no_objects_in_the_mirror() {
     let (harness, work) = with_repository().await;
@@ -59,19 +55,18 @@ async fn refused_pushes_leave_no_objects_in_the_mirror() {
     harness.send(&push_request(&first, BRANCH, &absent())).await;
     sync_mirror(&harness).await;
     let before = mirror_objects(&harness);
-    work.branch_from("feat/leak", "main");
-    work.commit("leak.env", &format!("TOKEN={}\n", token()));
-    let leaking = work.prepare("main..feat/leak", "feat/leak");
-    harness.stub_rules("feat%2Fleak", &serde_json::json!([]));
+    work.orphan_commit("feat/orphan");
+    let unrelated = work.prepare("feat/orphan", "feat/orphan");
+    harness.stub_rules("feat%2Forphan", &serde_json::json!([]));
 
-    let secret = harness
-        .send(&push_request(&leaking, "feat/leak", &absent()))
+    let history = harness
+        .send(&push_request(&unrelated, "feat/orphan", &absent()))
         .await;
     let lease = harness
-        .send(&push_request(&leaking, BRANCH, &absent()))
+        .send(&push_request(&unrelated, BRANCH, &absent()))
         .await;
 
-    assert_eq!(secret.code(), "secret_detected", "{}", secret.json);
+    assert_eq!(history.code(), "bundle_invalid", "{}", history.json);
     assert_eq!(lease.code(), "lease_mismatch", "{}", lease.json);
     assert_eq!(mirror_objects(&harness), before);
     assert!(!quarantine_exists(&harness));

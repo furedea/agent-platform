@@ -39,16 +39,11 @@ impl BranchOwnership {
         report_failure(self.ledger.record(branch, oid));
     }
 
-    /// Whether the newest push event of `branch` on GitHub is the App's and ends at `tip`.
-    /// GitHub reports a force push and the creation of a branch as other event types, which this
-    /// check does not read; the ledger covers the pushes the Gateway made.
+    /// Whether the newest activity of `branch` on GitHub, of any type (a push, a force push, the
+    /// creation of the branch, a merge), is the App's and ends at `tip`.
     async fn activity_shows_app_push(&self, branch: BranchAddress<'_>, tip: &ObjectId) -> bool {
         let path = repo_path(branch.repository, "/activity");
-        let query = [
-            ("ref", branch.branch),
-            ("activity_type", "push"),
-            ("per_page", "1"),
-        ];
+        let query = [("ref", branch.branch), ("per_page", "1")];
         let activity = self.github.get_with_query(&path, &query).await;
         activity.is_ok_and(|events| is_push_by(&self.app, &events, tip))
     }
@@ -60,7 +55,7 @@ fn report_failure(result: std::io::Result<()>) {
     }
 }
 
-/// Whether the newest of `events`, GitHub's activity list, is a push by `app` ending at `tip`.
+/// Whether the newest of `events`, GitHub's activity list, is by `app` and ends at `tip`.
 fn is_push_by(app: &AppLogin, events: &Value, tip: &ObjectId) -> bool {
     let newest = events.as_array().and_then(|events| events.first());
     let actor = newest.and_then(|event| event.pointer("/actor/login")?.as_str());
