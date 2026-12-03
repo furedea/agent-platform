@@ -85,6 +85,12 @@ Lists that GitHub serves a page at a time (files, reviews, check runs, jobs, rev
 the comments of a thread) are read in full. A list longer than fifty pages is refused with
 `github_unavailable` rather than returned incomplete.
 
+The memory of a git child is not capped: a pack that is small but inflates to one very large commit
+or tag can make `index-pack` use memory in proportion to that object before the size checks run.
+What bounds it is `max_payload_bytes`, the eight connections served at once, and the ten-minute
+limit on a command. Capping it needs a resource limit on the child (a `ulimit` wrapper or a
+container), which is deployment work and is not done here.
+
 Mirrors use git's default object format (SHA-1). A repository that uses SHA-256 cannot be mirrored,
 so `git.push` and `repo.fetch` fail for it with `github_unavailable` until the Gateway learns the
 remote's format. The protocol accepts 64-digit object IDs so that this can change without a
