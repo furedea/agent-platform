@@ -5,6 +5,11 @@ use github_gateway_protocol::{
 };
 use serde::Serialize;
 
+use crate::secrets::find_secret;
+
+/// What the audit log records in place of a name that holds a credential.
+const REDACTED: &str = "[redacted: credential]";
+
 /// The part of a request the audit log records besides its digest.
 #[derive(Debug, Clone)]
 pub(crate) struct RequestSummary {
@@ -92,8 +97,18 @@ fn on(op: &'static str, repository: &Repository, target: Target) -> RequestSumma
     summary(op, repository, Some(target))
 }
 
+/// `text` for the audit log, or a note in its place when it holds a credential: a branch name or
+/// a thread ID is chosen by the agent, and the log never holds a credential.
+fn recorded(text: &str) -> String {
+    if find_secret(text.as_bytes()).is_some() {
+        REDACTED.to_owned()
+    } else {
+        text.to_owned()
+    }
+}
+
 fn branch(name: &str) -> Target {
-    Target::Ref(name.to_owned())
+    Target::Ref(recorded(name))
 }
 
 fn number(number: IssueNumber) -> Target {
@@ -105,7 +120,7 @@ fn comment(id: DatabaseId) -> Target {
 }
 
 fn thread(id: &ReviewThreadId) -> Target {
-    Target::ThreadId(id.as_str().to_owned())
+    Target::ThreadId(recorded(id.as_str()))
 }
 
 fn run(id: DatabaseId) -> Target {
@@ -120,7 +135,7 @@ fn fetched_branches(params: &RepoFetchParams) -> Option<Target> {
     let names = |branches: &[_]| {
         branches
             .iter()
-            .map(|name: &github_gateway_protocol::BranchName| name.as_str().to_owned())
+            .map(|name: &github_gateway_protocol::BranchName| recorded(name.as_str()))
             .collect()
     };
     params

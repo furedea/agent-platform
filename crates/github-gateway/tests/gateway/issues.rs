@@ -248,3 +248,20 @@ async fn a_failed_later_step_of_an_edit_says_earlier_changes_may_be_applied() {
     );
     assert_eq!(harness.github.calls_to(&Route::patch(&issue(4))).len(), 1);
 }
+
+#[tokio::test]
+async fn a_label_that_holds_a_credential_is_refused_before_any_call() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+
+    let on_create = harness
+        .send(&create_request(&json!({ "labels": [token()] })))
+        .await;
+    let on_edit = harness
+        .send(&edit_request(&json!({ "add_labels": [token()] })))
+        .await;
+
+    assert_eq!(on_create.code(), "secret_detected", "{}", on_create.json);
+    assert_eq!(on_edit.code(), "secret_detected", "{}", on_edit.json);
+    assert!(harness.github.calls_to(&issues()).is_empty());
+}

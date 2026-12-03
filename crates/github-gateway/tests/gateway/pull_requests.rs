@@ -318,3 +318,34 @@ async fn a_diff_larger_than_a_response_may_be_is_refused() {
 
     assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
 }
+
+fn small_file(index: usize) -> Value {
+    json!({ "filename": format!("src/file{index}.rs"), "status": "added",
+        "additions": 1, "deletions": 0 })
+}
+
+#[tokio::test]
+async fn parts_that_fit_alone_but_not_together_are_refused() {
+    let harness = Harness::start_with(&Options {
+        max_payload_bytes: 6000,
+    })
+    .await;
+    let head = json!({ "number": 7, "head": { "sha": "a".repeat(40) } });
+    harness.github.on(Route::get(&pull(7)), Answer::ok(&head));
+    let diff = Route::get(&pull(7)).accepting("diff");
+    harness.github.on(diff, Answer::text(&"+x\n".repeat(1300)));
+    let files: Vec<Value> = (0..40).map(small_file).collect();
+    harness.github.on(
+        Route::get(&format!("{}/files", pull(7))),
+        Answer::ok(&json!(files)),
+    );
+
+    let each = [
+        harness.send(&read_request(&json!(["diff"]))).await,
+        harness.send(&read_request(&json!(["files"]))).await,
+    ];
+    let both = harness.send(&read_request(&json!(["diff", "files"]))).await;
+
+    assert_all_ok(&[&each[0], &each[1]]);
+    assert_eq!(both.code(), "payload_too_large", "{}", both.json);
+}

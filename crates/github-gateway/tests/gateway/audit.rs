@@ -134,3 +134,41 @@ async fn reads_are_recorded_too() {
 
     assert_eq!(harness.audit()[0]["op"], "run.list");
 }
+
+/// A branch name that is a valid agent branch and holds a model API key, assembled so this file
+/// holds none.
+fn branch_with_key() -> String {
+    format!("feat/{}{}", "sk-", "proj-abcdefghijklmnopqrstuvwx")
+}
+
+#[tokio::test]
+async fn a_branch_name_that_holds_a_credential_is_refused_and_never_logged() {
+    let harness = Harness::start().await;
+    let request = json!({ "op": "pr.create", "params": {
+        "repository": REPO, "title": "t", "body": "b", "base": "main",
+        "head": branch_with_key(), "draft": false } });
+
+    let reply = harness.send(&request).await;
+
+    assert_eq!(reply.code(), "secret_detected", "{}", reply.json);
+    assert!(harness.github.calls().is_empty());
+    let log = std::fs::read_to_string(harness.audit_path()).unwrap();
+    assert!(!log.contains(&branch_with_key()), "{log}");
+    assert_eq!(
+        harness.audit()[0]["target"],
+        json!({ "ref": "[redacted: credential]" })
+    );
+}
+
+#[tokio::test]
+async fn pushing_to_a_branch_whose_name_holds_a_credential_is_refused_before_any_call() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+
+    let reply = harness
+        .send(&push_request(&prepared, &branch_with_key(), &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "secret_detected", "{}", reply.json);
+    assert!(harness.github.calls().is_empty());
+}

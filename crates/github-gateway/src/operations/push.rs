@@ -6,7 +6,7 @@
 use github_gateway_protocol::{ErrorCode, GitPushParams, GitPushResult, ObjectId, PushLease};
 use serde_json::{Value, json};
 
-use super::{Operations, from_github, text_at, without_nulls};
+use super::{Operations, from_github, refuse_secret, text_at, without_nulls};
 use crate::bundle_import::{import_bundle, invalid};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, get_pages, repo_path};
@@ -30,6 +30,7 @@ struct PlannedPush<'a> {
 
 pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcome<GitPushResult> {
     let branch = branch_of(params);
+    refuse_secret("branch name", params.branch.as_str())?;
     refuse_default_branch(ops, params).await?;
     let rules = branch_rules(ops, params).await?;
     let token = ops.github.token().await?;

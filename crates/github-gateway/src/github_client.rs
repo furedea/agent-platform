@@ -335,7 +335,8 @@ async fn read_capped(mut response: reqwest::Response, max_bytes: usize) -> Outco
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-fn refuse_over(max_bytes: usize, length: usize) -> Outcome<()> {
+/// Refuses a length over `max_bytes`.
+pub(crate) fn refuse_over(max_bytes: usize, length: usize) -> Outcome<()> {
     if length > max_bytes {
         Err(Refusal::gateway(
             ErrorCode::PayloadTooLarge,

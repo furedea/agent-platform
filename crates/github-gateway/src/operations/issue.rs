@@ -2,7 +2,7 @@
 
 use github_gateway_protocol::{
     Body, ErrorCause, IssueChangesFields, IssueCreateParams, IssueEditParams, IssueNumber,
-    IssueRef, Label, Repository, Title,
+    IssueRef, Label, Labels, Repository, Title,
 };
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ use crate::github_client::{encode_segment, repo_path};
 pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outcome<IssueRef> {
     refuse_secret("title", params.title.as_str())?;
     refuse_secret("body", params.body.as_str())?;
+    refuse_secrets_in_labels(params.labels.as_ref().map(Labels::as_slice))?;
     let labels = params
         .labels
         .as_ref()
@@ -41,6 +42,7 @@ pub(super) async fn edit(ops: &Operations, params: &IssueEditParams) -> Outcome<
     let changes = params.changes.fields();
     refuse_secret_in("title", changes.title.as_ref().map(Title::as_str))?;
     refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))?;
+    refuse_secrets_in_labels(changes.add_labels.as_ref().map(Labels::as_slice))?;
     let edits = issue_edits(changes);
     let current = if has_members(&edits) {
         ops.github.patch(&path, &edits).await?
@@ -181,6 +183,14 @@ fn after_creation(created: &Value, refusal: &Refusal) -> Refusal {
     refusal.with_message(format!(
         "Issue #{number} was created, but linking it failed"
     ))
+}
+
+/// Refuses labels that hold a credential, which would become public as label names.
+fn refuse_secrets_in_labels(labels: Option<&[Label]>) -> Outcome<()> {
+    labels
+        .unwrap_or_default()
+        .iter()
+        .try_for_each(|label| refuse_secret("label", label.as_str()))
 }
 
 fn label_names(labels: &[Label]) -> Vec<&str> {

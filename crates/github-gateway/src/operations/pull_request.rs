@@ -12,7 +12,7 @@ use super::{
     require_app_author, text_at, without_nulls,
 };
 use crate::error::{Outcome, Refusal};
-use crate::github_client::{get_pages, repo_path};
+use crate::github_client::{get_pages, refuse_over, repo_path};
 
 /// The mutation that turns a pull request into a draft.
 const CONVERT_TO_DRAFT: &str = "mutation($id: ID!) { convertPullRequestToDraft(input: \
@@ -35,6 +35,8 @@ struct PullTarget<'a> {
 pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome<PullRequestRef> {
     refuse_secret("title", params.title.as_str())?;
     refuse_secret("body", params.body.as_str())?;
+    refuse_secret("head branch name", params.head.as_str())?;
+    refuse_secret("base branch name", params.base.as_str())?;
     let body = json!({
         "title": params.title.as_str(),
         "body": params.body.as_str(),
@@ -78,8 +80,11 @@ pub(super) async fn read(ops: &Operations, params: &PrReadParams) -> Outcome<PrR
     };
     let mut result = Map::new();
     result.insert("number".to_owned(), json!(number));
+    let mut bytes = 0;
     for part in params.include.as_slice() {
         let (name, value) = read_part(ops, *part, &target).await?;
+        bytes += value.to_string().len();
+        refuse_over(ops.max_payload_bytes, bytes)?;
         result.insert(name.to_owned(), value);
     }
     from_github(Value::Object(result))
@@ -87,7 +92,11 @@ pub(super) async fn read(ops: &Operations, params: &PrReadParams) -> Outcome<PrR
 
 fn refuse_secrets_in_changes(changes: &PrChangesFields) -> Outcome<()> {
     refuse_secret_in("title", changes.title.as_ref().map(Title::as_str))?;
-    refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))
+    refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))?;
+    refuse_secret_in(
+        "base branch name",
+        changes.base.as_ref().map(BranchName::as_str),
+    )
 }
 
 /// The fields of a pull request that a `PATCH` changes.
