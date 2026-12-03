@@ -254,12 +254,14 @@ pub(crate) async fn get_pages(
         items.extend(batch);
         page += 1;
     }
+    // A full last page may be the end of the list: only another item shows it is not.
+    let beyond = more && bytes <= MAX_LIST_BYTES && !get_page(&list, page).await?.is_empty();
     if bytes > MAX_LIST_BYTES {
         Err(Refusal::gateway(
             ErrorCode::PayloadTooLarge,
             "the list holds more data than the Gateway returns",
         ))
-    } else if more {
+    } else if beyond {
         Err(Refusal::unavailable(
             "the list is too long for the Gateway to read",
         ))

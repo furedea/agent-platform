@@ -1,8 +1,8 @@
 //! `pr.create`, `pr.edit`, and `pr.read`.
 
 use github_gateway_protocol::{
-    Body, BranchName, ErrorCode, PrChangesFields, PrCreateParams, PrEditParams, PrReadParams,
-    PrReadPart, PrReadResult, PullRequestRef, Repository, Title,
+    Body, BranchName, ErrorCode, ObjectId, PrChangesFields, PrCreateParams, PrEditParams,
+    PrReadParams, PrReadPart, PrReadResult, PullRequestRef, Repository, Title,
 };
 use serde_json::{Map, Value, json};
 
@@ -39,7 +39,7 @@ pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome
     refuse_secret("body", params.body.as_str())?;
     refuse_secret("head branch name", params.head.as_str())?;
     refuse_secret("base branch name", params.base.as_str())?;
-    require_app_branch(ops, &params.repository, params.head.as_str()).await?;
+    let tip = require_app_branch(ops, &params.repository, params.head.as_str()).await?;
     let body = json!({
         "title": params.title.as_str(),
         "body": params.body.as_str(),
@@ -51,7 +51,28 @@ pub(super) async fn create(ops: &Operations, params: &PrCreateParams) -> Outcome
         .github
         .post(&repo_path(&params.repository, "/pulls"), &body)
         .await?;
+    require_opened_from(&created, &tip)?;
     pull_request_ref(&created)
+}
+
+/// Refuses, and names the pull request, when it was opened from a commit other than the one that
+/// was checked: the branch moved between the check and the request.
+fn require_opened_from(created: &Value, tip: &ObjectId) -> Outcome<()> {
+    let head = created.pointer("/head/sha").and_then(Value::as_str);
+    if head.is_none_or(|head| head == tip.as_str()) {
+        Ok(())
+    } else {
+        let number = created
+            .get("number")
+            .and_then(Value::as_u64)
+            .unwrap_or_default();
+        Err(Refusal::gateway(
+            ErrorCode::RefNotAllowed,
+            format!(
+                "pull request #{number} was opened from a commit that was not checked: the branch moved"
+            ),
+        ))
+    }
 }
 
 /// Refuses a head branch the App did not push last: a pull request the App opens counts as the
@@ -60,11 +81,11 @@ async fn require_app_branch(
     ops: &Operations,
     repository: &Repository,
     branch: &str,
-) -> Outcome<()> {
+) -> Outcome<ObjectId> {
     let address = BranchAddress { repository, branch };
     let tip = branch_tip(ops, address).await?;
     if ops.ownership.is_pushed_by_app(address, &tip).await {
-        Ok(())
+        Ok(tip)
     } else {
         Err(Refusal::gateway(
             ErrorCode::RefNotAllowed,

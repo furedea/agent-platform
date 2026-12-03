@@ -256,3 +256,23 @@ async fn a_file_list_shorter_than_the_pull_request_s_own_count_is_refused() {
 
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_list_of_exactly_fifty_full_pages_is_read_in_full() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
+    let path = format!("{}/files", pull());
+    harness
+        .github
+        .on(Route::get(&path), Answer::ok(&files(0, 100)));
+    harness
+        .github
+        .on(paged(&path, "51"), Answer::ok(&json!([])));
+
+    let reply = harness.send(&read_request("files")).await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["files"].as_array().unwrap().len(), 5000);
+}

@@ -97,6 +97,22 @@ async fn a_pull_request_is_not_opened_from_a_branch_someone_else_pushed() {
 }
 
 #[tokio::test]
+async fn a_pull_request_opened_from_a_commit_that_was_not_checked_is_reported() {
+    let harness = Harness::start().await;
+    harness.stub_branch("feat/work", APP);
+    let created =
+        json!({ "number": 12, "html_url": "https://x/12", "head": { "sha": "e".repeat(40) } });
+    harness.github.on(pulls(), Answer::status(201, &created));
+
+    let reply = harness
+        .send(&create_request("feat: add work", "body"))
+        .await;
+
+    assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
+    assert!(reply.message().contains("#12"), "{}", reply.message());
+}
+
+#[tokio::test]
 async fn a_pull_request_is_not_opened_from_a_branch_that_does_not_exist() {
     let harness = Harness::start().await;
     let missing = Route::get(&format!("/repos/{REPO}/git/ref/heads/feat/work"));
