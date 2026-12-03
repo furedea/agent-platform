@@ -21,6 +21,8 @@ const PAGE_SIZE: usize = 100;
 const PAGE_SIZE_TEXT: &str = "100";
 /// The most bytes of items the Gateway collects from one list.
 const MAX_LIST_BYTES: usize = 32 * 1024 * 1024;
+/// The most bytes of any one answer from GitHub the Gateway reads.
+const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 /// The most pages the Gateway reads of one list.
 pub(crate) const MAX_PAGES: usize = 50;
 /// The media type that makes GitHub answer with a pull request's unified diff.
@@ -209,10 +211,7 @@ impl Reply {
     async fn read(response: reqwest::Response) -> Outcome<Self> {
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response
-            .text()
-            .await
-            .map_err(|_| Refusal::unavailable("GitHub's answer could not be read"))?;
+        let body = read_capped(response, MAX_REPLY_BYTES).await?;
         Ok(Self {
             status,
             headers,

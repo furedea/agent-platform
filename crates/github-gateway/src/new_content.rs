@@ -25,6 +25,7 @@ struct NewObject {
     oid: String,
     path: String,
     size: u64,
+    is_tree: bool,
 }
 
 /// Refuses the push when a commit message or file it adds contains a credential, or when it adds
@@ -100,11 +101,12 @@ fn new_object(line: &str) -> NewObject {
         oid: oid.to_owned(),
         path: path.to_owned(),
         size: 0,
+        is_tree: false,
     }
 }
 
-/// The objects that can hold a credential (commits, tags, and files), with their sizes, which git
-/// reports without reading their content.
+/// The objects that can hold a credential (commits, tags, files, and directories, whose entries
+/// hold names), with their sizes, which git reports without reading their content.
 async fn scanned_objects(mirror: &Mirror, listed: Vec<NewObject>) -> Outcome<Vec<NewObject>> {
     let input: String = listed
         .iter()
@@ -131,8 +133,13 @@ fn with_size(object: NewObject, line: &str) -> Outcome<Option<NewObject>> {
     let size = size
         .parse()
         .map_err(|_| Refusal::internal("git answered with a malformed object size"))?;
-    let holds_text = matches!(kind, "blob" | "commit" | "tag");
-    Ok(holds_text.then_some(NewObject { size, ..object }))
+    let holds_text = matches!(kind, "blob" | "commit" | "tag" | "tree");
+    let is_tree = kind == "tree";
+    Ok(holds_text.then_some(NewObject {
+        size,
+        is_tree,
+        ..object
+    }))
 }
 
 /// Refuses a push whose content is too large to scan.
@@ -198,8 +205,7 @@ fn refuse_secret_in_next<'a>(stream: &'a [u8], object: &NewObject) -> Outcome<&'
     }
 }
 
-/// The content of the next object of a `git cat-file --batch` stream, absent for a tree, and the
-/// rest of the stream.
+/// The content of the next object of a `git cat-file --batch` stream, and the rest of the stream.
 fn next_object(stream: &[u8]) -> Option<(Option<&[u8]>, &[u8])> {
     let newline = stream.iter().position(|byte| *byte == b'\n')?;
     let (header, after_header) = stream.split_at_checked(newline)?;
@@ -207,13 +213,15 @@ fn next_object(stream: &[u8]) -> Option<(Option<&[u8]>, &[u8])> {
     let (_oid, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
     let size: usize = size.parse().ok()?;
     let (content, after_content) = after_header.get(1..)?.split_at_checked(size)?;
-    let scanned = matches!(kind, "blob" | "commit" | "tag").then_some(content);
+    let scanned = matches!(kind, "blob" | "commit" | "tag" | "tree").then_some(content);
     Some((scanned, after_content.get(1..)?))
 }
 
 /// Where a finding is, in words for the agent.
 fn describe(object: &NewObject) -> String {
-    if object.path.is_empty() {
+    if object.is_tree {
+        "a file or directory name".to_owned()
+    } else if object.path.is_empty() {
         format!("the object {}", object.oid)
     } else {
         format!("the file {}", object.path)
@@ -244,6 +252,7 @@ mod tests {
             oid: "a".repeat(40),
             path: format!("file{index}"),
             size,
+            is_tree: false,
         }
     }
 
@@ -256,11 +265,31 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_without_credentials_is_accepted_and_trees_are_skipped() {
-        let token = format!("ghp_{}", "a".repeat(36));
-        let output = stream(&[("blob", "hello\n"), ("tree", &token), ("commit", "msg")]);
+    fn a_stream_without_credentials_is_accepted() {
+        let output = stream(&[
+            ("blob", "hello\n"),
+            ("tree", "100644 a.txt"),
+            ("commit", "msg"),
+        ]);
 
         assert!(scan(&output, 3).is_ok());
+    }
+
+    #[test]
+    fn a_credential_in_the_name_of_a_directory_entry_is_found_without_echoing_the_name() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let output = stream(&[("tree", &format!("100644 {token}"))]);
+        let mut tree = named(0);
+        tree.is_tree = true;
+
+        let message = refuse_secret_in_next(&output, &tree)
+            .unwrap_err()
+            .into_response()
+            .unwrap()
+            .message;
+
+        assert!(message.as_str().contains("name"));
+        assert!(!message.as_str().contains(&token));
     }
 
     #[test]

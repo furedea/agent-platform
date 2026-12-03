@@ -177,3 +177,15 @@ async fn a_token_that_appears_only_in_a_file_name_is_refused_and_not_echoed() {
     secret_detected(&reply, harness.remotes.tip(REPO, BRANCH).as_deref());
     assert!(reply.message().contains("name"));
 }
+
+#[tokio::test]
+async fn a_token_in_the_name_of_a_copy_of_a_file_the_remote_already_holds_is_refused() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, &format!("docs/{}.md", token()), "# project\n");
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    secret_detected(&reply, harness.remotes.tip(REPO, BRANCH).as_deref());
+}

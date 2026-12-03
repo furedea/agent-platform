@@ -125,7 +125,7 @@ async fn review_threads_and_comments_beyond_the_first_page_are_read() {
         "nodes": [thread("T1", &[2], false)["comments"]["nodes"][0].clone()] } } } });
     harness
         .github
-        .on_graphql("comments(first: 100, after: $after)", &more);
+        .on_graphql("comments(first: 10, after: $after)", &more);
 
     let reply = harness.send(&read_request("review_comments")).await;
 
@@ -207,7 +207,7 @@ async fn a_bot_author_on_a_later_page_of_a_thread_is_written_as_rest_writes_it()
         "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [reply_by_the_app] } } } });
     harness
         .github
-        .on_graphql("comments(first: 100, after: $after)", &more);
+        .on_graphql("comments(first: 10, after: $after)", &more);
 
     let reply = harness.send(&read_request("review_comments")).await;
 

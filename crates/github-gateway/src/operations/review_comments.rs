@@ -14,12 +14,12 @@ const COMMENTS_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 /// What GitHub needs to list a pull request's threads, a page at a time.
 const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id \
-    comments(first: 100) { pageInfo { hasNextPage endCursor } nodes { databaseId \
+    reviewThreads(first: 10, after: $after) { pageInfo { hasNextPage endCursor } nodes { id \
+    comments(first: 10) { pageInfo { hasNextPage endCursor } nodes { databaseId \
     author { login __typename } path line body createdAt } } } } } } }";
 /// What GitHub needs to list the comments of a thread beyond the first page.
 const THREAD_COMMENTS_QUERY: &str = "query($id: ID!, $after: String) { node(id: $id) { \
-    ... on PullRequestReviewThread { comments(first: 100, after: $after) { \
+    ... on PullRequestReviewThread { comments(first: 10, after: $after) { \
     pageInfo { hasNextPage endCursor } nodes { databaseId author { login __typename } path line \
     body createdAt } } } } }";
 
