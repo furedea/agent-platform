@@ -96,7 +96,7 @@ async fn a_repository_that_does_not_exist_is_not_found_and_leaves_no_mirror() {
         .await;
 
     assert_eq!(reply.code(), "not_found", "{}", reply.json);
-    assert!(!harness.dir.path().join("mirrors").exists());
+    assert!(!harness.dir.path().join("mirrors/furedea").exists());
 }
 
 #[tokio::test]

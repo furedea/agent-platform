@@ -21,6 +21,8 @@ const PAGE_SIZE: usize = 100;
 const PAGE_SIZE_TEXT: &str = "100";
 /// The most bytes of items the Gateway collects from one list.
 const MAX_LIST_BYTES: usize = 32 * 1024 * 1024;
+/// The most redirects one call follows.
+const MAX_REDIRECTS: usize = 5;
 /// The most bytes of any one answer from GitHub the Gateway reads.
 const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 /// The most pages the Gateway reads of one list.
@@ -96,6 +98,7 @@ impl GithubClient {
         let http = Client::builder()
             .user_agent(USER_AGENT)
             .timeout(CALL_TIMEOUT)
+            .redirect(follow_only_to_another_host())
             .build()?;
         Ok(Self {
             http,
@@ -289,6 +292,23 @@ async fn get_page(list: &PagedList<'_>, page: usize) -> Outcome<(Vec<Value>, Opt
         .cloned()
         .ok_or_else(|| Refusal::unavailable("GitHub answered a list with something else"))?;
     Ok((items, answer.get("total_count").and_then(Value::as_u64)))
+}
+
+/// A redirect to another host, such as the download of a job log, is followed. A redirect on the
+/// API's own host is not: GitHub redirects a repository that was renamed or transferred, and the
+/// Gateway must not follow it to a repository whose owner it has not checked.
+fn follow_only_to_another_host() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(decide_redirect)
+}
+
+fn decide_redirect(attempt: reqwest::redirect::Attempt<'_>) -> reqwest::redirect::Action {
+    let first_host = attempt.previous().first().and_then(|url| url.host_str());
+    let same_host = first_host == attempt.url().host_str();
+    if same_host || attempt.previous().len() > MAX_REDIRECTS {
+        attempt.stop()
+    } else {
+        attempt.follow()
+    }
 }
 
 /// The path of a repository's API resource: `/repos/{owner}/{name}{tail}`.

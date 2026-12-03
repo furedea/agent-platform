@@ -32,6 +32,7 @@ pub(crate) struct Route {
 pub(crate) struct Answer {
     status: u16,
     body: String,
+    location: Option<String>,
     effect: Option<SideEffect>,
 }
 
@@ -126,6 +127,7 @@ impl Answer {
         Self {
             status,
             body: body.to_string(),
+            location: None,
             effect: None,
         }
     }
@@ -135,6 +137,17 @@ impl Answer {
         Self {
             status: 200,
             body: body.to_owned(),
+            location: None,
+            effect: None,
+        }
+    }
+
+    /// A 301 that sends the client to `location`, as GitHub does for a renamed repository.
+    pub(crate) fn moved_to(location: &str) -> Self {
+        Self {
+            status: 301,
+            body: String::new(),
+            location: Some(location.to_owned()),
             effect: None,
         }
     }
@@ -245,11 +258,13 @@ async fn handle(
     if let Some(effect) = &answer.effect {
         effect();
     }
-    let response = Response::builder()
+    let mut builder = Response::builder()
         .status(answer.status)
-        .header("content-type", "application/json")
-        .body(Full::new(Bytes::from(answer.body)))
-        .unwrap();
+        .header("content-type", "application/json");
+    if let Some(location) = &answer.location {
+        builder = builder.header("location", location);
+    }
+    let response = builder.body(Full::new(Bytes::from(answer.body))).unwrap();
     Ok(response)
 }
 

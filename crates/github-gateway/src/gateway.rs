@@ -21,15 +21,16 @@ const FALLBACK_RESPONSE: &[u8] = br#"{"code":"internal","message":"the Gateway f
 /// The GitHub Gateway.
 #[derive(Debug)]
 pub struct Gateway {
-    /// Held for as long as the Gateway runs: one process at a time uses the state directory.
-    _instance: File,
+    /// Held for as long as the Gateway runs: one process at a time uses the state and mirror
+    /// directories.
+    _instance: [File; 2],
     operations: Operations,
     audit: AuditLog,
     max_payload_bytes: usize,
 }
 
-/// Takes the lock that keeps a second Gateway from using the same state directory, whose mirrors
-/// and quarantine are not shared between processes.
+/// Takes the lock that keeps a second Gateway from using the same directory, whose mirrors and
+/// quarantine are not shared between processes.
 fn lock_instance(state_dir: &Path) -> Result<File, StartupError> {
     let state = |source| StartupError::State {
         what: "the instance lock",
@@ -60,7 +61,10 @@ impl Gateway {
                 source,
             })?;
         Ok(Self {
-            _instance: lock_instance(&config.state_dir)?,
+            _instance: [
+                lock_instance(&config.state_dir)?,
+                lock_instance(&config.mirrors_dir)?,
+            ],
             operations: Operations::new(config)?,
             audit,
             max_payload_bytes: config.max_payload_bytes,

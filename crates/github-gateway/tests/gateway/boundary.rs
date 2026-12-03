@@ -129,3 +129,27 @@ async fn a_second_gateway_cannot_use_the_state_directory_of_a_running_one() {
         Err(github_gateway::StartupError::AlreadyRunning(_))
     ));
 }
+
+#[tokio::test]
+async fn a_second_gateway_cannot_use_the_mirror_directory_of_a_running_one_either() {
+    let harness = Harness::start().await;
+    let other_state = harness.dir.path().join("other-state");
+    let config = serde_json::from_value::<github_gateway::GatewayConfig>(json!({
+        "token_path": harness.token_path(),
+        "state_dir": other_state,
+        "mirrors_dir": harness.dir.path().join("mirrors"),
+        "audit_log_path": other_state.join("audit.jsonl"),
+        "trusted_owners": ["furedea"],
+        "app_login": "furedea-agent[bot]",
+        "github_api_url": harness.github.url(),
+        "git_remote_template": "/nowhere/{repository}.git",
+    }))
+    .unwrap();
+
+    let second = github_gateway::Gateway::new(&config);
+
+    assert!(matches!(
+        second,
+        Err(github_gateway::StartupError::AlreadyRunning(_))
+    ));
+}

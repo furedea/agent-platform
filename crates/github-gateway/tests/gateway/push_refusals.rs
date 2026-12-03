@@ -326,3 +326,21 @@ async fn rules_beyond_the_first_page_are_seen() {
 
     assert_eq!(reply.code(), "ref_not_allowed", "{}", reply.json);
 }
+
+#[tokio::test]
+async fn a_repository_that_github_redirects_is_not_followed() {
+    let (harness, work) = with_repository().await;
+    let prepared = feature_commit(&work, "a.txt", "one\n");
+    let moved = Answer::moved_to("/repositories/1234");
+    harness
+        .github
+        .on(Route::get(&format!("/repos/{REPO}")), moved);
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
+    assert_eq!(reply.github_status(), Some(301));
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+}
