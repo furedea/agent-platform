@@ -50,13 +50,14 @@ impl Gateway {
     /// refused, leaves a record in the audit log.
     pub async fn handle(&self, raw_request: &[u8], caller: Caller) -> Vec<u8> {
         let (summary, outcome) = self.decide(raw_request).await;
+        let (audited, response) = encode_within(outcome, self.max_payload_bytes);
         self.audit.record(&AuditEvent {
             caller,
             raw_request,
             summary: summary.as_ref(),
-            outcome: audited(&outcome),
+            outcome: audited,
         });
-        encode(outcome)
+        response
     }
 
     /// The largest request the Gateway accepts, in bytes.
@@ -97,23 +98,40 @@ fn parse(raw_request: &[u8], max_payload_bytes: usize) -> Outcome<Request> {
     })
 }
 
-fn audited(outcome: &Outcome<Response>) -> AuditOutcome {
+/// The response bytes for an outcome, and how the audit log records it. A response larger than
+/// `max_bytes`, the envelope around a bundle included, is refused in place of being sent.
+fn encode_within(outcome: Outcome<Response>, max_bytes: usize) -> (AuditOutcome, Vec<u8>) {
+    let (audited, bytes) = encode(outcome);
+    if bytes.len() <= max_bytes {
+        return (audited, bytes);
+    }
+    let too_large = Refusal::gateway(
+        ErrorCode::PayloadTooLarge,
+        format!("the response is larger than {max_bytes} bytes"),
+    );
+    encode(Err(too_large))
+}
+
+/// The response bytes for an outcome, and how the audit log records it.
+fn encode(outcome: Outcome<Response>) -> (AuditOutcome, Vec<u8>) {
     match outcome {
-        Ok(_) => AuditOutcome::Done,
-        Err(refusal) => AuditOutcome::Refused(refusal.cause()),
+        Ok(response) => (AuditOutcome::Done, bytes_of(&response)),
+        Err(refusal) => (
+            AuditOutcome::Refused(refusal.cause()),
+            refusal_bytes(refusal),
+        ),
     }
 }
 
-/// The response bytes for an outcome.
-fn encode(outcome: Outcome<Response>) -> Vec<u8> {
-    let encoded = match outcome {
-        Ok(response) => serde_json::to_vec(&response).ok(),
-        Err(refusal) => refusal
-            .into_response()
-            .ok()
-            .and_then(|response| serde_json::to_vec(&response).ok()),
-    };
-    encoded.unwrap_or_else(|| FALLBACK_RESPONSE.to_vec())
+fn bytes_of<T: serde::Serialize>(value: &T) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap_or_else(|_| FALLBACK_RESPONSE.to_vec())
+}
+
+fn refusal_bytes(refusal: Refusal) -> Vec<u8> {
+    refusal.into_response().map_or_else(
+        |_| FALLBACK_RESPONSE.to_vec(),
+        |response| bytes_of(&response),
+    )
 }
 
 #[cfg(test)]
@@ -127,6 +145,25 @@ mod tests {
         let parsed: ErrorResponse = serde_json::from_slice(FALLBACK_RESPONSE).unwrap();
 
         assert_eq!(serde_json::to_vec(&parsed).unwrap(), FALLBACK_RESPONSE);
+    }
+
+    #[test]
+    fn a_response_over_the_limit_is_replaced_by_a_refusal_the_audit_log_records() {
+        let response = Response::RunRerunFailed(serde_json::from_str(r#"{"run_id":77}"#).unwrap());
+
+        let (audited, bytes) = encode_within(Ok(response), 5);
+
+        assert!(matches!(
+            audited,
+            AuditOutcome::Refused(github_gateway_protocol::ErrorCause::Gateway(
+                ErrorCode::PayloadTooLarge
+            ))
+        ));
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .contains("payload_too_large")
+        );
     }
 
     #[test]
