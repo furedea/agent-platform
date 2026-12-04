@@ -346,7 +346,7 @@ fn read_body_file(path: &Path, sources: &mut Sources<'_>) -> Result<String, Fail
         std::fs::read_to_string(sources.working_dir.join(path)).map(|read| text = read)
     };
     read.map_err(|error| {
-        Failure::usage(format!(
+        Failure::local(format!(
             "cannot read the body from {}: {error}",
             path.display()
         ))

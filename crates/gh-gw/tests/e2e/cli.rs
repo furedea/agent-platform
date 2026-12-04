@@ -95,3 +95,24 @@ async fn a_gateway_that_cannot_be_reached_exits_3_and_names_the_socket() {
     assert_eq!(run.code, 3, "{run:?}");
     assert!(run.stderr.contains("missing.sock"), "{run:?}");
 }
+
+#[tokio::test]
+async fn a_body_file_that_cannot_be_read_is_a_local_failure_and_never_sent() {
+    let harness = Harness::start().await;
+    let args = [
+        "issue",
+        "comment",
+        "--repo",
+        REPO,
+        "--number",
+        "5",
+        "--body-file",
+        "missing.md",
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert_eq!(run.code, 3, "{run:?}");
+    assert!(run.stderr.contains("missing.md"), "{run:?}");
+    assert!(harness.audit().is_empty(), "{:?}", harness.audit());
+}
