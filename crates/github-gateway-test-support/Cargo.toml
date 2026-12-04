@@ -1,0 +1,19 @@
+[package]
+name = "github-gateway-test-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Test doubles for the GitHub Gateway: a fake GitHub HTTP server and local git remotes"
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt"] }
+
+[lints]
+workspace = true

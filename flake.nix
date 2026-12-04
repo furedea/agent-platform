@@ -16,6 +16,47 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in
     {
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          inherit (pkgs) lib;
+          workspace = (lib.importTOML ./Cargo.toml).workspace.package;
+          # One binary of the Cargo workspace, built from the locked dependencies.
+          workspaceBinary =
+            pname: description:
+            pkgs.rustPlatform.buildRustPackage {
+              inherit pname;
+              inherit (workspace) version;
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./Cargo.toml
+                  ./Cargo.lock
+                  ./crates
+                ];
+              };
+              cargoLock.lockFile = ./Cargo.lock;
+              cargoBuildFlags = [
+                "--package"
+                pname
+              ];
+              # CI runs the tests with `cargo test`; they need git, local TCP, and Unix sockets,
+              # which the Nix build sandbox does not provide everywhere.
+              doCheck = false;
+              meta = {
+                inherit description;
+                license = lib.licenses.mit;
+                mainProgram = pname;
+              };
+            };
+        in
+        {
+          github-gateway = workspaceBinary "github-gateway" "The GitHub Gateway: the resident process that alone holds the GitHub write credential";
+          gh-gw = workspaceBinary "gh-gw" "The thin client agents use to ask the GitHub Gateway for GitHub operations";
+        }
+      );
+
       devShells = forAllSystems (
         system:
         let

@@ -9,16 +9,16 @@
 
 ## 状況
 
-存在するのは protocol 型だけである．この文書のそれ以外の内容は決定か計画であり，動いているソフトウェアと取り違えられそうな箇所には **Planned**（計画中）と記す．
+protocol 型，GitHub Gateway，`gh-gw` は実装済みで，偽の GitHub とローカルのリポジトリに対して CI でテストしている．ただし，まだ何もそれらを動かしていない．Gateway を起動し，エージェントに `gh-gw` を渡す Mac の配線は段階 3 である．この文書のそれ以外の内容は決定か計画であり，動いているソフトウェアと取り違えられそうな箇所には **Planned**（計画中）と記す．
 
-| 部分                                                                   | 状態                                            |
-| ---------------------------------------------------------------------- | ----------------------------------------------- |
-| `github-gateway-protocol`（要求の型，ルール）                          | 実装済み，CI でテスト                           |
-| GitHub Gateway（常駐プロセス）                                         | **Planned**，[#291 の計画][plan]の段階 2        |
-| `gh-gw`（薄い client）                                                 | **Planned**，段階 2                             |
-| Mac の配線（launchd ジョブ，トークンと socket のパス，sandbox の規則） | **Planned**，段階 3（dotfiles と agent-config） |
-| エージェントから見える write トークンの廃止                            | **Planned**，段階 4                             |
-| 管理 VM のデプロイ                                                     | **Planned**，[#181][181] の一部．未着手         |
+| 部分                                                                   | 状態                                                 |
+| ---------------------------------------------------------------------- | ---------------------------------------------------- |
+| `github-gateway-protocol`（要求の型，ルール）                          | 実装済み，CI でテスト                                |
+| GitHub Gateway（常駐プロセス）                                         | 実装済み，CI でテスト（[#291 の計画][plan]の段階 2） |
+| `gh-gw`（薄い client）                                                 | 実装済み，CI でテスト（段階 2）                      |
+| Mac の配線（launchd ジョブ，トークンと socket のパス，sandbox の規則） | **Planned**，段階 3（dotfiles と agent-config）      |
+| エージェントから見える write トークンの廃止                            | **Planned**，段階 4                                  |
+| 管理 VM のデプロイ                                                     | **Planned**，[#181][181] の一部．未着手              |
 
 ## 問題
 
@@ -90,18 +90,18 @@
 
 ```mermaid
 flowchart LR
-    A["エージェント（OS sandbox）"] --> C["gh-gw（計画中）"]
+    A["エージェント（OS sandbox）"] --> C["gh-gw"]
     C -->|"JSON の要求．push は bundle"| S["unix socket"]
     S --> P["protocol 型へ parse"]
-    P --> G["Gateway が設定と<br/>GitHub の状態に対して検査（計画中）"]
-    G --> L["監査 log（計画中）"]
+    P --> G["Gateway が設定と<br/>GitHub の状態に対して検査"]
+    G --> L["監査 log"]
     G --> H["GitHub<br/>残りは ruleset と App の権限が強制"]
 ```
 
 - `gh-gw` は薄い client である．要求を組み立てて送るだけで，認証情報を持たず，何も判断しない．
-- Gateway は，生の要求を protocol の `Request` へ一度だけ parse する．この段階で，それ自体が誤っている要求をすべて拒否する．未知の op や field，不正な branch 名，push の lease の欠落などである．規則は protocol crate に実装済みで，それを呼ぶプロセスは計画中である．
-- Gateway の設定や GitHub の状態を要する検査（信頼する owner，リモート branch に対する lease，bundle の検証，App が作成したものか，秘密情報，サイズ）は，parse の後に行う．どの検査をどこで行うかの表は [protocol README](../crates/github-gateway-protocol/README.md#which-checks-live-where) の 1 つだけである．検査そのものは **Planned** である．
-- すべての write 要求は，監査記録を残す．呼び出し元の pid と uid，操作，リポジトリ，ref または番号，ペイロードの digest，GitHub の応答である．**Planned．**
+- Gateway は，生の要求を protocol の `Request` へ一度だけ parse する．この段階で，それ自体が誤っている要求をすべて拒否する．未知の op や field，不正な branch 名，push の lease の欠落などである．規則は protocol crate にあり，Gateway が境界でそれを適用する．
+- Gateway の設定や GitHub の状態を要する検査（信頼する owner，リモート branch に対する lease，bundle の検証，App が作成したものか，秘密情報，サイズ）は，parse の後に行う．どの検査をどこで行うかの表は [protocol README](../crates/github-gateway-protocol/README.md#which-checks-live-where) の 1 つだけであり，それぞれをどう行うかは [Gateway の README](../crates/github-gateway/README.md#how-the-checks-that-need-state-work) にある．
+- すべての要求は，実行しても拒否しても，監査記録を残す．呼び出し元の pid と uid，操作，リポジトリ，ref または番号，ペイロードの digest，結果（GitHub が拒否したときはその status）である．
 
 ### 信頼境界（計画中）
 
@@ -144,19 +144,19 @@ Mac, one OS user
 実装済みで，すべての pull request で CI が実行するもの：
 
 - protocol crate には，すべての op の正常な例と拒否されるべき例，表現できてはならない操作の一覧，そして有効な例のどの object に未知の property を足しても parse に失敗するというテストがある（[README](../crates/github-gateway-protocol/README.md#examples)）．
-- 警告を拒否する clippy，rustfmt，`cargo test`，cargo-deny，cargo-machete．
+- 偽の GitHub とローカルの bare リポジトリに対する Gateway の統合テスト．すべての操作と Gateway 側のすべての検査を対象とし，lease が一致しない push の拒否も含む（[README](../crates/github-gateway/README.md#tests)）．
+- 動いている Gateway に対する `gh-gw` のエンドツーエンドテスト．すべてのサブコマンドと主な拒否を対象とする．そのうちの 1 つは，フック，`core.fsmonitor`，`core.sshCommand`，`credential.helper`，`uploadpack.*` などのプログラム設定を汚染した worktree から push し，そのどれも実行されず，Gateway のトークンがエージェントや push した object から見える場所のどこにも現れないことを示す（[README](../crates/gh-gw/README.md#tests)）．
+- 警告を拒否する clippy，rustfmt，`cargo test`，cargo-deny，cargo-machete，そして Nix の package `github-gateway` と `gh-gw` を評価する `nix flake check`．
 
 計画中で，[#291][291] の受入条件を契約とするもの：
 
-- 偽の GitHub とローカルの bare リポジトリに対する Gateway の統合テスト．
 - 各プロバイダの sandbox から，write トークンと App 鍵を，ファイル，環境変数，`gh auth token`，`git credential fill`，`/proc` と `ps` のどれでも読めないこと．
-- 悪意のある `core.fsmonitor`，`core.sshCommand`，`uploadpack.*` を置いた worktree が，push に影響しないこと．
-- lease が一致しない push が拒否され，出さない操作がそれぞれ Gateway か GitHub に拒否されることが示されること．
+- 出さない操作がそれぞれ，実際の構成で Gateway か GitHub に拒否されることが示されること．今の protocol が示すのは，どれも表現できないことだけである．
 - 切り替えの後，旧トークンと旧 App 鍵がもう使えないこと．
 
 ## 既知の制約
 
-- **ここにあるものは，まだエンドツーエンドでは動かない．** Gateway，`gh-gw`，Mac の配線は存在しないので，エージェントは今も，自分から見える write トークンを使っている．段階 4 でこれを廃止するのは，Gateway を使い始めた後である．
+- **Gateway はまだ使われていない．** Gateway と `gh-gw` は実装してテストしたが，Mac の配線（段階 3）は存在しないので，エージェントは今も，自分から見える write トークンを使っている．段階 4 でこれを廃止するのは，Gateway を使い始めた後である．
 - **つなぎ構成の穴．** Claude の `excludedCommands`（`herdr *`，`hc *`，`t3 thread *`，`docker *`，`agent-desktop *`，`agent-browser *` など）は sandbox の外で動くので，これを使うセッションはトークンを読める．今それを止めているのは Claude の権限判定だけである．オーナーは，#181 の VM 構成になるまでこれを受け入れた（[決定コメント][291-decision]）．
 - **同じ OS ユーザー．** Gateway がオーナーとして動く間は，そのユーザーとして sandbox の外で動くものは，Gateway が読めるものを読める．これは同じ穴を反対側から見たものである．
 - **Pi と dsh** には OS の sandbox がない．furedea/dotfiles#535 で包むまで起動しない．
