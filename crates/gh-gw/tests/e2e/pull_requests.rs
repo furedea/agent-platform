@@ -51,7 +51,7 @@ async fn a_pull_request_is_opened_from_the_agent_branch_and_its_url_printed() {
 
     let run = harness.gh_gw(harness.dir.path(), &create_args()).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(
         run.stdout.trim(),
         "https://github.com/furedea/platform/pull/12"
@@ -102,7 +102,7 @@ async fn a_pull_request_is_edited_with_a_body_read_from_a_file() {
 
     let run = harness.gh_gw(harness.dir.path(), &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let patched = &harness.github.calls_to(&Route::patch(&pull(7)))[0].body;
     assert_eq!(
         patched,
@@ -152,7 +152,7 @@ async fn a_pull_request_is_commented_on() {
         )
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert!(run.stdout.contains("#c901"), "{run:?}");
     assert_eq!(
         harness.github.calls_to(&comments)[0].body,
@@ -186,7 +186,7 @@ async fn the_requested_parts_of_a_pull_request_are_read() {
         )
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let printed: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(printed["result"]["diff"], "diff --git a/x b/x\n");
     assert!(printed["result"].get("files").is_none());

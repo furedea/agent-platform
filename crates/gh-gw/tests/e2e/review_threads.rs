@@ -41,9 +41,9 @@ async fn a_review_thread_is_answered_then_resolved() {
     let reply = harness.gh_gw(harness.dir.path(), &reply_args).await;
     let resolve = harness.gh_gw(harness.dir.path(), &resolve_args).await;
 
-    assert!(reply.succeeded(), "{reply:?}");
+    assert!(reply.is_success(), "{reply:?}");
     assert_eq!(reply.stdout.trim(), "https://x/c555");
-    assert!(resolve.succeeded(), "{resolve:?}");
+    assert!(resolve.is_success(), "{resolve:?}");
     assert!(resolve.stdout.contains("PRRT_1"), "{resolve:?}");
     let sent = &harness
         .github

@@ -41,10 +41,12 @@ pub enum GitError {
     #[error("cannot run git: {0}")]
     Spawn(#[source] std::io::Error),
     /// `git` ran and failed.
-    #[error("git {command} failed: {stderr}")]
+    #[error("git {command} failed in {}: {stderr}", dir.display())]
     Failed {
         /// The arguments, joined by spaces.
         command: String,
+        /// The repository it ran in.
+        dir: PathBuf,
         /// What git wrote to standard error.
         stderr: String,
     },
@@ -88,7 +90,7 @@ impl Worktree {
         args.extend((!excluded.is_empty()).then_some("--not"));
         args.extend(excluded);
         let output = self.run(&args)?;
-        succeeded(&args, output).map(|output| output.stdout)
+        self.checked(&args, output).map(|output| output.stdout)
     }
 
     /// Stores `bundle` in the repository's git directory for the time `use_file` takes.
@@ -121,8 +123,23 @@ impl Worktree {
 
     /// Runs `git` and returns its standard output, or the failure.
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
-        let output = succeeded(args, self.run(args)?)?;
+        let output = self.checked(args, self.run(args)?)?;
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// The output of a command that succeeded, or the failure it reports.
+    fn checked(
+        &self,
+        args: &[&str],
+        output: std::process::Output,
+    ) -> Result<std::process::Output, GitError> {
+        let succeeded = output.status.success();
+        succeeded.then_some(()).ok_or_else(|| GitError::Failed {
+            command: args.join(" "),
+            dir: self.dir.clone(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })?;
+        Ok(output)
     }
 
     fn run(&self, args: &[&str]) -> Result<std::process::Output, GitError> {
@@ -186,20 +203,6 @@ impl Remote<'_> {
     fn tracking_ref(&self, branch: &str) -> String {
         format!("refs/remotes/{}/{branch}", self.name)
     }
-}
-
-/// The output of a command that succeeded, or the failure it reports.
-fn succeeded(
-    args: &[&str],
-    output: std::process::Output,
-) -> Result<std::process::Output, GitError> {
-    if output.status.success() {
-        return Ok(output);
-    }
-    Err(GitError::Failed {
-        command: args.join(" "),
-        stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-    })
 }
 
 fn object_id(text: &str) -> Result<ObjectId, GitError> {

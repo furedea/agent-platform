@@ -23,7 +23,7 @@ async fn the_default_branch_is_fetched_into_its_remote_tracking_ref() {
         .gh_gw(&fresh, &["repo", "fetch", "--repo", REPO])
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(
         git(&fresh, &["rev-parse", "refs/remotes/origin/main"]),
         main
@@ -53,7 +53,7 @@ async fn named_branches_are_fetched_into_the_named_remote() {
 
     let run = harness.gh_gw(&fresh, &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(
         git(&fresh, &["rev-parse", "refs/remotes/upstream/feat/other"]),
         other
@@ -70,7 +70,7 @@ async fn json_output_names_the_fetched_tips_without_the_bundle() {
         .gh_gw(&fresh, &["--json", "repo", "fetch", "--repo", REPO])
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let printed: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(printed["op"], "repo.fetch");
     assert_eq!(printed["result"]["refs"][0]["branch"], "main");

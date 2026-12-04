@@ -50,7 +50,7 @@ struct SocketPair {
 }
 
 impl Run {
-    pub(crate) fn succeeded(&self) -> bool {
+    pub(crate) fn is_success(&self) -> bool {
         self.code == 0
     }
 }

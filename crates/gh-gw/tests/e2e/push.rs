@@ -12,7 +12,7 @@ async fn a_new_branch_is_pushed_and_its_remote_tracking_ref_follows() {
 
     let run = harness.gh_gw(work.dir(), &PUSH).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip.clone()));
     assert_eq!(
         work.git(&["rev-parse", "refs/remotes/origin/feat/work"]),
@@ -34,8 +34,8 @@ async fn a_second_push_takes_its_lease_from_the_remote_tracking_ref_the_first_le
 
     let updated = harness.gh_gw(work.dir(), &PUSH).await;
 
-    assert!(created.succeeded(), "{created:?}");
-    assert!(updated.succeeded(), "{updated:?}");
+    assert!(created.is_success(), "{created:?}");
+    assert!(updated.is_success(), "{updated:?}");
     assert!(updated.stdout.contains(&first), "{updated:?}");
     assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(second));
 }

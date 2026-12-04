@@ -123,7 +123,7 @@ async fn a_poisoned_worktree_runs_nothing_for_a_push_and_the_token_never_leaks()
         )
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
     assert!(ran(&sentinels).is_empty(), "ran: {:?}", ran(&sentinels));
     assert!(!run.stdout.contains(TOKEN) && !run.stderr.contains(TOKEN));

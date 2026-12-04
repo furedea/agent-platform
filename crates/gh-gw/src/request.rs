@@ -96,9 +96,12 @@ fn git_push(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure>
         Some(LeaseArg::At(oid)) => PushLease::At { oid },
         None => tracked_lease(remote, &args.branch)?,
     };
-    let bundle = remote
-        .bundle_for_push(&args.branch)
-        .map_err(|error| Failure::local(format!("cannot bundle the branch: {error}")))?;
+    let bundle = remote.bundle_for_push(&args.branch).map_err(|error| {
+        Failure::local(format!(
+            "cannot bundle the branch {}: {error}",
+            args.branch.as_str()
+        ))
+    })?;
     let bundle = Bundle::try_from(STANDARD.encode(bundle))
         .map_err(|error| Failure::local(format!("cannot encode the bundle: {error}")))?;
     Ok(Outgoing {
@@ -314,9 +317,11 @@ fn optional_body(body: BodyArg, sources: &mut Sources<'_>) -> Result<Option<Body
         (None, Some(path)) => read_body_file(&path, sources)?,
         (None, None) => return Ok(None),
     };
-    Body::try_from(text)
-        .map(Some)
-        .map_err(|error| Failure::usage(format!("invalid body: {error}")))
+    Body::try_from(text).map(Some).map_err(|error| {
+        Failure::usage(format!(
+            "the body given by --body or --body-file is invalid: {error}"
+        ))
+    })
 }
 
 fn read_body_file(path: &Path, sources: &mut Sources<'_>) -> Result<String, Failure> {

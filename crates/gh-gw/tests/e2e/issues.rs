@@ -53,7 +53,7 @@ async fn an_issue_is_opened_with_labels_under_its_parent() {
 
     let run = harness.gh_gw(harness.dir.path(), &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(
         run.stdout.trim(),
         "https://github.com/furedea/platform/issues/30"
@@ -91,7 +91,7 @@ async fn an_issue_is_edited_in_only_the_given_fields() {
 
     let run = harness.gh_gw(harness.dir.path(), &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let patched = &harness.github.calls_to(&Route::patch(&issue(4)))[0].body;
     assert_eq!(patched, &json!({ "body": "new body" }));
     assert_eq!(
@@ -147,7 +147,7 @@ async fn an_issue_is_commented_on_with_a_body_from_a_file() {
 
     let run = harness.gh_gw(harness.dir.path(), &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert_eq!(
         harness.github.calls_to(&comments)[0].body,
         json!({ "body": "Plan updated" })
@@ -179,7 +179,7 @@ async fn a_comment_the_app_wrote_is_edited() {
         )
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert!(run.stdout.contains("#c901"), "{run:?}");
     assert_eq!(
         harness.github.calls_to(&Route::patch(&path))[0].body,

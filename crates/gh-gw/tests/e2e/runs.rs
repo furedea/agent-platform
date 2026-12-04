@@ -52,7 +52,7 @@ async fn runs_are_listed_with_the_given_filters() {
 
     let run = harness.gh_gw(harness.dir.path(), &args).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let printed: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(printed["runs"][0]["id"], 77);
     let query = &harness.github.calls_to(&Route::get(&runs_path()))[0].query;
@@ -69,7 +69,7 @@ async fn a_run_is_viewed_with_its_jobs() {
 
     let run = harness.gh_gw(harness.dir.path(), &run_args("view")).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     let printed: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(printed["run"]["conclusion"], "failure");
     assert_eq!(printed["jobs"][0]["name"], "lint");
@@ -86,7 +86,7 @@ async fn the_logs_of_failed_jobs_are_printed_as_text() {
 
     let run = harness.gh_gw(harness.dir.path(), &run_args("logs")).await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert!(run.stdout.contains("lint"), "{run:?}");
     assert!(run.stdout.contains("error: lint failed\n"), "{run:?}");
     assert!(!run.stdout.contains("\"log\""), "{run:?}");
@@ -113,7 +113,7 @@ async fn failed_jobs_are_rerun_on_a_branch_the_app_pushed() {
         .gh_gw(harness.dir.path(), &run_args("rerun-failed"))
         .await;
 
-    assert!(run.succeeded(), "{run:?}");
+    assert!(run.is_success(), "{run:?}");
     assert!(run.stdout.contains("77"), "{run:?}");
     assert_eq!(harness.github.calls_to(&rerun).len(), 1);
 }

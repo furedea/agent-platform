@@ -111,7 +111,7 @@ fn carry_out(
         .map_err(|error| Failure::local(format!("cannot encode the request: {error}")))?;
     let answer = transport.exchange(&socket, &request).map_err(|error| {
         Failure::local(format!(
-            "cannot reach the GitHub Gateway at {}: {error}",
+            "cannot exchange the request with the GitHub Gateway at {}: {error}",
             socket.display()
         ))
     })?;
@@ -151,9 +151,8 @@ fn follow_up(
             import_fetch(worktree, result, remote)
         }
         (FollowUp::None, _) => Ok(()),
-        _ => Err(Failure::local(
-            "the Gateway answered with the result of another operation",
-        )),
+        (FollowUp::RecordPush { .. }, _) => Err(unexpected_result("git.push")),
+        (FollowUp::ImportFetch { .. }, _) => Err(unexpected_result("repo.fetch")),
     }
 }
 
@@ -174,7 +173,17 @@ fn import_fetch(
     worktree
         .remote(remote)
         .fetch_bundle(&bundle, &branches)
-        .map_err(|error| Failure::local(format!("cannot import the fetched branches: {error}")))
+        .map_err(|error| {
+            Failure::local(format!(
+                "cannot import the fetched branches into the remote-tracking refs of {remote}: {error}"
+            ))
+        })
+}
+
+fn unexpected_result(op: &str) -> Failure {
+    Failure::local(format!(
+        "the Gateway answered the {op} request with the result of another operation"
+    ))
 }
 
 fn unrecorded_push(error: &GitError) -> Failure {
