@@ -1,0 +1,160 @@
+//! What gh-gw prints: a short summary for people, or JSON for programs.
+
+use github_gateway_protocol::{
+    ErrorCause, ErrorResponse, GitPushResult, JobLog, ObjectId, RepoFetchResult, Response,
+    RunLogsResult,
+};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::failure::Failure;
+
+/// The standard output of a request the Gateway carried out: JSON when `json`, else a summary.
+pub(crate) fn success(response: &Response, json: bool) -> Result<String, Failure> {
+    if json {
+        json_line(response)
+    } else {
+        summary(response)
+    }
+}
+
+/// The text for standard output of a request the Gateway carried out.
+fn summary(response: &Response) -> Result<String, Failure> {
+    match response {
+        Response::GitPush(result) => Ok(pushed(result)),
+        Response::PrCreate(pull) | Response::PrEdit(pull) => Ok(line(&pull.url)),
+        Response::IssueCreate(issue) | Response::IssueEdit(issue) => Ok(line(&issue.url)),
+        Response::PrComment(comment)
+        | Response::IssueComment(comment)
+        | Response::CommentEdit(comment)
+        | Response::ReviewThreadReply(comment) => Ok(line(&comment.url)),
+        Response::ReviewThreadResolve(result) => {
+            Ok(line(&format!("resolved {}", result.thread_id.as_str())))
+        }
+        Response::RunRerunFailed(result) => Ok(line(&format!(
+            "re-running the failed jobs of run {}",
+            result.run_id.get()
+        ))),
+        Response::RepoFetch(result) => Ok(fetched(result)),
+        Response::RunLogs(result) => Ok(logs(result)),
+        Response::PrRead(result) => pretty(result),
+        Response::RunList(result) => pretty(result),
+        Response::RunView(result) => pretty(result),
+    }
+}
+
+/// The JSON line for standard output of a request the Gateway carried out. It is the response
+/// as the protocol defines it, except that a fetch's bundle, already imported, is left out.
+fn json_line(response: &Response) -> Result<String, Failure> {
+    let value = if let Response::RepoFetch(result) = response {
+        json!({ "op": "repo.fetch", "result": { "refs": result.refs } })
+    } else {
+        serde_json::to_value(response).map_err(|error| unprintable(&error))?
+    };
+    Ok(line(&value.to_string()))
+}
+
+/// The message for standard error of a refused request.
+pub(crate) fn refusal(error: &ErrorResponse) -> String {
+    let message = error.message.as_str();
+    match error.cause {
+        ErrorCause::Gateway(code) => {
+            let code = serde_json::to_value(code).unwrap_or_default();
+            let code = code.as_str().unwrap_or("unknown");
+            line(&format!(
+                "gh-gw: the Gateway refused the request ({code}): {message}"
+            ))
+        }
+        ErrorCause::GithubRejected(status) => line(&format!(
+            "gh-gw: GitHub refused the request (github_rejected, HTTP {}): {message}",
+            status.get()
+        )),
+    }
+}
+
+fn pushed(result: &GitPushResult) -> String {
+    let old = result
+        .old_oid
+        .as_ref()
+        .map_or("(new branch)", ObjectId::as_str);
+    line(&format!(
+        "pushed {}: {old} -> {}",
+        result.branch.as_str(),
+        result.new_oid.as_str()
+    ))
+}
+
+fn fetched(result: &RepoFetchResult) -> String {
+    result
+        .refs
+        .as_slice()
+        .iter()
+        .map(|fetched| {
+            line(&format!(
+                "{} {}",
+                fetched.oid.as_str(),
+                fetched.branch.as_str()
+            ))
+        })
+        .collect()
+}
+
+fn logs(result: &RunLogsResult) -> String {
+    result.logs.iter().map(job_log).collect()
+}
+
+fn job_log(job: &JobLog) -> String {
+    let header = line(&format!(
+        "== {} (job {}) ==",
+        job.job_name,
+        job.job_id.get()
+    ));
+    let log = job.log.strip_suffix('\n').unwrap_or(&job.log);
+    header + &line(log)
+}
+
+fn pretty(value: &impl Serialize) -> Result<String, Failure> {
+    serde_json::to_string_pretty(value)
+        .map(|text| line(&text))
+        .map_err(|error| unprintable(&error))
+}
+
+fn line(text: &str) -> String {
+    format!("{text}\n")
+}
+
+fn unprintable(error: &serde_json::Error) -> Failure {
+    Failure::local(format!("cannot print the response: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use github_gateway_protocol::ErrorResponse;
+
+    use super::*;
+
+    fn error(json: &str) -> ErrorResponse {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_refusal_names_its_code_and_message() {
+        let text = refusal(&error(
+            r#"{"code":"lease_mismatch","message":"the branch moved"}"#,
+        ));
+
+        assert!(text.contains("lease_mismatch"), "{text}");
+        assert!(text.contains("the branch moved"), "{text}");
+    }
+
+    #[test]
+    fn a_refusal_by_github_names_its_http_status() {
+        let text = refusal(&error(
+            r#"{"code":"github_rejected","message":"Validation Failed","github_status":422}"#,
+        ));
+
+        assert!(text.contains("github_rejected"), "{text}");
+        assert!(text.contains("422"), "{text}");
+        assert!(text.contains("Validation Failed"), "{text}");
+    }
+}

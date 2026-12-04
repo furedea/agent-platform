@@ -1,0 +1,336 @@
+//! Turning a parsed command into the request to send, and what to do locally once it succeeds.
+
+use std::io::Read;
+use std::path::Path;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use github_gateway_protocol::{
+    AgentBranchName, Body, Bundle, CommentEditParams, GitPushParams, IssueChanges,
+    IssueChangesFields, IssueCreateParams, IssueEditParams, NumberedComment, PrChanges,
+    PrChangesFields, PrCreateParams, PrEditParams, PrReadParams, PrReadPart, PushLease,
+    RepoFetchParams, Request, ReviewThreadRef, ReviewThreadReplyParams, RunListParams, RunRef,
+    UniqueList,
+};
+
+use crate::cli::{
+    BodyArg, Command, CommentCommand, CommentEditArgs, GitCommand, GitPushArgs, IssueCommand,
+    IssueCreateArgs, IssueEditArgs, LeaseArg, NumberedCommentArgs, PartArg, PrCommand,
+    PrCreateArgs, PrEditArgs, PrReadArgs, RepoCommand, RepoFetchArgs, ReviewThreadArgs,
+    ReviewThreadCommand, RunArgs, RunCommand, RunListArgs,
+};
+use crate::failure::Failure;
+use crate::git::{Remote, Worktree};
+
+/// A request ready to send, and the local step that completes it.
+#[derive(Debug)]
+pub(crate) struct Outgoing {
+    pub(crate) request: Request,
+    pub(crate) follow_up: FollowUp,
+}
+
+/// What gh-gw does in the agent's repository after the Gateway carried out the request.
+#[derive(Debug)]
+pub(crate) enum FollowUp {
+    /// Nothing.
+    None,
+    /// Point the remote-tracking ref of the pushed branch at the pushed commit.
+    RecordPush {
+        /// The remote whose tracking ref follows the branch.
+        remote: String,
+    },
+    /// Fetch the returned bundle into the remote-tracking refs of `remote`.
+    ImportFetch {
+        /// The remote whose tracking refs receive the branches.
+        remote: String,
+    },
+}
+
+/// What building a request may read: the agent's repository and standard input.
+pub(crate) struct Sources<'a> {
+    pub(crate) worktree: &'a Worktree,
+    pub(crate) working_dir: &'a Path,
+    pub(crate) stdin: &'a mut dyn Read,
+}
+
+/// Builds the request for `command`, reading bodies and making a push's bundle.
+pub(crate) fn outgoing(command: Command, sources: &mut Sources<'_>) -> Result<Outgoing, Failure> {
+    match command {
+        Command::Git(GitCommand::Push(args)) => git_push(args, sources.worktree),
+        Command::Repo(RepoCommand::Fetch(args)) => repo_fetch(args),
+        Command::Pr(command) => without_follow_up(pull_request(command, sources)),
+        Command::Issue(command) => without_follow_up(issue(command, sources)),
+        Command::Comment(CommentCommand::Edit(args)) => {
+            without_follow_up(comment_edit(args, sources))
+        }
+        Command::ReviewThread(command) => without_follow_up(review_thread(command, sources)),
+        Command::Run(command) => without_follow_up(Ok(run(command))),
+    }
+}
+
+fn without_follow_up(request: Result<Request, Failure>) -> Result<Outgoing, Failure> {
+    request.map(|request| Outgoing {
+        request,
+        follow_up: FollowUp::None,
+    })
+}
+
+fn comment_edit(args: CommentEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    Ok(Request::CommentEdit(CommentEditParams {
+        repository: args.repository.repository,
+        comment_id: args.comment_id,
+        body: required_body(args.body, sources)?,
+    }))
+}
+
+fn git_push(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure> {
+    let new_oid = worktree.branch_tip(&args.branch).map_err(|error| {
+        Failure::local(format!(
+            "cannot find the local branch {}: {error}",
+            args.branch.as_str()
+        ))
+    })?;
+    let remote = worktree.remote(&args.remote);
+    let lease = match args.lease {
+        Some(LeaseArg::Absent) => PushLease::Absent {},
+        Some(LeaseArg::At(oid)) => PushLease::At { oid },
+        None => tracked_lease(remote, &args.branch)?,
+    };
+    let bundle = remote
+        .bundle_for_push(&args.branch)
+        .map_err(|error| Failure::local(format!("cannot bundle the branch: {error}")))?;
+    let bundle = Bundle::try_from(STANDARD.encode(bundle))
+        .map_err(|error| Failure::local(format!("cannot encode the bundle: {error}")))?;
+    Ok(Outgoing {
+        request: Request::GitPush(GitPushParams {
+            repository: args.repository.repository,
+            branch: args.branch,
+            bundle,
+            new_oid,
+            lease,
+        }),
+        follow_up: FollowUp::RecordPush {
+            remote: args.remote,
+        },
+    })
+}
+
+/// The lease the remote-tracking ref implies: at its commit, or absent when there is none.
+fn tracked_lease(remote: Remote<'_>, branch: &AgentBranchName) -> Result<PushLease, Failure> {
+    let tip = remote
+        .tip(branch.as_str())
+        .map_err(|error| Failure::local(format!("cannot read the remote-tracking ref: {error}")))?;
+    Ok(tip.map_or(PushLease::Absent {}, |oid| PushLease::At { oid }))
+}
+
+fn repo_fetch(args: RepoFetchArgs) -> Result<Outgoing, Failure> {
+    Ok(Outgoing {
+        request: Request::RepoFetch(RepoFetchParams {
+            repository: args.repository.repository,
+            branches: unique_or_none(args.branches)?,
+        }),
+        follow_up: FollowUp::ImportFetch {
+            remote: args.remote,
+        },
+    })
+}
+
+fn pull_request(command: PrCommand, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    match command {
+        PrCommand::Create(args) => pr_create(args, sources),
+        PrCommand::Edit(args) => pr_edit(args, sources),
+        PrCommand::Comment(args) => numbered_comment(args, sources).map(Request::PrComment),
+        PrCommand::Read(args) => pr_read(args),
+    }
+}
+
+fn pr_create(args: PrCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    Ok(Request::PrCreate(PrCreateParams {
+        repository: args.repository.repository,
+        title: args.title,
+        body: required_body(args.body, sources)?,
+        base: args.base,
+        head: args.head,
+        draft: args.draft,
+    }))
+}
+
+fn pr_edit(args: PrEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let draft = match (args.draft, args.ready) {
+        (true, _) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    };
+    let fields = PrChangesFields {
+        title: args.title,
+        body: optional_body(args.body, sources)?,
+        base: args.base,
+        draft,
+    };
+    Ok(Request::PrEdit(PrEditParams {
+        repository: args.repository.repository,
+        number: args.number,
+        changes: PrChanges::try_from(fields).map_err(Failure::usage)?,
+    }))
+}
+
+fn pr_read(args: PrReadArgs) -> Result<Request, Failure> {
+    let parts: Vec<PrReadPart> = if args.include.is_empty() {
+        ALL_PARTS.into_iter().map(PrReadPart::from).collect()
+    } else {
+        args.include.into_iter().map(PrReadPart::from).collect()
+    };
+    Ok(Request::PrRead(PrReadParams {
+        repository: args.repository.repository,
+        number: args.number,
+        include: UniqueList::try_from(parts).map_err(Failure::usage)?,
+    }))
+}
+
+/// Every part of a pull request, which `pr read` returns when `--include` is not given.
+const ALL_PARTS: [PartArg; 5] = [
+    PartArg::Diff,
+    PartArg::Files,
+    PartArg::Reviews,
+    PartArg::ReviewComments,
+    PartArg::Checks,
+];
+
+fn issue(command: IssueCommand, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    match command {
+        IssueCommand::Create(args) => issue_create(args, sources),
+        IssueCommand::Edit(args) => issue_edit(args, sources),
+        IssueCommand::Comment(args) => numbered_comment(args, sources).map(Request::IssueComment),
+    }
+}
+
+fn issue_create(args: IssueCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    Ok(Request::IssueCreate(IssueCreateParams {
+        repository: args.repository.repository,
+        title: args.title,
+        body: required_body(args.body, sources)?,
+        labels: unique_or_none(args.labels)?,
+        parent: args.parent,
+    }))
+}
+
+fn issue_edit(args: IssueEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let fields = IssueChangesFields {
+        title: args.title,
+        body: optional_body(args.body, sources)?,
+        add_labels: unique_or_none(args.add_labels)?,
+        remove_labels: unique_or_none(args.remove_labels)?,
+        add_sub_issues: unique_or_none(args.add_sub_issues)?,
+    };
+    Ok(Request::IssueEdit(IssueEditParams {
+        repository: args.repository.repository,
+        number: args.number,
+        changes: IssueChanges::try_from(fields).map_err(Failure::usage)?,
+    }))
+}
+
+fn numbered_comment(
+    args: NumberedCommentArgs,
+    sources: &mut Sources<'_>,
+) -> Result<NumberedComment, Failure> {
+    Ok(NumberedComment {
+        repository: args.repository.repository,
+        number: args.number,
+        body: required_body(args.body, sources)?,
+    })
+}
+
+fn review_thread(
+    command: ReviewThreadCommand,
+    sources: &mut Sources<'_>,
+) -> Result<Request, Failure> {
+    match command {
+        ReviewThreadCommand::Reply(args) => {
+            let ReviewThreadArgs {
+                repository,
+                number,
+                thread_id,
+            } = args.thread;
+            Ok(Request::ReviewThreadReply(ReviewThreadReplyParams {
+                repository: repository.repository,
+                number,
+                thread_id,
+                body: required_body(args.body, sources)?,
+            }))
+        }
+        ReviewThreadCommand::Resolve(args) => Ok(Request::ReviewThreadResolve(ReviewThreadRef {
+            repository: args.repository.repository,
+            number: args.number,
+            thread_id: args.thread_id,
+        })),
+    }
+}
+
+fn run(command: RunCommand) -> Request {
+    match command {
+        RunCommand::List(args) => Request::RunList(run_list(args)),
+        RunCommand::View(args) => Request::RunView(run_ref(args)),
+        RunCommand::Logs(args) => Request::RunLogs(run_ref(args)),
+        RunCommand::RerunFailed(args) => Request::RunRerunFailed(run_ref(args)),
+    }
+}
+
+fn run_list(args: RunListArgs) -> RunListParams {
+    RunListParams {
+        repository: args.repository.repository,
+        branch: args.branch,
+        head_oid: args.head_oid,
+        limit: args.limit,
+    }
+}
+
+fn run_ref(args: RunArgs) -> RunRef {
+    RunRef {
+        repository: args.repository.repository,
+        run_id: args.run_id,
+    }
+}
+
+/// A list the protocol requires to be distinct and non-empty, or `None` when nothing was given.
+fn unique_or_none<T: PartialEq, const MAX: usize>(
+    items: Vec<T>,
+) -> Result<Option<UniqueList<T, MAX>>, Failure> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    UniqueList::try_from(items)
+        .map(Some)
+        .map_err(Failure::usage)
+}
+
+fn required_body(body: BodyArg, sources: &mut Sources<'_>) -> Result<Body, Failure> {
+    optional_body(body, sources)?.ok_or_else(|| Failure::usage("--body or --body-file is required"))
+}
+
+/// The body given by `--body` or read from `--body-file`, if either was given.
+fn optional_body(body: BodyArg, sources: &mut Sources<'_>) -> Result<Option<Body>, Failure> {
+    let text = match (body.body, body.body_file) {
+        (Some(text), _) => text,
+        (None, Some(path)) => read_body_file(&path, sources)?,
+        (None, None) => return Ok(None),
+    };
+    Body::try_from(text)
+        .map(Some)
+        .map_err(|error| Failure::usage(format!("invalid body: {error}")))
+}
+
+fn read_body_file(path: &Path, sources: &mut Sources<'_>) -> Result<String, Failure> {
+    let mut text = String::new();
+    let read = if path == Path::new("-") {
+        sources.stdin.read_to_string(&mut text).map(|_| ())
+    } else {
+        std::fs::read_to_string(sources.working_dir.join(path)).map(|read| text = read)
+    };
+    read.map_err(|error| {
+        Failure::usage(format!(
+            "cannot read the body from {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(text)
+}

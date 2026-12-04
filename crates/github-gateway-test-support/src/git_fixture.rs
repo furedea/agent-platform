@@ -141,6 +141,11 @@ fn make_executable(path: &Path) {
 }
 
 impl Work {
+    /// The directory of the working copy.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Runs `git` in the working copy and returns its trimmed output.
     pub fn git(&self, args: &[&str]) -> String {
         git(&self.dir, args)

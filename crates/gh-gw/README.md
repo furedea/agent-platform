@@ -1,0 +1,103 @@
+# gh-gw
+
+The thin client agents use to ask the [GitHub Gateway](../github-gateway/README.md) for GitHub
+operations ([furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)). It
+turns a command line into one request of
+[`github-gateway-protocol`](../github-gateway-protocol/README.md), sends it over the Gateway's Unix
+domain socket, and prints the answer. gh-gw holds, reads, and asks for no GitHub token, and
+decides nothing: every operation is carried out, or refused, by the Gateway.
+
+## Commands
+
+One subcommand per operation of the protocol, and nothing else:
+
+| Command                                                                                                                     | Op                                         |
+| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `gh-gw git push --repo R --branch B [--remote origin] [--lease absent\|OID]`                                                | `git.push`                                 |
+| `gh-gw repo fetch --repo R [--branch B]... [--remote origin]`                                                               | `repo.fetch`                               |
+| `gh-gw pr create --repo R --title T --body … --base main --head B [--draft]`                                                | `pr.create`                                |
+| `gh-gw pr edit --repo R --number N [--title] [--body …] [--base] [--draft\|--ready]`                                        | `pr.edit`                                  |
+| `gh-gw pr comment --repo R --number N --body …`                                                                             | `pr.comment`                               |
+| `gh-gw pr read --repo R --number N [--include diff,files,reviews,review-comments,checks]`                                   | `pr.read`                                  |
+| `gh-gw issue create --repo R --title T --body … [--label L]... [--parent N]`                                                | `issue.create`                             |
+| `gh-gw issue edit --repo R --number N [--title] [--body …] [--add-label L]... [--remove-label L]... [--add-sub-issue N]...` | `issue.edit`                               |
+| `gh-gw issue comment --repo R --number N --body …`                                                                          | `issue.comment`                            |
+| `gh-gw comment edit --repo R --comment-id ID --body …`                                                                      | `comment.edit`                             |
+| `gh-gw review-thread reply --repo R --number N --thread-id ID --body …`                                                     | `review_thread.reply`                      |
+| `gh-gw review-thread resolve --repo R --number N --thread-id ID`                                                            | `review_thread.resolve`                    |
+| `gh-gw run list --repo R [--branch B] [--head-oid OID] [--limit N]`                                                         | `run.list`                                 |
+| `gh-gw run view\|logs\|rerun-failed --repo R --run-id ID`                                                                   | `run.view`, `run.logs`, `run.rerun_failed` |
+
+A body is given as `--body <text>` or `--body-file <path>`, where `-` reads standard input.
+`gh-gw <command> --help` lists every option.
+
+Every value the protocol constrains (repository, branch names, object IDs, lengths, non-empty and
+distinct lists, a change set that changes something) is parsed into its protocol type before
+anything is sent, so input the Gateway would refuse as `invalid_request` is refused locally, with
+exit code 2, and never reaches the Gateway.
+
+## The socket
+
+`--socket <path>`, else the `GITHUB_GATEWAY_SOCKET` environment variable, else
+`/var/run/agent-gh-gateway/sock`, the path of the Gateway's example configuration. The Mac wiring
+(stage 3 of #291) sets the variable to wherever it places the socket.
+
+## Output and exit codes
+
+| Exit | Meaning                                                                                         |
+| ---: | ----------------------------------------------------------------------------------------------- |
+|    0 | The Gateway carried the request out                                                             |
+|    1 | The Gateway, or GitHub through it, refused the request                                          |
+|    2 | The command line is not a request the protocol accepts; nothing was sent                        |
+|    3 | gh-gw could not build the request, reach the Gateway, read its answer, or finish its local step |
+
+On success gh-gw prints a short summary: the URL of what a write created or changed, the old and
+new commit of a push, the fetched tips, a run's job logs as text, and the other read results as
+indented JSON. A refusal goes to standard error with its `code`, its message, and the HTTP status
+when GitHub refused (`github_rejected`).
+
+With `--json`, standard output is one line: the Gateway's response as the protocol defines it
+(`{"op": …, "result": …}`), or its error response (`{"code": …, "message": …}`) for a refusal. The
+one difference is `repo fetch`, whose bundle is imported rather than printed, so its result holds
+only `refs`. A failure on gh-gw's side (exit 2 or 3) prints nothing to standard output and its
+message to standard error.
+
+## Push and fetch
+
+The Gateway never reads the agent's worktree; it receives bundle bytes. gh-gw makes and imports
+them in the repository it runs in:
+
+- `git push` bundles the local branch `refs/heads/<branch>` without the commits that the
+    remote-tracking refs of `--remote` reach, which the Gateway's mirror of GitHub already holds, and
+    sends the branch's tip as `new_oid`. The lease is `--lease` when given (`absent`, or a full
+    object ID), else the remote-tracking ref of the branch, else `absent`. After a successful push it
+    points the remote-tracking ref at the pushed commit, as `git push` does, so the next push leases
+    on it.
+- `repo fetch` decodes the returned bundle and fetches its branches into
+    `refs/remotes/<remote>/<branch>`, replacing what was there.
+
+In the agent's repository, gh-gw runs only `rev-parse`, `for-each-ref`, `bundle create`,
+`update-ref`, and `fetch` from the bundle file, with hooks and `core.fsmonitor` turned off, so its
+own bookkeeping runs no program the repository configures.
+
+## Library
+
+The binary is a thin `main` around the library: `execute` takes the arguments, an `Environment`
+(working directory, the socket variable, standard input), and a `Transport`, and returns what to
+print and the exit status. `UnixSocket` is the transport of a running Gateway.
+
+## Tests
+
+`tests/e2e/` is the executable specification. Each test starts a Gateway against a fake GitHub
+HTTP server and local bare repositories (`github-gateway-test-support`), then runs gh-gw in an
+agent's working copy, so nothing touches the network. Where Unix domain sockets can be created (CI),
+gh-gw is the compiled binary connecting to the Gateway's socket. Where they cannot, such as an
+agent's sandbox, the same command lines run through the library in the test process, over a socket
+pair that the Gateway serves exactly as it serves a socket connection. `git` has to be on `PATH`.
+
+`malicious_worktree.rs` pushes from a worktree whose hooks, `core.fsmonitor`, `core.sshCommand`,
+`core.askPass`, `core.gitProxy`, `credential.helper`, `uploadpack.packObjectsHook`, and remote
+`receivepack` and `uploadpack` all point at scripts that leave a sentinel file. It checks that the
+poison is live, that the push succeeds without any of them running, and that the Gateway's token
+appears in neither gh-gw's output, the pushed objects, the remote, the Gateway's mirrors, nor the
+worktree.

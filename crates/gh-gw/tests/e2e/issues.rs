@@ -1,0 +1,188 @@
+//! `gh-gw issue create`, `issue edit`, `issue comment`, and `comment edit`.
+
+use serde_json::json;
+
+use crate::support::fake_github::{Answer, Route};
+use crate::support::harness::{APP, Harness, REPO};
+
+fn issue(number: u64) -> String {
+    format!("/repos/{REPO}/issues/{number}")
+}
+
+/// Makes GitHub report Issue `number` with database ID `id`.
+fn stub_issue(harness: &Harness, number: u64, id: u64) {
+    let body = json!({ "number": number, "id": id,
+        "html_url": format!("https://github.com/{REPO}/issues/{number}") });
+    harness
+        .github
+        .on(Route::get(&issue(number)), Answer::ok(&body));
+    harness
+        .github
+        .on(Route::patch(&issue(number)), Answer::ok(&body));
+}
+
+#[tokio::test]
+async fn an_issue_is_opened_with_labels_under_its_parent() {
+    let harness = Harness::start().await;
+    let created = json!({ "number": 30, "id": 5001,
+        "html_url": "https://github.com/furedea/platform/issues/30" });
+    let issues = Route::post(&format!("/repos/{REPO}/issues"));
+    harness
+        .github
+        .on(issues.clone(), Answer::status(201, &created));
+    let link = Route::post(&format!("{}/sub_issues", issue(3)));
+    harness
+        .github
+        .on(link.clone(), Answer::status(201, &json!({})));
+    let args = [
+        "issue",
+        "create",
+        "--repo",
+        REPO,
+        "--title",
+        "feat: new work",
+        "--body",
+        "Details",
+        "--label",
+        "bug",
+        "--label",
+        "agent",
+        "--parent",
+        "3",
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.succeeded(), "{run:?}");
+    assert_eq!(
+        run.stdout.trim(),
+        "https://github.com/furedea/platform/issues/30"
+    );
+    let sent = &harness.github.calls_to(&issues)[0].body;
+    assert_eq!(sent["labels"], json!(["bug", "agent"]));
+    assert_eq!(
+        harness.github.calls_to(&link)[0].body,
+        json!({ "sub_issue_id": 5001 })
+    );
+}
+
+#[tokio::test]
+async fn an_issue_is_edited_in_only_the_given_fields() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let add = Route::post(&format!("{}/labels", issue(4)));
+    harness.github.on(add.clone(), Answer::ok(&json!([])));
+    let remove = Route::delete(&format!("{}/labels/old", issue(4)));
+    harness.github.on(remove.clone(), Answer::ok(&json!([])));
+    let args = [
+        "issue",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "4",
+        "--body",
+        "new body",
+        "--add-label",
+        "bug",
+        "--remove-label",
+        "old",
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.succeeded(), "{run:?}");
+    let patched = &harness.github.calls_to(&Route::patch(&issue(4)))[0].body;
+    assert_eq!(patched, &json!({ "body": "new body" }));
+    assert_eq!(
+        harness.github.calls_to(&add)[0].body,
+        json!({ "labels": ["bug"] })
+    );
+    assert_eq!(harness.github.calls_to(&remove).len(), 1);
+}
+
+#[tokio::test]
+async fn a_pull_request_number_is_refused_by_issue_edit_as_not_found() {
+    let harness = Harness::start().await;
+    let pull = json!({ "number": 4, "id": 1, "pull_request": { "url": "https://x" },
+        "html_url": "https://x" });
+    harness.github.on(Route::get(&issue(4)), Answer::ok(&pull));
+
+    let run = harness
+        .gh_gw(
+            harness.dir.path(),
+            &[
+                "issue", "edit", "--repo", REPO, "--number", "4", "--title", "t",
+            ],
+        )
+        .await;
+
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(run.stderr.contains("not_found"), "{run:?}");
+}
+
+#[tokio::test]
+async fn an_issue_is_commented_on_with_a_body_from_a_file() {
+    let harness = Harness::start().await;
+    harness
+        .github
+        .on(Route::get(&issue(5)), Answer::ok(&json!({ "number": 5 })));
+    let created =
+        json!({ "id": 902, "html_url": "https://github.com/furedea/platform/issues/5#c902" });
+    let comments = Route::post(&format!("{}/comments", issue(5)));
+    harness
+        .github
+        .on(comments.clone(), Answer::status(201, &created));
+    std::fs::write(harness.dir.path().join("plan.md"), "Plan updated").unwrap();
+    let args = [
+        "issue",
+        "comment",
+        "--repo",
+        REPO,
+        "--number",
+        "5",
+        "--body-file",
+        "plan.md",
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.succeeded(), "{run:?}");
+    assert_eq!(
+        harness.github.calls_to(&comments)[0].body,
+        json!({ "body": "Plan updated" })
+    );
+}
+
+#[tokio::test]
+async fn a_comment_the_app_wrote_is_edited() {
+    let harness = Harness::start().await;
+    let path = format!("/repos/{REPO}/issues/comments/901");
+    let comment = json!({ "id": 901, "user": { "login": APP },
+        "html_url": "https://github.com/furedea/platform/issues/5#c901" });
+    harness.github.on(Route::get(&path), Answer::ok(&comment));
+    harness.github.on(Route::patch(&path), Answer::ok(&comment));
+
+    let run = harness
+        .gh_gw(
+            harness.dir.path(),
+            &[
+                "comment",
+                "edit",
+                "--repo",
+                REPO,
+                "--comment-id",
+                "901",
+                "--body",
+                "Corrected",
+            ],
+        )
+        .await;
+
+    assert!(run.succeeded(), "{run:?}");
+    assert!(run.stdout.contains("#c901"), "{run:?}");
+    assert_eq!(
+        harness.github.calls_to(&Route::patch(&path))[0].body,
+        json!({ "body": "Corrected" })
+    );
+}
