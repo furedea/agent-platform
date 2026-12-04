@@ -1,6 +1,10 @@
 //! `gh-gw git push`: a local branch reaches GitHub as a bundle, guarded by a lease.
 
-use crate::support::harness::{BRANCH, REPO, secret, with_repository};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use crate::support::git_fixture::git;
+use crate::support::harness::{BRANCH, Harness, REPO, secret, with_repository};
 
 const PUSH: [&str; 6] = ["git", "push", "--repo", REPO, "--branch", BRANCH];
 
@@ -122,4 +126,50 @@ async fn repeating_a_push_that_succeeded_succeeds_again() {
     assert!(first.is_success(), "{first:?}");
     assert!(again.is_success(), "{again:?}");
     assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
+}
+
+/// A blobless partial clone of [`REPO`] whose promisor remote answers only through an upload-pack
+/// command that leaves `sentinel` behind, and with no remote-tracking refs, so a push
+/// bundle needs every object of the branch.
+fn partial_clone_with_a_sentinel_transport(harness: &Harness, sentinel: &Path) -> PathBuf {
+    let remote = harness.remotes.path(REPO);
+    git(&remote, &["config", "uploadpack.allowFilter", "true"]);
+    let clone = harness.dir.path().join("partial");
+    let url = format!("file://{}", remote.display());
+    let options = [
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "--quiet",
+        "--filter=blob:none",
+        "--no-checkout",
+    ];
+    git(
+        harness.dir.path(),
+        &[&options[..], &[url.as_str(), "partial"]].concat(),
+    );
+    let script = harness.dir.path().join("upload-pack.sh");
+    let body = format!("#!/bin/sh\ntouch '{}'\nexit 1\n", sentinel.display());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let upload_pack = script.to_string_lossy();
+    git(
+        &clone,
+        &["config", "remote.origin.uploadpack", &upload_pack],
+    );
+    git(&clone, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    git(&clone, &["branch", BRANCH, "main"]);
+    clone
+}
+
+#[tokio::test]
+async fn a_push_from_a_partial_clone_never_fetches_missing_objects() {
+    let (harness, _work) = with_repository().await;
+    let sentinel = harness.dir.path().join("lazy-fetch-ran");
+    let clone = partial_clone_with_a_sentinel_transport(&harness, &sentinel);
+
+    let run = harness.gh_gw(&clone, &PUSH).await;
+
+    assert!(!sentinel.exists(), "a lazy fetch ran: {run:?}");
+    assert_eq!(run.code, 3, "{run:?}");
 }

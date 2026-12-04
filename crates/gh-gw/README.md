@@ -80,8 +80,10 @@ them in the repository it runs in:
     transport command, or submodule setting can redirect it.
 
 In the agent's repository, gh-gw runs only `rev-parse`, `rev-list`, `for-each-ref`,
-`bundle create`, `bundle unbundle`, and `update-ref`, with hooks and `core.fsmonitor` turned off,
-so its own bookkeeping runs no program the repository configures and reaches no remote.
+`bundle create`, `bundle unbundle`, and `update-ref`, with hooks, `core.fsmonitor`, and the lazy
+fetching of a partial clone (`GIT_NO_LAZY_FETCH`) turned off, so its own bookkeeping runs no
+program the repository configures and reaches no remote. A push from a partial clone that lacks
+objects of the branch therefore fails locally instead of fetching them.
 
 ## Library
 

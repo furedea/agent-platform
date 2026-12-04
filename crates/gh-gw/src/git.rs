@@ -2,9 +2,10 @@
 //!
 //! gh-gw runs `git` here as the agent itself, and only commands that read objects and refs
 //! (`rev-parse`, `rev-list`, `for-each-ref`, `bundle create`) or add the objects of a bundle file
-//! and write refs (`bundle unbundle`, `update-ref`), with hooks and the file system monitor turned off, so its own bookkeeping runs
-//! no program the repository configures. The Gateway never sees this repository; it receives only
-//! the bundle bytes.
+//! and write refs (`bundle unbundle`, `update-ref`), with hooks, the file system monitor, and the
+//! lazy fetching of a partial clone turned off, so its own bookkeeping runs no program the
+//! repository configures and reaches no remote. The Gateway never sees this repository; it
+//! receives only the bundle bytes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -146,6 +147,7 @@ impl Worktree {
         Command::new("git")
             .current_dir(&self.dir)
             .args(NO_REPOSITORY_PROGRAMS)
+            .env("GIT_NO_LAZY_FETCH", "1")
             .args(args)
             .output()
             .map_err(GitError::Spawn)
