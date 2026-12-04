@@ -12,17 +12,19 @@ the linked Issues) are linked rather than repeated.
 
 ## Status
 
-Only the protocol types exist. Everything else in this document is a decision or a plan, and is
+The protocol types, the GitHub Gateway, and `gh-gw` are built and tested in CI, against a fake
+GitHub and local repositories. Nothing runs them yet: the Mac wiring that starts the Gateway and
+hands agents `gh-gw` is stage 3. Everything else in this document is a decision or a plan, and is
 marked **planned** wherever it could be mistaken for working software.
 
-| Part                                                            | State                                            |
-| --------------------------------------------------------------- | ------------------------------------------------ |
-| `github-gateway-protocol` (request types, rules)                | Built, tested in CI                              |
-| GitHub Gateway (resident process)                               | **Planned**, stage 2 of [#291 plan][plan]        |
-| `gh-gw` (thin client)                                           | **Planned**, stage 2                             |
-| Mac wiring (launchd job, token and socket paths, sandbox rules) | **Planned**, stage 3 (dotfiles and agent-config) |
-| Removal of the agent-visible write token                        | **Planned**, stage 4                             |
-| Management VM deployment                                        | **Planned**, part of [#181][181]; not started    |
+| Part                                                            | State                                              |
+| --------------------------------------------------------------- | -------------------------------------------------- |
+| `github-gateway-protocol` (request types, rules)                | Built, tested in CI                                |
+| GitHub Gateway (resident process)                               | Built, tested in CI (stage 2 of [#291 plan][plan]) |
+| `gh-gw` (thin client)                                           | Built, tested in CI (stage 2)                      |
+| Mac wiring (launchd job, token and socket paths, sandbox rules) | **Planned**, stage 3 (dotfiles and agent-config)   |
+| Removal of the agent-visible write token                        | **Planned**, stage 4                               |
+| Management VM deployment                                        | **Planned**, part of [#181][181]; not started      |
 
 ## Problem
 
@@ -131,11 +133,11 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 
 ```mermaid
 flowchart LR
-    A["Agent (OS sandbox)"] --> C["gh-gw (planned)"]
+    A["Agent (OS sandbox)"] --> C["gh-gw"]
     C -->|"JSON request, bundle for push"| S["unix socket"]
     S --> P["Parse into protocol types"]
-    P --> G["Gateway checks against<br/>its configuration and GitHub state (planned)"]
-    G --> L["Audit log (planned)"]
+    P --> G["Gateway checks against<br/>its configuration and GitHub state"]
+    G --> L["Audit log"]
     G --> H["GitHub<br/>rulesets and App permissions enforce the rest"]
 ```
 
@@ -143,13 +145,16 @@ flowchart LR
     nothing.
 - The Gateway parses the raw request into the protocol's `Request` once. That step rejects every
     request that is wrong by itself: an unknown op or field, a malformed branch name, a missing push
-    lease. The rules are built in the protocol crate; the process that calls them is planned.
+    lease. The rules live in the protocol crate, and the Gateway applies them at its boundary.
 - The checks that need the Gateway's configuration or GitHub state (trusted owners, lease against
     the remote branch, bundle verification, authorship by the App, secrets, size) run after parsing.
     The [protocol README](../crates/github-gateway-protocol/README.md#which-checks-live-where) is
-    the one table of which check lives where. The checks themselves are **planned**.
-- Every write request is to leave an audit record: caller pid and uid, operation, repository, ref or
-    number, payload digest, and GitHub's response. **Planned.**
+    the one table of which check lives where, and the
+    [Gateway README](../crates/github-gateway/README.md#how-the-checks-that-need-state-work) says
+    how each is done.
+- Every request, carried out or refused, leaves an audit record: caller pid and uid, operation,
+    repository, ref or number, payload digest, and the outcome with GitHub's status when GitHub
+    refused.
 
 ### Trust boundaries (planned)
 
@@ -203,23 +208,30 @@ Built, and run in CI on every pull request:
 - The protocol crate has valid and must-reject examples for every op, a list of operations that
     must not be representable, and a test that adding an unknown property to any object of a valid
     instance makes it fail to parse ([README](../crates/github-gateway-protocol/README.md#examples)).
-- clippy with warnings denied, rustfmt, `cargo test`, cargo-deny, and cargo-machete.
+- Integration tests of the Gateway against a fake GitHub and local bare repositories, for every
+    operation and every Gateway-side check, including a push with a mismatched lease
+    ([README](../crates/github-gateway/README.md#tests)).
+- End-to-end tests of `gh-gw` against a running Gateway, for every subcommand and the key refusals.
+    One pushes from a worktree whose hooks, `core.fsmonitor`, `core.sshCommand`, `credential.helper`,
+    `uploadpack.*`, and other program settings are poisoned, and shows that none of them runs and
+    that the Gateway's token appears nowhere the agent or the pushed objects can see
+    ([README](../crates/gh-gw/README.md#tests)).
+- clippy with warnings denied, rustfmt, `cargo test`, cargo-deny, cargo-machete, and
+    `nix flake check`, which evaluates the Nix packages `github-gateway` and `gh-gw`.
 
 Planned, with the acceptance criteria of [#291][291] as the contract:
 
-- Integration tests of the Gateway against a fake GitHub and local bare repositories.
 - From each provider's sandbox, the write token and App key cannot be read through files,
     environment variables, `gh auth token`, `git credential fill`, or `/proc` and `ps`.
-- A worktree carrying a malicious `core.fsmonitor`, `core.sshCommand`, or `uploadpack.*` has no
-    effect on a push.
-- A push with a mismatched lease is refused, and each omitted operation is shown to be refused,
-    either by the Gateway or by GitHub.
+- Each omitted operation is shown to be refused on the real setup, either by the Gateway or by
+    GitHub; today the protocol shows only that none can be expressed.
 - After the cutover, the old token and App key no longer work.
 
 ## Known limitations
 
-- **Nothing here works end to end yet.** The Gateway, `gh-gw`, and the Mac wiring do not exist, so
-    agents still use the visible write token. Stage 4 removes it only after the Gateway is in use.
+- **The Gateway is not in use yet.** The Gateway and `gh-gw` are built and tested, but the Mac
+    wiring (stage 3) does not exist, so agents still use the visible write token. Stage 4 removes
+    it only after the Gateway is in use.
 - **The interim hole.** Claude's `excludedCommands` (`herdr *`, `hc *`, `t3 thread *`, `docker *`,
     `agent-desktop *`, `agent-browser *`, and others) run outside the sandbox, so a session that uses
     one could read the token. Today only Claude's permission decision stops that. The owner accepted

@@ -15,17 +15,17 @@ agent-platform は，1 人のオーナーに代わってコーディングエー
 
 #181 §3 の論理的な構成要素．箱は責務であり，必ずしもサービスではない．
 
-| 構成要素                    | 責務                                                                                                               | 状況                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| Interface                   | 認証済みの要求，指示，承認，取り消しを受け付け，ジョブの状態を表示する                                             | 未着手                                                                      |
-| Control Plane               | 目的と grant を保持し，実行，待機，復旧，検証，昇格を調整する                                                      | 未着手                                                                      |
-| Durable State               | ジョブ，実行，grant，操作の意図，成果物，承認の正本                                                                | 未着手                                                                      |
-| Agent Runtime adapters      | 固定したプロトコルプロファイルを通じて，エージェントの harness（モデル呼び出し，コンテキスト，ツール利用）を動かす | 未着手                                                                      |
-| Isolated Execution          | 生成または取得したコードを，制約した環境で実行する                                                                 | 未着手                                                                      |
-| Capability / Effect Gateway | 主体，リソース，アカウント，ペイロード，失効，予算を検査し，許可された効果だけを実行する                           | GitHub Gateway: protocol 型のみ（[crate](crates/github-gateway-protocol/)） |
-| Verification                | 固定した候補を，信頼できる基準と独立した観測で検証する                                                             | 未着手                                                                      |
-| Promotion Policy            | 検証済みの候補を共有先へ昇格してよいかを決める                                                                     | 未着手                                                                      |
-| Knowledge                   | 出典と根拠のある主張を，採用，訂正，失効とともに保持する                                                           | 未着手                                                                      |
+| 構成要素                    | 責務                                                                                                               | 状況                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Interface                   | 認証済みの要求，指示，承認，取り消しを受け付け，ジョブの状態を表示する                                             | 未着手                                                                 |
+| Control Plane               | 目的と grant を保持し，実行，待機，復旧，検証，昇格を調整する                                                      | 未着手                                                                 |
+| Durable State               | ジョブ，実行，grant，操作の意図，成果物，承認の正本                                                                | 未着手                                                                 |
+| Agent Runtime adapters      | 固定したプロトコルプロファイルを通じて，エージェントの harness（モデル呼び出し，コンテキスト，ツール利用）を動かす | 未着手                                                                 |
+| Isolated Execution          | 生成または取得したコードを，制約した環境で実行する                                                                 | 未着手                                                                 |
+| Capability / Effect Gateway | 主体，リソース，アカウント，ペイロード，失効，予算を検査し，許可された効果だけを実行する                           | GitHub Gateway と `gh-gw`：実装済み，配線は未実施（[crates](crates/)） |
+| Verification                | 固定した候補を，信頼できる基準と独立した観測で検証する                                                             | 未着手                                                                 |
+| Promotion Policy            | 検証済みの候補を共有先へ昇格してよいかを決める                                                                     | 未着手                                                                 |
+| Knowledge                   | 出典と根拠のある主張を，採用，訂正，失効とともに保持する                                                           | 未着手                                                                 |
 
 これらの構成要素のデプロイ（管理 VM，ストレージ，バックアップ）もここに置く．
 
@@ -43,12 +43,12 @@ agent-platform は，1 人のオーナーに代わってコーディングエー
 
 ## 構成
 
-| パス                | 内容                                                                          |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `crates/`           | Rust の crate（Gateway，`gh-gw`，それらが共有する protocol 型）               |
-| `packages/`, `web/` | TypeScript のパッケージ（Control Plane）とブラウザ UI．着手するときに追加する |
-| `deploy/`           | デプロイ設定．最初の構成要素をデプロイするときに追加する                      |
-| `docs/adr/`         | Architecture Decision Record                                                  |
+| パス                | 内容                                                                            |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `crates/`           | Rust の crate（Gateway，`gh-gw`，それらが共有する protocol 型，テスト用の代役） |
+| `packages/`, `web/` | TypeScript のパッケージ（Control Plane）とブラウザ UI．着手するときに追加する   |
+| `deploy/`           | デプロイ設定．最初の構成要素をデプロイするときに追加する                        |
+| `docs/adr/`         | Architecture Decision Record                                                    |
 
 各構成要素がその言語を使う理由は [ADR-0001](docs/adr/0001_per_component_languages.md) に，構成と protocol 型を Rust で書く理由は [ADR-0002](docs/adr/0002_repository_layout_and_protocol_types.md) にある．
 
@@ -59,7 +59,14 @@ nix develop
 cargo test
 ```
 
-CI は clippy，rustfmt，テスト（protocol の例を含む），cargo-deny，cargo-machete を実行する．
+CI は clippy，rustfmt，テスト（protocol の例，Gateway の統合テスト，`gh-gw` のエンドツーエンドテスト），cargo-deny，cargo-machete，`nix flake check` を実行する．
+
+2 つのバイナリは Nix の package である．
+
+```sh
+nix build .#github-gateway
+nix build .#gh-gw
+```
 
 ## ライセンス
 
