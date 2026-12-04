@@ -1,0 +1,226 @@
+//! `git.push`: pushing an agent's branch from a bundle, with a lease.
+//!
+//! The agent's worktree is never touched. Its commits arrive as bundle bytes, are checked in the
+//! Gateway's own mirror, and are pushed from there with the Gateway's credential.
+
+use github_gateway_protocol::{ErrorCode, GitPushParams, GitPushResult, ObjectId, PushLease};
+use serde_json::{Value, json};
+
+use super::{Operations, from_github, refuse_secret, text_at, without_nulls};
+use crate::bundle_import::{import_bundle, invalid};
+use crate::error::{Outcome, Refusal};
+use crate::github_client::{encode_segment, get_pages, repo_path};
+use crate::history::{connects_to_remote, is_ancestor};
+use crate::mirror::{Mirror, quarantine, release_quarantine};
+use crate::mirror_transfer::{BranchUpdate, push_branch};
+use crate::new_content::refuse_secrets_in_new_content;
+use crate::push_ledger::BranchAddress;
+
+/// The rules that bear on a push, as GitHub reports the rules of a branch.
+struct BranchRules {
+    types: Vec<String>,
+}
+
+/// A push that has passed the checks that need only the remote branch's state.
+struct PlannedPush<'a> {
+    params: &'a GitPushParams,
+    remote_tip: Option<ObjectId>,
+    rules: BranchRules,
+}
+
+pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcome<GitPushResult> {
+    let branch = branch_of(params);
+    refuse_secret("branch name", params.branch.as_str())?;
+    refuse_default_branch(ops, params).await?;
+    let rules = branch_rules(ops, params).await?;
+    let token = ops.github.token().await?;
+    let mut mirror = ops.mirrors.open(&params.repository, token).await?;
+    mirror.sync().await?;
+    let remote_tip = mirror.tip(branch.branch).await?;
+    let plan = PlannedPush {
+        params,
+        remote_tip,
+        rules,
+    };
+    check_remote_branch(ops, &plan).await?;
+    quarantine(&mut mirror).await?;
+    let pushed = push_checked_history(ops, &mirror, &plan).await;
+    release_quarantine(&mut mirror).await;
+    pushed?;
+    ops.ownership.record_push(branch, &params.new_oid);
+    from_github(pushed_json(&plan))
+}
+
+fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
+    BranchAddress {
+        repository: &params.repository,
+        branch: params.branch.as_str(),
+    }
+}
+
+/// The result of a push, as JSON.
+fn pushed_json(plan: &PlannedPush<'_>) -> Value {
+    without_nulls(json!({
+        "branch": plan.params.branch.as_str(),
+        "old_oid": plan.remote_tip.as_ref().map(ObjectId::as_str),
+        "new_oid": plan.params.new_oid.as_str(),
+    }))
+}
+
+/// Checks the bundle's history, then pushes it. The default branch, the branch's ownership, and
+/// its rules are checked again after the checks that take time, as close to the push as can be:
+/// they can change meanwhile.
+async fn push_checked_history(
+    ops: &Operations,
+    mirror: &Mirror,
+    plan: &PlannedPush<'_>,
+) -> Outcome<()> {
+    let fast_forward = verify_new_history(mirror, plan).await?;
+    let rules = branch_rules(ops, plan.params).await?;
+    refuse_unless_updatable(&rules, plan.remote_tip.is_none())?;
+    refuse_non_fast_forward(&rules, fast_forward)?;
+    refuse_default_branch(ops, plan.params).await?;
+    require_branch_still_the_apps(ops, plan).await?;
+    let update = BranchUpdate {
+        branch: plan.params.branch.as_str(),
+        expected: plan.remote_tip.as_ref(),
+        new_oid: &plan.params.new_oid,
+    };
+    push_branch(mirror, &update).await
+}
+
+/// Refuses a push to the repository's default branch.
+async fn refuse_default_branch(ops: &Operations, params: &GitPushParams) -> Outcome<()> {
+    let repository = ops.github.get(&repo_path(&params.repository, "")).await?;
+    if text_at(&repository, "/default_branch")? == params.branch.as_str() {
+        Err(Refusal::gateway(
+            ErrorCode::RefNotAllowed,
+            format!("{} is the default branch", params.branch.as_str()),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+async fn branch_rules(ops: &Operations, params: &GitPushParams) -> Outcome<BranchRules> {
+    let branch = encode_segment(params.branch.as_str());
+    let path = repo_path(&params.repository, &format!("/rules/branches/{branch}"));
+    Ok(BranchRules::from_github(
+        &get_pages(&ops.github, &path, None).await?,
+    ))
+}
+
+/// Checks the push against where the remote branch is: the lease, the branch's rules, and who
+/// pushed it last.
+async fn check_remote_branch(ops: &Operations, plan: &PlannedPush<'_>) -> Outcome<()> {
+    refuse_lease_mismatch(&plan.params.lease, plan.remote_tip.as_ref())?;
+    refuse_unless_updatable(&plan.rules, plan.remote_tip.is_none())?;
+    match &plan.remote_tip {
+        Some(tip) => require_pushed_by_app(ops, branch_of(plan.params), tip).await,
+        None => Ok(()),
+    }
+}
+
+/// Refuses an existing branch the App did not push last, so an agent cannot overwrite it.
+async fn require_pushed_by_app(
+    ops: &Operations,
+    branch: BranchAddress<'_>,
+    tip: &ObjectId,
+) -> Outcome<()> {
+    if ops.ownership.is_pushed_by_app(branch, tip).await {
+        Ok(())
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::RefNotAllowed,
+            format!("{} was not last pushed by the GitHub App", branch.branch),
+        ))
+    }
+}
+
+/// Checks again that the App pushed the existing branch last, as close to the push as can be: the
+/// lease holds the commit, not the history of who moved the branch and back meanwhile.
+async fn require_branch_still_the_apps(ops: &Operations, plan: &PlannedPush<'_>) -> Outcome<()> {
+    match &plan.remote_tip {
+        Some(tip) => require_pushed_by_app(ops, branch_of(plan.params), tip).await,
+        None => Ok(()),
+    }
+}
+
+/// Imports the bundle and checks the history it brings against the mirror, the branch's rules,
+/// and the secret scan. Returns whether the push is a fast-forward.
+async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<bool> {
+    let new_oid = &plan.params.new_oid;
+    import_bundle(mirror, &plan.params.bundle, new_oid).await?;
+    if !connects_to_remote(mirror, new_oid).await? {
+        return Err(invalid(
+            "the bundle's history is unrelated to the repository's",
+        ));
+    }
+    let fast_forward = match &plan.remote_tip {
+        Some(tip) => is_ancestor(mirror, tip, new_oid).await?,
+        None => true,
+    };
+    refuse_non_fast_forward(&plan.rules, fast_forward)?;
+    refuse_secrets_in_new_content(mirror, new_oid).await?;
+    Ok(fast_forward)
+}
+
+/// Refuses a push whose lease does not match where the remote branch is.
+fn refuse_lease_mismatch(lease: &PushLease, remote_tip: Option<&ObjectId>) -> Outcome<()> {
+    let matches = match (lease, remote_tip) {
+        (PushLease::Absent {}, None) => true,
+        (PushLease::At { oid }, Some(tip)) => oid == tip,
+        (PushLease::Absent {}, Some(_)) | (PushLease::At { .. }, None) => false,
+    };
+    if matches {
+        return Ok(());
+    }
+    let found = remote_tip.map_or("does not exist".to_owned(), |tip| {
+        format!("is at {}", tip.as_str())
+    });
+    Err(Refusal::gateway(
+        ErrorCode::LeaseMismatch,
+        format!("the remote branch {found}, which is not what the lease expects"),
+    ))
+}
+
+impl BranchRules {
+    fn from_github(rules: &[Value]) -> Self {
+        let types = rules
+            .iter()
+            .filter_map(|rule| rule.get("type")?.as_str())
+            .map(str::to_owned)
+            .collect();
+        Self { types }
+    }
+}
+
+/// Refuses when a rule forbids the push whatever its history: updates of the branch, a required
+/// pull request, and, for a new branch, the creation of branches.
+fn refuse_unless_updatable(rules: &BranchRules, creating: bool) -> Outcome<()> {
+    let creation = creating.then_some("creation");
+    ["update", "pull_request"]
+        .into_iter()
+        .chain(creation)
+        .try_for_each(|rule| refuse_for(rules, rule))
+}
+
+/// Refuses a push that rewrites history when a rule forbids that.
+fn refuse_non_fast_forward(rules: &BranchRules, fast_forward: bool) -> Outcome<()> {
+    if fast_forward {
+        Ok(())
+    } else {
+        refuse_for(rules, "non_fast_forward")
+    }
+}
+
+fn refuse_for(rules: &BranchRules, rule: &str) -> Outcome<()> {
+    if rules.types.iter().any(|candidate| candidate == rule) {
+        Err(Refusal::gateway(
+            ErrorCode::RefNotAllowed,
+            format!("a ruleset on this branch has the {rule} rule, which forbids the push"),
+        ))
+    } else {
+        Ok(())
+    }
+}

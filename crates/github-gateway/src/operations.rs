@@ -1,0 +1,241 @@
+//! The operations of the protocol: each checks its request against the Gateway's configuration
+//! and GitHub's state, then carries it out.
+
+mod comment;
+mod fetch;
+mod issue;
+mod pull_request;
+mod push;
+mod review_comments;
+mod review_thread;
+mod workflow_run;
+
+use github_gateway_protocol::{ErrorCode, Repository, Request, Response};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::branch_ownership::BranchOwnership;
+use crate::config::{AppLogin, GatewayConfig, TrustedOwners};
+use crate::error::{Outcome, Refusal};
+use crate::github_client::GithubClient;
+use crate::mirror::Mirrors;
+use crate::push_ledger::PushLedger;
+use crate::request_summary::RequestSummary;
+use crate::secrets::find_secret;
+use crate::token::TokenFile;
+
+/// Why the Gateway cannot start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartupError {
+    /// A file or directory the Gateway keeps state in cannot be used.
+    #[error("cannot prepare {what}: {source}")]
+    State {
+        /// What the Gateway was preparing.
+        what: &'static str,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+    /// Another Gateway is running with the same state directory.
+    #[error("another Gateway is already using {0}")]
+    AlreadyRunning(std::path::PathBuf),
+    /// The HTTP client for GitHub cannot be built.
+    #[error("cannot build the GitHub client: {0}")]
+    HttpClient(#[from] reqwest::Error),
+}
+
+/// Everything an operation needs.
+#[derive(Debug)]
+pub(crate) struct Operations {
+    github: GithubClient,
+    app: AppLogin,
+    trusted_owners: TrustedOwners,
+    ownership: BranchOwnership,
+    mirrors: Mirrors,
+    max_bundle_bytes: usize,
+    max_payload_bytes: usize,
+}
+
+impl Operations {
+    /// The operations configured by `config`.
+    pub(crate) fn new(config: &GatewayConfig) -> Result<Self, StartupError> {
+        let token = TokenFile::at(config.token_path.clone());
+        let github = GithubClient::new(config.api_url(), token)?;
+        let ledger = PushLedger::open(&config.state_dir).map_err(|source| StartupError::State {
+            what: "the push ledger",
+            source,
+        })?;
+        Ok(Self {
+            ownership: BranchOwnership::new(ledger, github.clone(), config.app_login.clone()),
+            mirrors: Mirrors::new(
+                config.mirrors_dir.clone(),
+                config.git_remote_template.clone(),
+            ),
+            max_bundle_bytes: config.max_bundle_bytes(),
+            max_payload_bytes: config.max_payload_bytes,
+            app: config.app_login.clone(),
+            trusted_owners: config.trusted_owners.clone(),
+            github,
+        })
+    }
+
+    /// Carries out `request`, which has parsed, if the repository is trusted.
+    pub(crate) async fn execute(
+        &self,
+        request: &Request,
+        summary: &RequestSummary,
+    ) -> Outcome<Response> {
+        require_trusted(&self.trusted_owners, summary.repository())?;
+        dispatch(self, request).await
+    }
+}
+
+/// Refuses a repository whose owner is not trusted.
+fn require_trusted(owners: &TrustedOwners, repository: &Repository) -> Outcome<()> {
+    if owners.allows(repository) {
+        Ok(())
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::RepositoryNotAllowed,
+            format!("{} is not owned by a trusted account", repository.as_str()),
+        ))
+    }
+}
+
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a flat table with one arm per operation of the closed protocol list"
+)]
+async fn dispatch(ops: &Operations, request: &Request) -> Outcome<Response> {
+    match request {
+        Request::GitPush(p) => push::git_push(ops, p).await.map(Response::GitPush),
+        Request::PrCreate(p) => pull_request::create(ops, p).await.map(Response::PrCreate),
+        Request::PrEdit(p) => pull_request::edit(ops, p).await.map(Response::PrEdit),
+        Request::PrComment(p) => comment::comment_on(ops, p).await.map(Response::PrComment),
+        Request::IssueComment(p) => comment::comment_on(ops, p)
+            .await
+            .map(Response::IssueComment),
+        Request::CommentEdit(p) => comment::edit(ops, p).await.map(Response::CommentEdit),
+        Request::IssueCreate(p) => issue::create(ops, p).await.map(Response::IssueCreate),
+        Request::IssueEdit(p) => issue::edit(ops, p).await.map(Response::IssueEdit),
+        Request::ReviewThreadReply(p) => review_thread::reply(ops, p)
+            .await
+            .map(Response::ReviewThreadReply),
+        Request::ReviewThreadResolve(p) => review_thread::resolve(ops, p)
+            .await
+            .map(Response::ReviewThreadResolve),
+        Request::PrRead(p) => pull_request::read(ops, p).await.map(Response::PrRead),
+        Request::RunList(p) => workflow_run::list(ops, p).await.map(Response::RunList),
+        Request::RunView(p) => workflow_run::view(ops, p).await.map(Response::RunView),
+        Request::RunLogs(p) => workflow_run::logs(ops, p).await.map(Response::RunLogs),
+        Request::RunRerunFailed(p) => workflow_run::rerun_failed(ops, p)
+            .await
+            .map(Response::RunRerunFailed),
+        Request::RepoFetch(p) => fetch::repo_fetch(ops, p).await.map(Response::RepoFetch),
+    }
+}
+
+/// Refuses unless `login`, an author GitHub reported, is the App.
+fn require_app_author(app: &AppLogin, what: &str, login: Option<&str>) -> Outcome<()> {
+    if login.is_some_and(|login| app.matches(login)) {
+        Ok(())
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::NotAppAuthored,
+            format!("{what} was not written by the GitHub App"),
+        ))
+    }
+}
+
+/// Refuses text that holds a credential. `field` names the text for the agent.
+fn refuse_secret(field: &str, text: &str) -> Outcome<()> {
+    match find_secret(text.as_bytes()) {
+        Some(kind) => Err(Refusal::gateway(
+            ErrorCode::SecretDetected,
+            format!("the {field} contains {}", kind.description()),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Refuses an optional text that holds a credential.
+fn refuse_secret_in(field: &str, text: Option<&str>) -> Outcome<()> {
+    text.map_or(Ok(()), |text| refuse_secret(field, text))
+}
+
+/// Builds a protocol value from JSON assembled out of GitHub's answer.
+fn from_github<T: DeserializeOwned>(value: Value) -> Outcome<T> {
+    serde_json::from_value(value).map_err(|error| {
+        Refusal::internal(format!("GitHub's data does not fit the protocol: {error}"))
+    })
+}
+
+/// The text at `pointer` in GitHub's answer.
+fn text_at<'a>(value: &'a Value, pointer: &str) -> Outcome<&'a str> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| Refusal::internal(format!("GitHub's answer has no text at {pointer}")))
+}
+
+/// The number at `pointer` in GitHub's answer.
+fn number_at(value: &Value, pointer: &str) -> Outcome<u64> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Refusal::internal(format!("GitHub's answer has no number at {pointer}")))
+}
+
+/// `value` without its `null` members, because the protocol writes an absent value as no member.
+fn without_nulls(value: Value) -> Value {
+    if let Value::Object(members) = value {
+        Value::Object(
+            members
+                .into_iter()
+                .filter(|(_, member)| !member.is_null())
+                .collect(),
+        )
+    } else {
+        value
+    }
+}
+
+/// Whether `value` is an object with at least one member.
+fn has_members(value: &Value) -> bool {
+    value.as_object().is_some_and(|members| !members.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn null_members_are_dropped_and_other_values_are_kept() {
+        let cleaned = without_nulls(json!({"a": 1, "b": null, "c": "x"}));
+
+        assert_eq!(cleaned, json!({"a": 1, "c": "x"}));
+        assert!(has_members(&cleaned));
+        assert!(!has_members(&json!({})));
+    }
+
+    #[test]
+    fn a_secret_in_a_text_is_refused_with_the_field_but_not_the_value() {
+        let token = format!("{}{}", "ghp_", "a".repeat(36));
+
+        let refusal = refuse_secret("body", &format!("see {token}")).unwrap_err();
+        let message = refusal.into_response().unwrap().message;
+
+        assert!(message.as_str().contains("body"));
+        assert!(!message.as_str().contains(&token));
+    }
+
+    #[test]
+    fn only_the_app_is_an_app_author() {
+        let app = AppLogin::new("furedea-agent[bot]");
+
+        assert!(require_app_author(&app, "x", Some("furedea-agent[bot]")).is_ok());
+        assert!(require_app_author(&app, "x", Some("kaito")).is_err());
+        assert!(require_app_author(&app, "x", None).is_err());
+    }
+}
