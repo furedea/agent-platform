@@ -8,24 +8,28 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 /// The bare repositories that act as GitHub's remotes, one per `owner/name`.
-pub(crate) struct Remotes {
+#[derive(Debug)]
+pub struct Remotes {
     root: PathBuf,
 }
 
 /// A working copy of a repository, where an agent commits.
-pub(crate) struct Work {
+#[derive(Debug)]
+pub struct Work {
     dir: PathBuf,
 }
 
 /// A bundle of a branch and the commit it ends at, ready to push.
-#[derive(Clone)]
-pub(crate) struct Prepared {
-    pub(crate) bundle: String,
-    pub(crate) new_oid: String,
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    /// The bundle in base64.
+    pub bundle: String,
+    /// The commit the branch ends at.
+    pub new_oid: String,
 }
 
 /// Runs `git` in `dir`, with no user or system configuration, and returns its trimmed output.
-pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
+pub fn git(dir: &Path, args: &[&str]) -> String {
     let output = run(dir, args);
     assert!(
         output.status.success(),
@@ -36,7 +40,7 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Runs `git` in `dir` and reports whether it succeeded.
-pub(crate) fn git_succeeds(dir: &Path, args: &[&str]) -> bool {
+pub fn git_succeeds(dir: &Path, args: &[&str]) -> bool {
     run(dir, args).status.success()
 }
 
@@ -56,22 +60,23 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
 }
 
 impl Remotes {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    /// Remotes kept under `root`.
+    pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
 
     /// The URL template that points the Gateway at these remotes.
-    pub(crate) fn template(&self) -> String {
+    pub fn template(&self) -> String {
         format!("{}/{{repository}}.git", self.root.display())
     }
 
     /// The directory of a remote.
-    pub(crate) fn path(&self, repository: &str) -> PathBuf {
+    pub fn path(&self, repository: &str) -> PathBuf {
         self.root.join(format!("{repository}.git"))
     }
 
     /// Creates a remote whose `main` holds one commit, and returns a working copy of it.
-    pub(crate) fn create(&self, repository: &str) -> Work {
+    pub fn create(&self, repository: &str) -> Work {
         let path = self.path(repository);
         std::fs::create_dir_all(&path).unwrap();
         git(
@@ -85,7 +90,7 @@ impl Remotes {
     }
 
     /// A new working copy of the remote.
-    pub(crate) fn clone_of(&self, repository: &str) -> Work {
+    pub fn clone_of(&self, repository: &str) -> Work {
         let dir = self.root.join(format!("work-{}", self.next_work_number()));
         let remote = self.path(repository);
         std::fs::create_dir_all(&dir).unwrap();
@@ -94,7 +99,7 @@ impl Remotes {
     }
 
     /// Where a branch of a remote points, if it exists.
-    pub(crate) fn tip(&self, repository: &str, branch: &str) -> Option<String> {
+    pub fn tip(&self, repository: &str, branch: &str) -> Option<String> {
         let reference = format!("refs/heads/{branch}");
         let path = self.path(repository);
         let found = git_succeeds(&path, &["rev-parse", "--verify", "--quiet", &reference]);
@@ -103,7 +108,7 @@ impl Remotes {
 
     /// Adds `count` branches, all at the tip of `main`, by writing them straight into the remote's
     /// packed refs.
-    pub(crate) fn add_branches(&self, repository: &str, count: usize) {
+    pub fn add_branches(&self, repository: &str, count: usize) {
         let path = self.path(repository);
         let main = git(&path, &["rev-parse", "main"]);
         let existing = git(&path, &["pack-refs", "--all"]);
@@ -116,7 +121,7 @@ impl Remotes {
     }
 
     /// Installs a `pre-receive` hook in a remote, as GitHub's own receive hooks would act.
-    pub(crate) fn install_pre_receive(&self, repository: &str, script: &str) {
+    pub fn install_pre_receive(&self, repository: &str, script: &str) {
         let hook = self.path(repository).join("hooks").join("pre-receive");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         std::fs::write(&hook, script).unwrap();
@@ -136,12 +141,13 @@ fn make_executable(path: &Path) {
 }
 
 impl Work {
-    pub(crate) fn git(&self, args: &[&str]) -> String {
+    /// Runs `git` in the working copy and returns its trimmed output.
+    pub fn git(&self, args: &[&str]) -> String {
         git(&self.dir, args)
     }
 
     /// Writes a file and stages it.
-    pub(crate) fn write(&self, file: &str, content: &str) {
+    pub fn write(&self, file: &str, content: &str) {
         let path = self.dir.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
@@ -149,25 +155,25 @@ impl Work {
     }
 
     /// Commits what is staged, returning the new commit's ID.
-    pub(crate) fn commit_staged(&self, message: &str) -> String {
+    pub fn commit_staged(&self, message: &str) -> String {
         self.git(&["commit", "--quiet", "--message", message]);
         self.git(&["rev-parse", "HEAD"])
     }
 
     /// Commits a file, returning the new commit's ID.
-    pub(crate) fn commit(&self, file: &str, content: &str) -> String {
+    pub fn commit(&self, file: &str, content: &str) -> String {
         self.write(file, content);
         self.commit_staged(&format!("feat: change {file}"))
     }
 
     /// Starts a branch at `start`.
-    pub(crate) fn branch_from(&self, branch: &str, start: &str) {
+    pub fn branch_from(&self, branch: &str, start: &str) {
         self.git(&["checkout", "--quiet", "-B", branch, start]);
     }
 
     /// A bundle of `range`, which names the branch and what the remote already has, such as
     /// `main..feat/x`, ready to push the branch's tip.
-    pub(crate) fn prepare(&self, range: &str, branch: &str) -> Prepared {
+    pub fn prepare(&self, range: &str, branch: &str) -> Prepared {
         let file = self.dir.join("push.bundle");
         self.git(&[
             "bundle",
@@ -182,7 +188,7 @@ impl Work {
     }
 
     /// Adds a root commit that shares no history with the repository.
-    pub(crate) fn orphan_commit(&self, branch: &str) -> String {
+    pub fn orphan_commit(&self, branch: &str) -> String {
         self.git(&["checkout", "--quiet", "--orphan", branch]);
         self.git(&["rm", "--quiet", "--force", "-r", "--ignore-unmatch", "."]);
         self.commit("unrelated.txt", "alone\n")
@@ -190,7 +196,7 @@ impl Work {
 
     /// Writes a commit object that git's strict checks reject, though git can still walk it: its
     /// author line has no timezone.
-    pub(crate) fn malformed_commit(&self, parent: &str) -> String {
+    pub fn malformed_commit(&self, parent: &str) -> String {
         let tree = self.git(&["rev-parse", &format!("{parent}^{{tree}}")]);
         let identity = "kaito <kaito@example.com> 1700000000";
         let body = format!(
@@ -203,7 +209,7 @@ impl Work {
     }
 
     /// Pushes a local branch to the remote directly, as someone other than the Gateway would.
-    pub(crate) fn push_directly(&self, branch: &str) {
+    pub fn push_directly(&self, branch: &str) {
         let refspec = format!("+{branch}:refs/heads/{branch}");
         self.git(&["push", "--quiet", "origin", &refspec]);
     }

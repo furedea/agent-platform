@@ -20,7 +20,7 @@ type SideEffect = Arc<dyn Fn() + Send + Sync>;
 
 /// A route a test stubs: an HTTP method and the path, without the query.
 #[derive(Debug, Clone)]
-pub(crate) struct Route {
+pub struct Route {
     method: &'static str,
     path: String,
     accept: Option<String>,
@@ -29,7 +29,11 @@ pub(crate) struct Route {
 
 /// What the fake answers to a route.
 #[derive(Clone)]
-pub(crate) struct Answer {
+#[expect(
+    missing_debug_implementations,
+    reason = "a side effect is a closure, which has no Debug"
+)]
+pub struct Answer {
     status: u16,
     body: String,
     location: Option<String>,
@@ -38,13 +42,19 @@ pub(crate) struct Answer {
 
 /// A call the fake received.
 #[derive(Debug, Clone)]
-pub(crate) struct Call {
-    pub(crate) method: String,
-    pub(crate) path: String,
-    pub(crate) query: String,
-    pub(crate) authorization: Option<String>,
-    pub(crate) accept: String,
-    pub(crate) body: Value,
+pub struct Call {
+    /// The HTTP method.
+    pub method: String,
+    /// The path, without the query.
+    pub path: String,
+    /// The query, without the `?`.
+    pub query: String,
+    /// The `Authorization` header.
+    pub authorization: Option<String>,
+    /// The `Accept` header, empty when absent.
+    pub accept: String,
+    /// The body as JSON, `null` when it is not JSON.
+    pub body: Value,
 }
 
 struct Stub {
@@ -62,36 +72,44 @@ struct State {
 /// The server. Dropping it does not stop it; each test starts its own on a free port. A clone
 /// stubs and records for the same server.
 #[derive(Clone)]
-pub(crate) struct FakeGithub {
+#[expect(
+    missing_debug_implementations,
+    reason = "its stubs hold closures, which have no Debug"
+)]
+pub struct FakeGithub {
     address: SocketAddr,
     state: Arc<Mutex<State>>,
 }
 
 impl Route {
-    pub(crate) fn get(path: &str) -> Self {
+    /// A `GET` of `path`.
+    pub fn get(path: &str) -> Self {
         Self::new("GET", path)
     }
 
-    pub(crate) fn post(path: &str) -> Self {
+    /// A `POST` to `path`.
+    pub fn post(path: &str) -> Self {
         Self::new("POST", path)
     }
 
-    pub(crate) fn patch(path: &str) -> Self {
+    /// A `PATCH` of `path`.
+    pub fn patch(path: &str) -> Self {
         Self::new("PATCH", path)
     }
 
-    pub(crate) fn delete(path: &str) -> Self {
+    /// A `DELETE` of `path`.
+    pub fn delete(path: &str) -> Self {
         Self::new("DELETE", path)
     }
 
     /// Matches only calls whose query has the parameter `name` set to `value`.
-    pub(crate) fn with_param(mut self, name: &str, value: &str) -> Self {
+    pub fn with_param(mut self, name: &str, value: &str) -> Self {
         self.params.push((name.to_owned(), value.to_owned()));
         self
     }
 
     /// Matches only calls whose `Accept` header contains `media`.
-    pub(crate) fn accepting(mut self, media: &str) -> Self {
+    pub fn accepting(mut self, media: &str) -> Self {
         self.accept = Some(media.to_owned());
         self
     }
@@ -120,12 +138,12 @@ impl Route {
 
 impl Answer {
     /// 200 with a JSON body.
-    pub(crate) fn ok(body: &Value) -> Self {
+    pub fn ok(body: &Value) -> Self {
         Self::status(200, body)
     }
 
     /// The given status with a JSON body.
-    pub(crate) fn status(status: u16, body: &Value) -> Self {
+    pub fn status(status: u16, body: &Value) -> Self {
         Self {
             status,
             body: body.to_string(),
@@ -135,7 +153,7 @@ impl Answer {
     }
 
     /// 200 with a plain text body.
-    pub(crate) fn text(body: &str) -> Self {
+    pub fn text(body: &str) -> Self {
         Self {
             status: 200,
             body: body.to_owned(),
@@ -145,7 +163,7 @@ impl Answer {
     }
 
     /// A 301 that sends the client to `location`, as GitHub does for a renamed repository.
-    pub(crate) fn moved_to(location: &str) -> Self {
+    pub fn moved_to(location: &str) -> Self {
         Self {
             status: 301,
             body: String::new(),
@@ -155,7 +173,7 @@ impl Answer {
     }
 
     /// Runs `effect` when the call arrives, before the answer is sent.
-    pub(crate) fn then(mut self, effect: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn then(mut self, effect: impl Fn() + Send + Sync + 'static) -> Self {
         self.effect = Some(Arc::new(effect));
         self
     }
@@ -181,7 +199,8 @@ impl Call {
 }
 
 impl FakeGithub {
-    pub(crate) async fn start() -> Self {
+    /// Starts a server on a free local port, on the current Tokio runtime.
+    pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let state = Arc::new(Mutex::new(State::default()));
@@ -190,41 +209,41 @@ impl FakeGithub {
     }
 
     /// The base URL of the fake API.
-    pub(crate) fn url(&self) -> String {
+    pub fn url(&self) -> String {
         format!("http://{}", self.address)
     }
 
     /// Answers `route` with `answer`; a later stub of the same route replaces an earlier one.
-    pub(crate) fn on(&self, route: Route, answer: Answer) {
+    pub fn on(&self, route: Route, answer: Answer) {
         lock(&self.state).stubs.push(Stub { route, answer });
     }
 
     /// Answers a GraphQL call whose query contains `marker` with `response`.
-    pub(crate) fn on_graphql(&self, marker: &str, response: &Value) {
+    pub fn on_graphql(&self, marker: &str, response: &Value) {
         self.on_graphql_pages(marker, std::slice::from_ref(response));
     }
 
     /// Answers the first GraphQL call whose query contains `marker` with the first response, the
     /// second with the second, and so on; later calls get the last response.
-    pub(crate) fn on_graphql_pages(&self, marker: &str, responses: &[Value]) {
+    pub fn on_graphql_pages(&self, marker: &str, responses: &[Value]) {
         lock(&self.state)
             .graphql
             .push((marker.to_owned(), responses.to_vec()));
     }
 
     /// Every call received so far, oldest first.
-    pub(crate) fn calls(&self) -> Vec<Call> {
+    pub fn calls(&self) -> Vec<Call> {
         lock(&self.state).calls.clone()
     }
 
     /// The calls to `route`.
-    pub(crate) fn calls_to(&self, route: &Route) -> Vec<Call> {
+    pub fn calls_to(&self, route: &Route) -> Vec<Call> {
         let matches = |call: &Call| route.matches(call);
         self.calls().into_iter().filter(matches).collect()
     }
 
     /// The GraphQL calls whose query contains `marker`.
-    pub(crate) fn graphql_calls(&self, marker: &str) -> Vec<Call> {
+    pub fn graphql_calls(&self, marker: &str) -> Vec<Call> {
         let matches = |call: &Call| is_graphql(call) && query_of(call).contains(marker);
         self.calls().into_iter().filter(matches).collect()
     }
