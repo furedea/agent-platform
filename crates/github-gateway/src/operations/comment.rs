@@ -1,6 +1,8 @@
 //! `pr.comment`, `issue.comment`, and `comment.edit`.
 
-use github_gateway_protocol::{CommentEditParams, CommentRef, NumberedComment};
+use github_gateway_protocol::{
+    CommentEditParams, CommentRef, ErrorCause, ErrorCode, NumberedComment,
+};
 use serde_json::{Value, json};
 
 use super::{Operations, from_github, number_at, refuse_secret, require_app_author, text_at};
@@ -25,8 +27,7 @@ pub(super) async fn comment_on(ops: &Operations, params: &NumberedComment) -> Ou
 
 pub(super) async fn edit(ops: &Operations, params: &CommentEditParams) -> Outcome<CommentRef> {
     let id = params.comment_id.get();
-    let path = repo_path(&params.repository, &format!("/issues/comments/{id}"));
-    let comment = ops.github.get(&path).await?;
+    let (path, comment) = find_comment(ops, params).await?;
     let author = comment.pointer("/user/login").and_then(Value::as_str);
     require_app_author(&ops.app, &format!("comment {id}"), author)?;
     refuse_secret("body", params.body.as_str())?;
@@ -35,6 +36,22 @@ pub(super) async fn edit(ops: &Operations, params: &CommentEditParams) -> Outcom
         .patch(&path, &json!({ "body": params.body.as_str() }))
         .await?;
     comment_ref(&edited)
+}
+
+/// The comment, and the path it is read and changed at: a comment on the conversation of an Issue
+/// or pull request, or else a review comment on a line of a pull request, which is what
+/// `review_thread.reply` writes. Their IDs are separate, so the first that exists is meant.
+async fn find_comment(ops: &Operations, params: &CommentEditParams) -> Outcome<(String, Value)> {
+    let id = params.comment_id.get();
+    let issue_path = repo_path(&params.repository, &format!("/issues/comments/{id}"));
+    match ops.github.get(&issue_path).await {
+        Err(refusal) if refusal.cause() == ErrorCause::Gateway(ErrorCode::NotFound) => {
+            let review_path = repo_path(&params.repository, &format!("/pulls/comments/{id}"));
+            let comment = ops.github.get(&review_path).await?;
+            Ok((review_path, comment))
+        }
+        other => other.map(|comment| (issue_path, comment)),
+    }
 }
 
 /// A comment as the protocol names it.
