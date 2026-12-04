@@ -78,7 +78,7 @@ them in the repository it runs in:
     `refs/remotes/<remote>/<branch>`, replacing what was there.
 
 In the agent's repository, gh-gw runs only `rev-parse`, `for-each-ref`, `bundle create`,
-`update-ref`, and `fetch` from the bundle file, with hooks and `core.fsmonitor` turned off, so its
+`update-ref`, and `fetch` from the bundle file (never recursing into submodules), with hooks and `core.fsmonitor` turned off, so its
 own bookkeeping runs no program the repository configures.
 
 ## Library

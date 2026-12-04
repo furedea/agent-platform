@@ -113,10 +113,17 @@ impl Worktree {
         used
     }
 
-    /// Fetches `refspecs` from the bundle file at `bundle`, without tags or `FETCH_HEAD`.
+    /// Fetches `refspecs` from the bundle file at `bundle`, without tags, `FETCH_HEAD`, or
+    /// submodules, so nothing but the bundle is read.
     fn fetch(&self, bundle: &Path, refspecs: &[String]) -> Result<(), GitError> {
         let bundle = bundle.to_string_lossy();
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];
+        let mut args = vec![
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+        ];
         args.push(&bundle);
         args.extend(refspecs.iter().map(String::as_str));
         self.git(&args).map(|_| ())

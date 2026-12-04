@@ -93,3 +93,36 @@ async fn a_branch_that_does_not_exist_is_refused_as_not_found() {
     assert_eq!(run.code, 1, "{run:?}");
     assert!(run.stderr.contains("not_found"), "{run:?}");
 }
+
+#[tokio::test]
+async fn a_fetch_imports_only_the_bundle_and_never_fetches_submodules() {
+    let (harness, _work) = with_repository().await;
+    let fresh = empty_repository(&harness);
+    let library = harness.dir.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    git(&library, &["init", "--quiet"]);
+    git(
+        &library,
+        &["commit", "--quiet", "--allow-empty", "-m", "library"],
+    );
+    let source = library.to_string_lossy();
+    let add = [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+    ];
+    git(&fresh, &[&add[..], &[source.as_ref(), "library"]].concat());
+    git(
+        &fresh.join("library"),
+        &["remote", "set-url", "origin", "/nonexistent/library.git"],
+    );
+    git(&fresh, &["config", "fetch.recurseSubmodules", "true"]);
+
+    let run = harness
+        .gh_gw(&fresh, &["repo", "fetch", "--repo", REPO])
+        .await;
+
+    assert!(run.is_success(), "{run:?}");
+}
