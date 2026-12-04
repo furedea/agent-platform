@@ -69,6 +69,11 @@ unknown op or field is `invalid_request`.
   merge) must be by `app_login` and end at the tip. Anything else, an unavailable activity record
   included, refuses the request. The ledger is updated in memory before it is written, so a failed
   write loses an entry only at a restart, and the activity record then recovers it.
+- **Pull requests.** `pr.create` opens a pull request only from a head branch the App pushed last,
+  by the same check, and refuses one whose created head commit is not the commit it checked.
+  `pr.edit` and the review-thread operations act only on pull requests the App opened, and
+  `comment.edit` only on comments it wrote. A logged-in bot is matched by its REST login
+  (`<slug>[bot]`); a user whose login is the slug is not the App.
 - **Secrets.** Titles, bodies, and replies are scanned, and so is every commit message and file
   that a push adds beyond what the remote already holds. A push that adds a file larger than
   32 MiB, or more than 256 MiB in total, is refused with `payload_too_large`, because a small
