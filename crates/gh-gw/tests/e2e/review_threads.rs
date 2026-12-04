@@ -25,26 +25,24 @@ fn stub_thread(harness: &Harness) {
     );
 }
 
+/// The arguments that name thread `PRRT_1` on pull request 7.
+const THREAD: [&str; 6] = ["--repo", REPO, "--number", "7", "--thread-id", "PRRT_1"];
+
 #[tokio::test]
-async fn a_review_thread_is_answered_then_resolved() {
+async fn a_review_thread_is_answered_and_the_reply_url_printed() {
     let harness = Harness::start().await;
     stub_thread(&harness);
-    let thread = ["--repo", REPO, "--number", "7", "--thread-id", "PRRT_1"];
-    let reply_args = [
+    let args = [
         &["review-thread", "reply"][..],
-        &thread,
+        &THREAD,
         &["--body", "Fixed"],
     ]
     .concat();
-    let resolve_args = [&["review-thread", "resolve"][..], &thread].concat();
 
-    let reply = harness.gh_gw(harness.dir.path(), &reply_args).await;
-    let resolve = harness.gh_gw(harness.dir.path(), &resolve_args).await;
+    let reply = harness.gh_gw(harness.dir.path(), &args).await;
 
     assert!(reply.is_success(), "{reply:?}");
     assert_eq!(reply.stdout.trim(), "https://x/c555");
-    assert!(resolve.is_success(), "{resolve:?}");
-    assert!(resolve.stdout.contains("PRRT_1"), "{resolve:?}");
     let sent = &harness
         .github
         .graphql_calls("addPullRequestReviewThreadReply")[0]
@@ -53,6 +51,18 @@ async fn a_review_thread_is_answered_then_resolved() {
         sent["variables"],
         json!({ "id": "PRRT_1", "body": "Fixed" })
     );
+}
+
+#[tokio::test]
+async fn a_review_thread_is_resolved() {
+    let harness = Harness::start().await;
+    stub_thread(&harness);
+    let args = [&["review-thread", "resolve"][..], &THREAD].concat();
+
+    let resolve = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(resolve.is_success(), "{resolve:?}");
+    assert!(resolve.stdout.contains("PRRT_1"), "{resolve:?}");
     assert_eq!(harness.github.graphql_calls("resolveReviewThread").len(), 1);
 }
 

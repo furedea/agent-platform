@@ -56,7 +56,7 @@ pub(crate) struct Sources<'a> {
 /// Builds the request for `command`, reading bodies and making a push's bundle.
 pub(crate) fn outgoing(command: Command, sources: &mut Sources<'_>) -> Result<Outgoing, Failure> {
     match command {
-        Command::Git(GitCommand::Push(args)) => git_push(args, sources.worktree),
+        Command::Git(GitCommand::Push(args)) => push_request(args, sources.worktree),
         Command::Repo(RepoCommand::Fetch(args)) => repo_fetch(args),
         Command::Pr(command) => without_follow_up(pull_request(command, sources)),
         Command::Issue(command) => without_follow_up(issue(command, sources)),
@@ -83,7 +83,8 @@ fn comment_edit(args: CommentEditArgs, sources: &mut Sources<'_>) -> Result<Requ
     }))
 }
 
-fn git_push(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure> {
+/// The `git.push` request for the local branch: its tip, its lease, and its bundle.
+fn push_request(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure> {
     let new_oid = worktree.branch_tip(&args.branch).map_err(|error| {
         Failure::local(format!(
             "cannot find the local branch {}: {error}",
@@ -96,14 +97,7 @@ fn git_push(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure>
         Some(LeaseArg::At(oid)) => PushLease::At { oid },
         None => tracked_lease(remote, &args.branch)?,
     };
-    let bundle = remote.bundle_for_push(&args.branch).map_err(|error| {
-        Failure::local(format!(
-            "cannot bundle the branch {}: {error}",
-            args.branch.as_str()
-        ))
-    })?;
-    let bundle = Bundle::try_from(STANDARD.encode(bundle))
-        .map_err(|error| Failure::local(format!("cannot encode the bundle: {error}")))?;
+    let bundle = push_bundle(remote, &args.branch)?;
     Ok(Outgoing {
         request: Request::GitPush(GitPushParams {
             repository: args.repository.repository,
@@ -115,6 +109,19 @@ fn git_push(args: GitPushArgs, worktree: &Worktree) -> Result<Outgoing, Failure>
         follow_up: FollowUp::RecordPush {
             remote: args.remote,
         },
+    })
+}
+
+/// The bundle of `branch` that a push sends, in base64.
+fn push_bundle(remote: Remote<'_>, branch: &AgentBranchName) -> Result<Bundle, Failure> {
+    let name = branch.as_str();
+    let bytes = remote
+        .bundle_for_push(branch)
+        .map_err(|error| Failure::local(format!("cannot bundle the branch {name}: {error}")))?;
+    Bundle::try_from(STANDARD.encode(bytes)).map_err(|error| {
+        Failure::local(format!(
+            "cannot encode the bundle of the branch {name} as base64: {error}"
+        ))
     })
 }
 
@@ -312,16 +319,23 @@ fn required_body(body: BodyArg, sources: &mut Sources<'_>) -> Result<Body, Failu
 
 /// The body given by `--body` or read from `--body-file`, if either was given.
 fn optional_body(body: BodyArg, sources: &mut Sources<'_>) -> Result<Option<Body>, Failure> {
-    let text = match (body.body, body.body_file) {
-        (Some(text), _) => text,
-        (None, Some(path)) => read_body_file(&path, sources)?,
-        (None, None) => return Ok(None),
+    let Some(text) = body_text(body, sources)? else {
+        return Ok(None);
     };
     Body::try_from(text).map(Some).map_err(|error| {
         Failure::usage(format!(
-            "the body given by --body or --body-file is invalid: {error}"
+            "the body given by --body or --body-file is not a valid body: {error}"
         ))
     })
+}
+
+/// The text of `--body`, or the contents of `--body-file`.
+fn body_text(body: BodyArg, sources: &mut Sources<'_>) -> Result<Option<String>, Failure> {
+    match (body.body, body.body_file) {
+        (Some(text), _) => Ok(Some(text)),
+        (None, Some(path)) => read_body_file(&path, sources).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 fn read_body_file(path: &Path, sources: &mut Sources<'_>) -> Result<String, Failure> {

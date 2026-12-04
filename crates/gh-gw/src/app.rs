@@ -2,16 +2,18 @@
 
 use std::ffi::OsString;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Parser;
-use github_gateway_protocol::{BranchName, RepoFetchResult, Response};
+use github_gateway_protocol::{
+    BranchName, ErrorResponse, GitPushResult, RepoFetchResult, Request, Response,
+};
 
 use crate::cli::Cli;
 use crate::failure::Failure;
-use crate::git::{GitError, Worktree};
+use crate::git::Worktree;
 use crate::render;
 use crate::reply::{Reply, parse_reply};
 use crate::request::{FollowUp, Sources, outgoing};
@@ -107,24 +109,9 @@ fn carry_out(
         stdin: &mut *environment.stdin,
     };
     let outgoing = outgoing(cli.command, &mut sources)?;
-    let request = serde_json::to_vec(&outgoing.request)
-        .map_err(|error| Failure::local(format!("cannot encode the request: {error}")))?;
-    let answer = transport.exchange(&socket, &request).map_err(|error| {
-        Failure::local(format!(
-            "cannot exchange the request with the GitHub Gateway at {}: {error}",
-            socket.display()
-        ))
-    })?;
+    let answer = send(transport, &socket, &outgoing.request)?;
     match parse_reply(&answer)? {
-        Reply::Refused(error) => Ok(Report {
-            status: Status::Refused,
-            stdout: if cli.json {
-                format!("{}\n", String::from_utf8_lossy(&answer))
-            } else {
-                String::new()
-            },
-            stderr: render::refusal(&error),
-        }),
+        Reply::Refused(error) => Ok(refused(&error, &answer, cli.json)),
         Reply::Done(response) => {
             follow_up(&worktree, &outgoing.follow_up, &response)?;
             Ok(Report {
@@ -136,6 +123,33 @@ fn carry_out(
     }
 }
 
+/// Sends `request` to the Gateway at `socket` and returns its answer line.
+fn send(transport: &dyn Transport, socket: &Path, request: &Request) -> Result<Vec<u8>, Failure> {
+    let line = serde_json::to_vec(request)
+        .map_err(|error| Failure::local(format!("cannot encode the request as JSON: {error}")))?;
+    transport.exchange(socket, &line).map_err(|error| {
+        Failure::local(format!(
+            "cannot exchange the request with the GitHub Gateway at {}: {error}",
+            socket.display()
+        ))
+    })
+}
+
+/// The report of a refusal: its message on standard error, and with `json` the error response
+/// as received on standard output.
+fn refused(error: &ErrorResponse, answer: &[u8], json: bool) -> Report {
+    let stdout = if json {
+        format!("{}\n", String::from_utf8_lossy(answer))
+    } else {
+        String::new()
+    };
+    Report {
+        status: Status::Refused,
+        stdout,
+        stderr: render::refusal(error),
+    }
+}
+
 /// Completes a request locally once the Gateway has carried it out.
 fn follow_up(
     worktree: &Worktree,
@@ -143,10 +157,9 @@ fn follow_up(
     response: &Response,
 ) -> Result<(), Failure> {
     match (follow_up, response) {
-        (FollowUp::RecordPush { remote }, Response::GitPush(result)) => worktree
-            .remote(remote)
-            .set_tip(result.branch.as_str(), &result.new_oid)
-            .map_err(|error| unrecorded_push(&error)),
+        (FollowUp::RecordPush { remote }, Response::GitPush(result)) => {
+            record_push(worktree, result, remote)
+        }
         (FollowUp::ImportFetch { remote }, Response::RepoFetch(result)) => {
             import_fetch(worktree, result, remote)
         }
@@ -156,14 +169,27 @@ fn follow_up(
     }
 }
 
+/// Points the remote-tracking ref of the pushed branch at the pushed commit.
+fn record_push(worktree: &Worktree, result: &GitPushResult, remote: &str) -> Result<(), Failure> {
+    let branch = result.branch.as_str();
+    worktree
+        .remote(remote)
+        .set_tip(branch, &result.new_oid)
+        .map_err(|error| {
+            Failure::local(format!(
+                "the push succeeded, but the remote-tracking ref of {branch} on {remote} was not \
+                 updated: {error}"
+            ))
+        })
+}
+
+/// Fetches the branches of a `repo.fetch` result into the remote-tracking refs of `remote`.
 fn import_fetch(
     worktree: &Worktree,
     result: &RepoFetchResult,
     remote: &str,
 ) -> Result<(), Failure> {
-    let bundle = STANDARD
-        .decode(result.bundle.as_base64())
-        .map_err(|error| Failure::local(format!("the fetched bundle is not base64: {error}")))?;
+    let bundle = decoded_bundle(result)?;
     let branches: Vec<&BranchName> = result
         .refs
         .as_slice()
@@ -180,15 +206,18 @@ fn import_fetch(
         })
 }
 
+/// The bytes of the bundle a `repo.fetch` result carries in base64.
+fn decoded_bundle(result: &RepoFetchResult) -> Result<Vec<u8>, Failure> {
+    STANDARD.decode(result.bundle.as_base64()).map_err(|error| {
+        Failure::local(format!(
+            "cannot decode the bundle of the repo.fetch result from base64: {error}"
+        ))
+    })
+}
+
 fn unexpected_result(op: &str) -> Failure {
     Failure::local(format!(
         "the Gateway answered the {op} request with the result of another operation"
-    ))
-}
-
-fn unrecorded_push(error: &GitError) -> Failure {
-    Failure::local(format!(
-        "the push succeeded, but the remote-tracking ref was not updated: {error}"
     ))
 }
 
