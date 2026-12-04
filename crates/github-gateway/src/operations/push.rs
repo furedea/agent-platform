@@ -76,11 +76,11 @@ async fn push_checked_history(
     plan: &PlannedPush<'_>,
 ) -> Outcome<()> {
     let fast_forward = verify_new_history(mirror, plan).await?;
-    refuse_default_branch(ops, plan.params).await?;
-    require_branch_still_the_apps(ops, plan).await?;
     let rules = branch_rules(ops, plan.params).await?;
     refuse_unless_updatable(&rules, plan.remote_tip.is_none())?;
     refuse_non_fast_forward(&rules, fast_forward)?;
+    refuse_default_branch(ops, plan.params).await?;
+    require_branch_still_the_apps(ops, plan).await?;
     let update = BranchUpdate {
         branch: plan.params.branch.as_str(),
         expected: plan.remote_tip.as_ref(),
