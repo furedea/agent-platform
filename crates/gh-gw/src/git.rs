@@ -85,8 +85,9 @@ impl Worktree {
     /// A bundle of the local branch without the commits that `known` reaches.
     fn bundle(&self, branch: &AgentBranchName, known: &str) -> Result<Vec<u8>, GitError> {
         let reference = format!("refs/heads/{}", branch.as_str());
+        let excluded = excluded_from_push(self, &reference, known)?;
         let mut args = vec!["bundle", "create", "--quiet", "-", reference.as_str()];
-        let excluded: Vec<&str> = known.lines().collect();
+        let excluded: Vec<&str> = excluded.lines().collect();
         args.extend((!excluded.is_empty()).then_some("--not"));
         args.extend(excluded);
         let output = self.run(&args)?;
@@ -202,6 +203,24 @@ impl Remote<'_> {
     /// The remote-tracking ref of `branch`, such as `refs/remotes/origin/feat/x`.
     fn tracking_ref(&self, branch: &str) -> String {
         format!("refs/remotes/{}/{branch}", self.name)
+    }
+}
+
+/// The commits a push bundle of `reference` leaves out: those `known` reaches, or, when that is
+/// every commit of the branch (a new branch at a commit GitHub has, or a push repeated), the
+/// tip's parents, so the bundle still carries the tip the Gateway must find.
+fn excluded_from_push(
+    worktree: &Worktree,
+    reference: &str,
+    known: &str,
+) -> Result<String, GitError> {
+    let mut args = vec!["rev-list", "--max-count=1", reference];
+    args.extend((!known.trim().is_empty()).then_some("--not"));
+    args.extend(known.lines());
+    if worktree.git(&args)?.trim().is_empty() {
+        worktree.git(&["rev-parse", &format!("{reference}^@")])
+    } else {
+        Ok(known.to_owned())
     }
 }
 

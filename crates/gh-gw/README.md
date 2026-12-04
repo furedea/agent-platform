@@ -68,8 +68,9 @@ The Gateway never reads the agent's worktree; it receives bundle bytes. gh-gw ma
 them in the repository it runs in:
 
 - `git push` bundles the local branch `refs/heads/<branch>` without the commits that the
-    remote-tracking refs of `--remote` reach, which the Gateway's mirror of GitHub already holds, and
-    sends the branch's tip as `new_oid`. The lease is `--lease` when given (`absent`, or a full
+    remote-tracking refs of `--remote` reach, which the Gateway's mirror of GitHub already holds
+    (when they reach the tip itself, as for a new branch at a commit GitHub has or a repeated push,
+    it leaves out only the tip's parents), and sends the branch's tip as `new_oid`. The lease is `--lease` when given (`absent`, or a full
     object ID), else the remote-tracking ref of the branch, else `absent`. After a successful push it
     points the remote-tracking ref at the pushed commit, as `git push` does, so the next push leases
     on it.

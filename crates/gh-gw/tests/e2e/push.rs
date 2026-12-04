@@ -97,3 +97,29 @@ async fn a_branch_that_does_not_exist_locally_fails_before_anything_is_sent() {
     assert!(run.stderr.contains(BRANCH), "{run:?}");
     assert!(harness.audit().is_empty());
 }
+
+#[tokio::test]
+async fn a_new_branch_at_a_commit_github_already_has_is_pushed() {
+    let (harness, work) = with_repository().await;
+    work.branch_from(BRANCH, "main");
+    let main = work.git(&["rev-parse", "main"]);
+
+    let run = harness.gh_gw(work.dir(), &PUSH).await;
+
+    assert!(run.is_success(), "{run:?}");
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(main));
+}
+
+#[tokio::test]
+async fn repeating_a_push_that_succeeded_succeeds_again() {
+    let (harness, work) = with_repository().await;
+    work.branch_from(BRANCH, "main");
+    let tip = work.commit("a.txt", "one\n");
+    let first = harness.gh_gw(work.dir(), &PUSH).await;
+
+    let again = harness.gh_gw(work.dir(), &PUSH).await;
+
+    assert!(first.is_success(), "{first:?}");
+    assert!(again.is_success(), "{again:?}");
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
+}
