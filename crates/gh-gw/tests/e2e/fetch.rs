@@ -127,14 +127,20 @@ async fn a_fetch_imports_only_the_bundle_and_never_fetches_submodules() {
     assert!(run.is_success(), "{run:?}");
 }
 
+/// Makes git rewrite every URL under the repository's git directory, where the fetched bundle is
+/// stored, to a remote that does not exist.
+fn rewrite_urls_under_the_git_dir(repository: &std::path::Path) {
+    let git_dir = git(repository, &["rev-parse", "--absolute-git-dir"]);
+    let rewrite = "url./nonexistent/rewritten/.insteadOf";
+    git(repository, &["config", rewrite, &git_dir]);
+}
+
 #[tokio::test]
 async fn a_fetch_imports_the_bundle_whatever_url_rewrites_the_repository_configures() {
     let (harness, _work) = with_repository().await;
     let main = harness.remotes.tip(REPO, "main").unwrap();
     let fresh = empty_repository(&harness);
-    let git_dir = git(&fresh, &["rev-parse", "--absolute-git-dir"]);
-    let rewrite = "url./nonexistent/rewritten/.insteadOf";
-    git(&fresh, &["config", rewrite, &git_dir]);
+    rewrite_urls_under_the_git_dir(&fresh);
 
     let run = harness
         .gh_gw(&fresh, &["repo", "fetch", "--repo", REPO])
