@@ -73,7 +73,10 @@ them in the repository it runs in:
     it leaves out only the tip's parents), and sends the branch's tip as `new_oid`. The lease is `--lease` when given (`absent`, or a full
     object ID), else the remote-tracking ref of the branch, else `absent`. After a successful push it
     points the remote-tracking ref at the pushed commit, as `git push` does, so the next push leases
-    on it.
+    on it. Remote-tracking refs can be stale: a branch they reach may have been deleted or
+    force-pushed since, so the Gateway's mirror lacks its commits and refuses the bundle with
+    `bundle_invalid`. gh-gw then sends the push once more with a bundle of the branch's whole
+    history; nothing was pushed in between, and the lease is the same.
 - `repo fetch` decodes the returned bundle, adds its objects with `git bundle unbundle`, and points
     `refs/remotes/<remote>/<branch>` at each returned tip, replacing what was there. Unlike
     `git fetch`, `bundle unbundle` resolves no URL and contacts no remote, so no `url.*.insteadOf`,

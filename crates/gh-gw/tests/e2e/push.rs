@@ -173,3 +173,20 @@ async fn a_push_from_a_partial_clone_never_fetches_missing_objects() {
     assert!(!sentinel.exists(), "a lazy fetch ran: {run:?}");
     assert_eq!(run.code, 3, "{run:?}");
 }
+
+#[tokio::test]
+async fn a_push_over_a_stale_remote_tracking_ref_still_reaches_github() {
+    let (harness, work) = with_repository().await;
+    work.branch_from("feat/base", "main");
+    work.commit("base.txt", "base\n");
+    work.push_directly("feat/base");
+    let remote = harness.remotes.path(REPO);
+    git(&remote, &["update-ref", "-d", "refs/heads/feat/base"]);
+    work.branch_from(BRANCH, "feat/base");
+    let tip = work.commit("a.txt", "one\n");
+
+    let run = harness.gh_gw(work.dir(), &PUSH).await;
+
+    assert!(run.is_success(), "{run:?}");
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(tip));
+}

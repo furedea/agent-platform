@@ -118,6 +118,33 @@ fn push_bundle(remote: Remote<'_>, branch: &AgentBranchName) -> Result<Bundle, F
     let bytes = remote
         .bundle_for_push(branch)
         .map_err(|error| Failure::local(format!("cannot bundle the branch {name}: {error}")))?;
+    encoded_bundle(&bytes, name)
+}
+
+/// Replaces the bundle of a `git.push` request with one holding the branch's whole history,
+/// for a Gateway whose mirror lacks commits the remote-tracking refs reach, such as those of a
+/// branch deleted or force-pushed since. Other requests are left as they are.
+pub(crate) fn use_self_contained_bundle(
+    request: &mut Request,
+    worktree: &Worktree,
+) -> Result<(), Failure> {
+    let Request::GitPush(params) = request else {
+        return Ok(());
+    };
+    let name = params.branch.as_str();
+    let bytes = worktree
+        .self_contained_bundle(&params.branch)
+        .map_err(|error| {
+            Failure::local(format!(
+                "cannot bundle the whole history of the branch {name}: {error}"
+            ))
+        })?;
+    params.bundle = encoded_bundle(&bytes, name)?;
+    Ok(())
+}
+
+/// The bundle bytes of the branch `name`, in base64.
+fn encoded_bundle(bytes: &[u8], name: &str) -> Result<Bundle, Failure> {
     Bundle::try_from(STANDARD.encode(bytes)).map_err(|error| {
         Failure::local(format!(
             "cannot encode the bundle of the branch {name} as base64: {error}"

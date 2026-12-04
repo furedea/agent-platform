@@ -95,6 +95,15 @@ impl Worktree {
         self.checked(&args, output).map(|output| output.stdout)
     }
 
+    /// A bundle of the local branch with its whole history, which needs nothing the Gateway's
+    /// mirror may lack.
+    pub(crate) fn self_contained_bundle(
+        &self,
+        branch: &AgentBranchName,
+    ) -> Result<Vec<u8>, GitError> {
+        self.bundle(branch, "")
+    }
+
     /// Stores `bundle` in the repository's git directory for the time `use_file` takes.
     fn with_bundle_file<T>(
         &self,

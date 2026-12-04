@@ -7,14 +7,16 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Parser;
-use github_gateway_protocol::{ErrorResponse, GitPushResult, RepoFetchResult, Request, Response};
+use github_gateway_protocol::{
+    ErrorCause, ErrorCode, ErrorResponse, GitPushResult, RepoFetchResult, Request, Response,
+};
 
 use crate::cli::Cli;
 use crate::failure::Failure;
 use crate::git::Worktree;
 use crate::render;
 use crate::reply::{Reply, parse_reply};
-use crate::request::{FollowUp, Sources, outgoing};
+use crate::request::{FollowUp, Sources, outgoing, use_self_contained_bundle};
 use crate::transport::{Transport, socket_path};
 
 /// What an invocation may read besides its arguments.
@@ -106,8 +108,12 @@ fn carry_out(
         working_dir: &environment.working_dir,
         stdin: &mut *environment.stdin,
     };
-    let outgoing = outgoing(cli.command, &mut sources)?;
-    let answer = send(transport, &socket, &outgoing.request)?;
+    let mut outgoing = outgoing(cli.command, &mut sources)?;
+    let gateway = Endpoint {
+        transport,
+        socket: &socket,
+    };
+    let answer = exchange(gateway, &mut outgoing.request, &worktree)?;
     match parse_reply(&answer)? {
         Reply::Refused(error) => Ok(refused(&error, &answer, cli.json)),
         Reply::Done(response) => {
@@ -121,16 +127,53 @@ fn carry_out(
     }
 }
 
-/// Sends `request` to the Gateway at `socket` and returns its answer line.
-fn send(transport: &dyn Transport, socket: &Path, request: &Request) -> Result<Vec<u8>, Failure> {
+/// Sends `request` to the Gateway and returns its answer. A push the Gateway refuses because
+/// its mirror lacks a prerequisite commit of the bundle is sent once more with a bundle of the
+/// branch's whole history: nothing was pushed, and the lease is unchanged.
+fn exchange(
+    gateway: Endpoint<'_>,
+    request: &mut Request,
+    worktree: &Worktree,
+) -> Result<Vec<u8>, Failure> {
+    let answer = send(gateway, request)?;
+    if !is_bundle_refusal(&answer) {
+        return Ok(answer);
+    }
+    use_self_contained_bundle(request, worktree)?;
+    send(gateway, request)
+}
+
+/// Whether `answer` refuses a push's bundle (`bundle_invalid`).
+fn is_bundle_refusal(answer: &[u8]) -> bool {
+    matches!(
+        parse_reply(answer),
+        Ok(Reply::Refused(ErrorResponse {
+            cause: ErrorCause::Gateway(ErrorCode::BundleInvalid),
+            ..
+        }))
+    )
+}
+
+/// The Gateway as gh-gw reaches it: a transport and the socket it connects to.
+#[derive(Clone, Copy)]
+struct Endpoint<'a> {
+    transport: &'a dyn Transport,
+    socket: &'a Path,
+}
+
+/// Sends `request` to `gateway` and returns its answer line.
+fn send(gateway: Endpoint<'_>, request: &Request) -> Result<Vec<u8>, Failure> {
     let line = serde_json::to_vec(request)
         .map_err(|error| Failure::local(format!("cannot encode the request as JSON: {error}")))?;
-    transport.exchange(socket, &line).map_err(|error| {
-        Failure::local(format!(
-            "cannot exchange the request with the GitHub Gateway at {}: {error}",
-            socket.display()
-        ))
-    })
+    gateway
+        .transport
+        .exchange(gateway.socket, &line)
+        .map_err(|error| {
+            Failure::local(format!(
+                "cannot exchange the request with the GitHub Gateway at {}: {error}",
+                gateway.socket.display()
+            ))
+        })
 }
 
 /// The report of a refusal: its message on standard error, and with `json` the error response
