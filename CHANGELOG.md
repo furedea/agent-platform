@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/furedea/agent-platform/compare/v0.1.0...v0.1.1) (2026-12-04)
+
+
+### Performance Improvements
+
+* **ci:** consolidate static checks and bump reusable-workflows to v2.0.0 ([#11](https://github.com/furedea/agent-platform/issues/11)) ([c1c1250](https://github.com/furedea/agent-platform/commit/c1c1250d1b96a733988164d6bdf8ff1c7a007e12))
+
 ## 0.1.0 (2026-12-04)
 
 
