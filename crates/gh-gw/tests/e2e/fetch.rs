@@ -126,3 +126,23 @@ async fn a_fetch_imports_only_the_bundle_and_never_fetches_submodules() {
 
     assert!(run.is_success(), "{run:?}");
 }
+
+#[tokio::test]
+async fn a_fetch_imports_the_bundle_whatever_url_rewrites_the_repository_configures() {
+    let (harness, _work) = with_repository().await;
+    let main = harness.remotes.tip(REPO, "main").unwrap();
+    let fresh = empty_repository(&harness);
+    let git_dir = git(&fresh, &["rev-parse", "--absolute-git-dir"]);
+    let rewrite = "url./nonexistent/rewritten/.insteadOf";
+    git(&fresh, &["config", rewrite, &git_dir]);
+
+    let run = harness
+        .gh_gw(&fresh, &["repo", "fetch", "--repo", REPO])
+        .await;
+
+    assert!(run.is_success(), "{run:?}");
+    assert_eq!(
+        git(&fresh, &["rev-parse", "refs/remotes/origin/main"]),
+        main
+    );
+}

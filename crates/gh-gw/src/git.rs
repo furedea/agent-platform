@@ -1,15 +1,15 @@
 //! The caller's own git repository: where a push's bundle is made and a fetch's bundle lands.
 //!
 //! gh-gw runs `git` here as the agent itself, and only commands that read objects and refs
-//! (`rev-parse`, `for-each-ref`, `bundle create`) or write refs (`fetch` from a bundle file,
-//! `update-ref`), with hooks and the file system monitor turned off, so its own bookkeeping runs
+//! (`rev-parse`, `rev-list`, `for-each-ref`, `bundle create`) or add the objects of a bundle file
+//! and write refs (`bundle unbundle`, `update-ref`), with hooks and the file system monitor turned off, so its own bookkeeping runs
 //! no program the repository configures. The Gateway never sees this repository; it receives only
 //! the bundle bytes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use github_gateway_protocol::{AgentBranchName, BranchName, ObjectId};
+use github_gateway_protocol::{AgentBranchName, FetchedBranch, ObjectId};
 
 /// Options that keep a git command from running hooks or a file system monitor the repository
 /// configures.
@@ -50,7 +50,7 @@ pub enum GitError {
         /// What git wrote to standard error.
         stderr: String,
     },
-    /// The bundle could not be stored for `git fetch`.
+    /// The fetched bundle could not be stored for `git bundle unbundle`.
     #[error("cannot store the fetched bundle at {path}: {source}")]
     Store {
         /// Where it was to be stored.
@@ -113,20 +113,12 @@ impl Worktree {
         used
     }
 
-    /// Fetches `refspecs` from the bundle file at `bundle`, without tags, `FETCH_HEAD`, or
-    /// submodules, so nothing but the bundle is read.
-    fn fetch(&self, bundle: &Path, refspecs: &[String]) -> Result<(), GitError> {
+    /// Adds the objects of the bundle file at `bundle` to the repository. `bundle unbundle`
+    /// reads only that file: unlike `fetch`, it resolves no URL and contacts no remote, so no
+    /// `url.*.insteadOf`, transport command, or submodule setting can redirect it.
+    fn unbundle(&self, bundle: &Path) -> Result<(), GitError> {
         let bundle = bundle.to_string_lossy();
-        let mut args = vec![
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-        ];
-        args.push(&bundle);
-        args.extend(refspecs.iter().map(String::as_str));
-        self.git(&args).map(|_| ())
+        self.git(&["bundle", "unbundle", &bundle]).map(|_| ())
     }
 
     /// Runs `git` and returns its standard output, or the failure.
@@ -190,21 +182,17 @@ impl Remote<'_> {
             .map(|_| ())
     }
 
-    /// Fetches `branches` from `bundle` into this remote's tracking refs.
-    pub(crate) fn fetch_bundle(
+    /// Adds the objects of `bundle` to the repository and points this remote's tracking ref of
+    /// each fetched branch at its tip, replacing what was there.
+    pub(crate) fn import_bundle(
         &self,
         bundle: &[u8],
-        branches: &[&BranchName],
+        tips: &[FetchedBranch],
     ) -> Result<(), GitError> {
-        let refspecs: Vec<String> = branches.iter().map(|branch| self.refspec(branch)).collect();
         self.worktree
-            .with_bundle_file(bundle, |path| self.worktree.fetch(path, &refspecs))
-    }
-
-    /// The refspec that fetches `branch` into its remote-tracking ref, replacing what was there.
-    fn refspec(&self, branch: &BranchName) -> String {
-        let branch = branch.as_str();
-        format!("+refs/heads/{branch}:{}", self.tracking_ref(branch))
+            .with_bundle_file(bundle, |path| self.worktree.unbundle(path))?;
+        tips.iter()
+            .try_for_each(|tip| self.set_tip(tip.branch.as_str(), &tip.oid))
     }
 
     /// The remote-tracking ref of `branch`, such as `refs/remotes/origin/feat/x`.

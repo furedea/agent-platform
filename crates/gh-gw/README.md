@@ -74,12 +74,14 @@ them in the repository it runs in:
     object ID), else the remote-tracking ref of the branch, else `absent`. After a successful push it
     points the remote-tracking ref at the pushed commit, as `git push` does, so the next push leases
     on it.
-- `repo fetch` decodes the returned bundle and fetches its branches into
-    `refs/remotes/<remote>/<branch>`, replacing what was there.
+- `repo fetch` decodes the returned bundle, adds its objects with `git bundle unbundle`, and points
+    `refs/remotes/<remote>/<branch>` at each returned tip, replacing what was there. Unlike
+    `git fetch`, `bundle unbundle` resolves no URL and contacts no remote, so no `url.*.insteadOf`,
+    transport command, or submodule setting can redirect it.
 
-In the agent's repository, gh-gw runs only `rev-parse`, `for-each-ref`, `bundle create`,
-`update-ref`, and `fetch` from the bundle file (never recursing into submodules), with hooks and `core.fsmonitor` turned off, so its
-own bookkeeping runs no program the repository configures.
+In the agent's repository, gh-gw runs only `rev-parse`, `rev-list`, `for-each-ref`,
+`bundle create`, `bundle unbundle`, and `update-ref`, with hooks and `core.fsmonitor` turned off,
+so its own bookkeeping runs no program the repository configures and reaches no remote.
 
 ## Library
 

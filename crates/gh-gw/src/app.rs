@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Parser;
-use github_gateway_protocol::{
-    BranchName, ErrorResponse, GitPushResult, RepoFetchResult, Request, Response,
-};
+use github_gateway_protocol::{ErrorResponse, GitPushResult, RepoFetchResult, Request, Response};
 
 use crate::cli::Cli;
 use crate::failure::Failure;
@@ -190,15 +188,9 @@ fn import_fetch(
     remote: &str,
 ) -> Result<(), Failure> {
     let bundle = decoded_bundle(result)?;
-    let branches: Vec<&BranchName> = result
-        .refs
-        .as_slice()
-        .iter()
-        .map(|fetched| &fetched.branch)
-        .collect();
     worktree
         .remote(remote)
-        .fetch_bundle(&bundle, &branches)
+        .import_bundle(&bundle, result.refs.as_slice())
         .map_err(|error| {
             Failure::local(format!(
                 "cannot import the fetched branches into the remote-tracking refs of {remote}: {error}"
