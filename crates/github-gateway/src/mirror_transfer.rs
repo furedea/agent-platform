@@ -51,14 +51,24 @@ pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> O
 
 /// What git's porcelain report says a push did: it flags a ref that was already up to date `=`.
 fn effect_of(report: &[u8]) -> PushEffect {
-    let up_to_date = String::from_utf8_lossy(report)
-        .lines()
-        .any(|line| line.starts_with("=\t"));
-    if up_to_date {
+    let report = String::from_utf8_lossy(report);
+    if ref_statuses(&report).any(|(flag, _)| flag == "=") {
         PushEffect::AlreadyThere
     } else {
         PushEffect::Moved
     }
+}
+
+/// The ref status lines of git's porcelain push report, as flag and summary. Each reads
+/// `<flag>\t<from>:<to>\t<summary>`, and a ref name holds no tab, so lines such as `To <url>`
+/// are left out.
+fn ref_statuses(report: &str) -> impl Iterator<Item = (&str, &str)> {
+    report.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        let flag = fields.next()?;
+        let _refs = fields.next()?;
+        Some((flag, fields.next()?))
+    })
 }
 
 /// A bundle of the mirror's `branches`, in base64. Git writes the bundle to a pipe that is read
@@ -93,10 +103,14 @@ fn bundle_refusal(failure: &GitFailure, max_bytes: usize) -> Refusal {
     }
 }
 
-/// The refusal for a push that did not go through. Git reports why on its output stream, in the
-/// porcelain report, and what the remote said on its error stream.
+/// The refusal for a push that did not go through. Git reports why on its output stream, as the
+/// summary of the rejected ref (`!`) in the porcelain report, and what the remote said on its
+/// error stream. The rest of the report names the repository and branch, which say nothing.
 fn push_refusal(failure: &GitFailure) -> Refusal {
-    let says = |text| failure.mentions(text) || failure.stdout.contains(text);
+    let rejection = ref_statuses(&failure.stdout)
+        .find(|(flag, _)| *flag == "!")
+        .map_or("", |(_, summary)| summary);
+    let says = |text| rejection.contains(text) || failure.mentions(text);
     if says("stale info") {
         Refusal::gateway(
             ErrorCode::LeaseMismatch,
@@ -106,5 +120,28 @@ fn push_refusal(failure: &GitFailure) -> Refusal {
         Refusal::push_declined(format!("GitHub declined the push: {}", failure.stderr))
     } else {
         Refusal::unavailable(format!("cannot push to GitHub: {}", failure.stderr))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use github_gateway_protocol::ErrorCause;
+
+    use super::*;
+
+    #[test]
+    fn a_push_failure_is_classified_by_the_rejected_refs_summary_not_by_the_names_in_the_report() {
+        let failure = GitFailure {
+            stderr: "error: failed to push some refs".to_owned(),
+            stdout: "To https://github.com/o/rejected-denied.git\n\
+                     !\tabc:refs/heads/feat/rejected-denied\t[remote failure] (remote failed to report status)\n"
+                .to_owned(),
+            code: Some(1),
+        };
+
+        assert_eq!(
+            push_refusal(&failure).cause(),
+            ErrorCause::Gateway(ErrorCode::GithubUnavailable)
+        );
     }
 }
