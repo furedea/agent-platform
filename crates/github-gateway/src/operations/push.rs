@@ -12,7 +12,7 @@ use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, get_pages, repo_path};
 use crate::history::{connects_to_remote, is_ancestor};
 use crate::mirror::{Mirror, quarantine, release_quarantine};
-use crate::mirror_transfer::{BranchUpdate, push_branch};
+use crate::mirror_transfer::{BranchUpdate, PushEffect, push_branch};
 use crate::new_content::refuse_secrets_in_new_content;
 use crate::push_ledger::BranchAddress;
 
@@ -46,9 +46,11 @@ pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcom
     quarantine(&mut mirror).await?;
     let pushed = push_checked_history(ops, &mirror, &plan).await;
     release_quarantine(&mut mirror).await;
-    pushed?;
-    ops.ownership.record_push(branch, &params.new_oid);
-    from_github(pushed_json(&plan))
+    let effect = pushed?;
+    if effect == PushEffect::Moved {
+        ops.ownership.record_push(branch, &params.new_oid);
+    }
+    from_github(pushed_json(params, previous_tip(&plan, effect)))
 }
 
 fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
@@ -58,12 +60,21 @@ fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
     }
 }
 
+/// Where the branch was before the push: where the lease found it, or the new commit when git
+/// found the branch already there, so that `old_oid` equal to `new_oid` reports that nothing moved.
+fn previous_tip<'a>(plan: &'a PlannedPush<'_>, effect: PushEffect) -> Option<&'a ObjectId> {
+    match effect {
+        PushEffect::Moved => plan.remote_tip.as_ref(),
+        PushEffect::AlreadyThere => Some(&plan.params.new_oid),
+    }
+}
+
 /// The result of a push, as JSON.
-fn pushed_json(plan: &PlannedPush<'_>) -> Value {
+fn pushed_json(params: &GitPushParams, old_oid: Option<&ObjectId>) -> Value {
     without_nulls(json!({
-        "branch": plan.params.branch.as_str(),
-        "old_oid": plan.remote_tip.as_ref().map(ObjectId::as_str),
-        "new_oid": plan.params.new_oid.as_str(),
+        "branch": params.branch.as_str(),
+        "old_oid": old_oid.map(ObjectId::as_str),
+        "new_oid": params.new_oid.as_str(),
     }))
 }
 
@@ -74,7 +85,7 @@ async fn push_checked_history(
     ops: &Operations,
     mirror: &Mirror,
     plan: &PlannedPush<'_>,
-) -> Outcome<()> {
+) -> Outcome<PushEffect> {
     let fast_forward = verify_new_history(mirror, plan).await?;
     let rules = branch_rules(ops, plan.params).await?;
     refuse_unless_updatable(&rules, plan.remote_tip.is_none())?;

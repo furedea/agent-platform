@@ -19,23 +19,46 @@ pub(crate) struct BranchUpdate<'a> {
     pub(crate) new_oid: &'a ObjectId,
 }
 
+/// What a push did to the remote's branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PushEffect {
+    /// The branch moved to the new commit.
+    Moved,
+    /// The branch was already at the new commit. Git changed nothing and did not check the lease.
+    AlreadyThere,
+}
+
 /// Points the remote's branch at the new commit, only if it is still at the expected one, so a
 /// push never overwrites work it has not seen.
-pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> Outcome<()> {
+pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> Outcome<PushEffect> {
     let branch = update.branch;
     let expected = update.expected.map_or("", ObjectId::as_str);
     let lease = format!("--force-with-lease=refs/heads/{branch}:{expected}");
     let refspec = format!("{}:refs/heads/{branch}", update.new_oid.as_str());
     let args = [
         "push",
-        "--quiet",
+        "--porcelain",
         "--no-verify",
         &lease,
         mirror.remote().url(),
         &refspec,
     ];
     let pushed = mirror.git().run_remote(mirror.remote(), &args).await;
-    pushed.map(|_| ()).map_err(|failure| push_refusal(&failure))
+    pushed
+        .map(|report| effect_of(&report))
+        .map_err(|failure| push_refusal(&failure))
+}
+
+/// What git's porcelain report says a push did: it flags a ref that was already up to date `=`.
+fn effect_of(report: &[u8]) -> PushEffect {
+    let up_to_date = String::from_utf8_lossy(report)
+        .lines()
+        .any(|line| line.starts_with("=\t"));
+    if up_to_date {
+        PushEffect::AlreadyThere
+    } else {
+        PushEffect::Moved
+    }
 }
 
 /// A bundle of the mirror's `branches`, in base64. Git writes the bundle to a pipe that is read
@@ -70,14 +93,16 @@ fn bundle_refusal(failure: &GitFailure, max_bytes: usize) -> Refusal {
     }
 }
 
-/// The refusal for a push that did not go through.
+/// The refusal for a push that did not go through. Git reports why on its output stream, in the
+/// porcelain report, and what the remote said on its error stream.
 fn push_refusal(failure: &GitFailure) -> Refusal {
-    if failure.mentions("stale info") {
+    let says = |text| failure.mentions(text) || failure.stdout.contains(text);
+    if says("stale info") {
         Refusal::gateway(
             ErrorCode::LeaseMismatch,
             "the branch changed on GitHub while the push was under way",
         )
-    } else if failure.mentions("rejected") || failure.mentions("denied") {
+    } else if says("rejected") || says("denied") {
         Refusal::push_declined(format!("GitHub declined the push: {}", failure.stderr))
     } else {
         Refusal::unavailable(format!("cannot push to GitHub: {}", failure.stderr))

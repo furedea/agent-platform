@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{APP, REPO, TOKEN};
+use crate::support::harness::{APP, Harness, REPO, Reply, TOKEN};
 use crate::support::scenario::{BRANCH, absent, at, feature_commit, push_request, with_repository};
 
 #[tokio::test]
@@ -141,4 +141,48 @@ async fn a_repository_with_very_many_branches_is_pushed_to_like_any_other() {
         .await;
 
     assert!(reply.is_ok(), "{}", reply.json);
+}
+
+/// Pushes a new commit with a lease on the branch's tip while its owner pushes the same commit
+/// first, so git finds the branch already there and reports the push up to date.
+async fn push_onto_a_branch_already_at_its_commit() -> (Harness, Reply, String) {
+    let (harness, work) = with_repository().await;
+    let first = feature_commit(&work, "a.txt", "one\n");
+    work.push_directly(BRANCH);
+    work.commit("b.txt", "two\n");
+    let second = work.prepare(&format!("{}..{BRANCH}", first.new_oid), BRANCH);
+    let owner = harness.remotes.clone_of(REPO);
+    owner.git(&["fetch", "--quiet", work.dir().to_str().unwrap(), BRANCH]);
+    owner.git(&["checkout", "--quiet", "-B", BRANCH, "FETCH_HEAD"]);
+    let activity = json!([{ "actor": { "login": APP }, "after": first.new_oid }]);
+    let owner_pushes_the_same_commit = move || owner.push_directly(BRANCH);
+    harness.github.on(
+        Route::get(&format!("/repos/{REPO}/activity")),
+        Answer::ok(&activity).then(owner_pushes_the_same_commit),
+    );
+
+    let reply = harness
+        .send(&push_request(&second, BRANCH, &at(&first.new_oid)))
+        .await;
+    (harness, reply, second.new_oid)
+}
+
+#[tokio::test]
+async fn a_push_that_finds_the_branch_already_at_its_commit_reports_that_nothing_moved() {
+    let (harness, reply, new_oid) = push_onto_a_branch_already_at_its_commit().await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["old_oid"], new_oid);
+    assert_eq!(reply.result()["new_oid"], new_oid);
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), Some(new_oid));
+}
+
+#[tokio::test]
+async fn a_push_that_finds_the_branch_already_at_its_commit_is_not_recorded_as_the_apps() {
+    let (harness, reply, new_oid) = push_onto_a_branch_already_at_its_commit().await;
+
+    assert!(reply.is_ok(), "{}", reply.json);
+    let ledger = std::fs::read_to_string(harness.dir.path().join("state/push_ledger.jsonl"))
+        .unwrap_or_default();
+    assert!(!ledger.contains(&new_oid), "{ledger}");
 }

@@ -22,8 +22,8 @@ use crate::token::Token;
 const GIT_TIMEOUT: Duration = Duration::from_mins(10);
 /// What a failure says when a command printed more than it was allowed to.
 const OVER_LIMIT: &str = "git printed more than the Gateway allows";
-/// The most bytes of git's error output kept in a failure.
-const STDERR_MAX_BYTES: usize = 2000;
+/// The most bytes of each of git's output streams kept in a failure.
+const TAIL_MAX_BYTES: usize = 2000;
 /// Configuration every command runs with.
 const FIXED_CONFIG: [(&str, &str); 11] = [
     ("core.hooksPath", "/dev/null"),
@@ -65,6 +65,9 @@ pub(crate) struct Remote {
 pub(crate) struct GitFailure {
     /// What git printed on its error stream, cut to a short length.
     pub(crate) stderr: String,
+    /// What git printed on its output stream, cut to a short length. `git push --porcelain`
+    /// reports why a ref was rejected here, not on the error stream.
+    pub(crate) stdout: String,
     /// The exit code, absent when git did not start or was stopped by a signal.
     pub(crate) code: Option<i32>,
 }
@@ -162,7 +165,11 @@ impl GitFailure {
     }
 
     fn without_exit(stderr: String) -> Self {
-        Self { stderr, code: None }
+        Self {
+            stderr,
+            stdout: String::new(),
+            code: None,
+        }
     }
 }
 
@@ -336,15 +343,16 @@ fn output_of(output: &Output) -> Result<GitOutput, GitFailure> {
     } else {
         Err(GitFailure {
             stderr: tail(&output.stderr),
+            stdout: tail(&output.stdout),
             code: output.status.code(),
         })
     }
 }
 
-/// The last bytes of git's error output, as text.
-fn tail(stderr: &[u8]) -> String {
-    let start = stderr.len().saturating_sub(STDERR_MAX_BYTES);
-    String::from_utf8_lossy(stderr.get(start..).unwrap_or_default())
+/// The last bytes of one of git's output streams, as text.
+fn tail(stream: &[u8]) -> String {
+    let start = stream.len().saturating_sub(TAIL_MAX_BYTES);
+    String::from_utf8_lossy(stream.get(start..).unwrap_or_default())
         .trim()
         .to_owned()
 }
