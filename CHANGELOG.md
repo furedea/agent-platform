@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/furedea/agent-platform/compare/v0.1.1...v0.1.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update yanked serde crates and vulnerable serde_json ([#14](https://github.com/furedea/agent-platform/issues/14)) ([52bc3b6](https://github.com/furedea/agent-platform/commit/52bc3b66583e84452f8a7305f93f500d459868f3))
+* **gateway:** report an up-to-date push as no change ([#18](https://github.com/furedea/agent-platform/issues/18)) ([de0f572](https://github.com/furedea/agent-platform/commit/de0f5721700c617cc2a58db8c120056bfc53116f))
+
 ## [0.1.1](https://github.com/furedea/agent-platform/compare/v0.1.0...v0.1.1) (2026-12-04)
 
 
