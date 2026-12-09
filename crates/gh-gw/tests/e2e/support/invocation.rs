@@ -78,9 +78,11 @@ impl Harness {
         .await
     }
 
-    /// Runs gh-gw with `--socket` naming `socket`.
-    pub(crate) async fn gh_gw_at(&self, socket: &Path, args: &[&str]) -> Run {
-        self.invoke(Invocation {
+    /// Runs the gh-gw binary with `--socket` naming `socket`, where nothing listens. Connecting
+    /// needs no socket of this process's own, so this runs the binary and its Unix socket
+    /// transport in every environment, an agent's sandbox included.
+    pub(crate) async fn gh_gw_binary_at(&self, socket: &Path, args: &[&str]) -> Run {
+        run_binary(&Invocation {
             dir: self.dir.path(),
             args,
             socket,

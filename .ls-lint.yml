@@ -16,6 +16,9 @@ ignore:
   - .direnv
   - result
   - result-*
+  - _apalache-out
+  - mutants.out
+  - mutants.out.old
   - release-please-config.json
   - "{.venv,.uv-cache,.ruff_cache,.pytest_cache,.ipynb_checkpoints,__pycache__,node_modules,target}"
   - "**/{.venv,.uv-cache,.ruff_cache,.pytest_cache,.ipynb_checkpoints,__pycache__,node_modules,target}"
