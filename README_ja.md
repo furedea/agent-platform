@@ -49,6 +49,7 @@ agent-platform は，1 人のオーナーに代わってコーディングエー
 | `packages/`, `web/` | TypeScript のパッケージ（Control Plane）とブラウザ UI．着手するときに追加する   |
 | `deploy/`           | デプロイ設定．最初の構成要素をデプロイするときに追加する                        |
 | `docs/adr/`         | Architecture Decision Record                                                    |
+| `models/quint/`     | Gateway の性質の Quint モデル．手で検査する（[手順](models/quint/README.md)）   |
 
 各構成要素がその言語を使う理由は [ADR-0001](docs/adr/0001_per_component_languages.md) に，構成と protocol 型を Rust で書く理由は [ADR-0002](docs/adr/0002_repository_layout_and_protocol_types.md) にある．
 

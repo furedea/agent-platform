@@ -51,12 +51,13 @@ Out:
 
 ## Layout
 
-| Path                | Contents                                                                    |
-| ------------------- | --------------------------------------------------------------------------- |
-| `crates/`           | Rust crates (Gateway, `gh-gw`, the protocol types they share, test doubles) |
-| `packages/`, `web/` | TypeScript packages (Control Plane) and the browser UI, added when started  |
-| `deploy/`           | Deployment configuration, added when the first component is deployed        |
-| `docs/adr/`         | Architecture decision records                                               |
+| Path                | Contents                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `crates/`           | Rust crates (Gateway, `gh-gw`, the protocol types they share, test doubles)         |
+| `packages/`, `web/` | TypeScript packages (Control Plane) and the browser UI, added when started          |
+| `deploy/`           | Deployment configuration, added when the first component is deployed                |
+| `docs/adr/`         | Architecture decision records                                                       |
+| `models/quint/`     | Quint models of Gateway properties, checked by hand ([how](models/quint/README.md)) |
 
 Why each component uses its language is in [ADR-0001](docs/adr/0001_per_component_languages.md);
 the layout and why protocol types are written in Rust are in
