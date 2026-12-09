@@ -90,7 +90,7 @@ async fn a_gateway_that_cannot_be_reached_exits_3_and_names_the_socket() {
     let harness = Harness::start().await;
     let missing = harness.dir.path().join("missing.sock");
 
-    let run = harness.gh_gw_at(&missing, &NOT_FOUND_RUN).await;
+    let run = harness.gh_gw_binary_at(&missing, &NOT_FOUND_RUN).await;
 
     assert_eq!(run.code, 3, "{run:?}");
     assert!(run.stderr.contains("missing.sock"), "{run:?}");
