@@ -12,13 +12,17 @@ refuses a push whose lease does not match the tip it sees, runs its slower check
 `--force-with-lease` on that tip. Two requests run at once, and others can move or delete the branch
 between any two steps.
 
-Invariant `leaseHonored`: every push the Gateway reports as done replaced exactly the commit its
-lease named, so an agent never overwrites work it has not seen.
+Invariant `noUnseenWorkOverwritten`: every push the Gateway reports as done replaced the commit its
+lease named, or found the branch already at its new commit and changed nothing, so an agent never
+overwrites work it has not seen.
 
 - Module `guarded` is the Gateway as it is. The invariant holds.
 - Module `unguarded` replaces the compare-and-swap with a plain forced push. Apalache finds the
     counterexample in which someone moves the branch between the lease check and the push, which shows
     the model can detect the race it is about.
+- The stronger `exactlyTheLeaseReplaced` fails even in `guarded`: when the branch is already at the
+    new commit, git reports the push up to date and succeeds without checking the lease, so the
+    Gateway reports success although the branch is no longer where the lease said.
 
 A bound of 10 steps covers every ordering: each request takes at most two Gateway steps, and
 consecutive writes by others collapse into one, so no counterexample needs more than 4 Gateway steps
@@ -28,9 +32,9 @@ with one other write before, between, and after them.
 
 ```bash
 nix shell nixpkgs#quint nixpkgs#coreutils --command \
-  quint verify --main=guarded --invariant=leaseHonored --max-steps=10 models/quint/push_lease.qnt
+  quint verify --main=guarded --invariant=noUnseenWorkOverwritten --max-steps=10 models/quint/push_lease.qnt
 nix shell nixpkgs#quint nixpkgs#coreutils --command \
-  quint verify --main=unguarded --invariant=leaseHonored --max-steps=10 models/quint/push_lease.qnt
+  quint verify --main=unguarded --invariant=noUnseenWorkOverwritten --max-steps=10 models/quint/push_lease.qnt
 ```
 
 The first reports no violation and the second a counterexample. The nixpkgs `quint` package bundles
