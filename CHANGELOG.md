@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/furedea/agent-platform/compare/v0.1.2...v0.2.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gateway:** hold workflow-changing pushes for the owner's step-up approval ([#19](https://github.com/furedea/agent-platform/issues/19))
+
+### Features
+
+* **gateway:** hold workflow-changing pushes for the owner's step-up approval ([#19](https://github.com/furedea/agent-platform/issues/19)) ([d7a8c19](https://github.com/furedea/agent-platform/commit/d7a8c195a77392f6a105fe69837fe9fb35354a58))
+
 ## [0.1.2](https://github.com/furedea/agent-platform/compare/v0.1.1...v0.1.2) (2026-12-09)
 
 
