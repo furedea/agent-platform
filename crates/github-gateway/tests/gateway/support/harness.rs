@@ -100,6 +100,13 @@ impl Harness {
         self.gateway = restart_gateway(&self.config, &self.owner);
     }
 
+    /// Restarts the Gateway trusting only `owners`, as after a change of its configuration.
+    pub(crate) fn restart_trusting(&mut self, owners: &[&str]) {
+        let owners: Vec<String> = owners.iter().map(|owner| (*owner).to_owned()).collect();
+        self.config.trusted_owners = github_gateway::TrustedOwners::try_from(owners).unwrap();
+        self.restart();
+    }
+
     /// Sends a request on the admin socket's handler as the owner.
     pub(crate) async fn send_admin(&self, request: &Value) -> Reply {
         let response = self

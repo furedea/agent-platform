@@ -211,7 +211,7 @@ impl Step<'_> {
 
 fn create_in(locked: &Locked<'_>, content: &ApprovalContent<'_>) -> Result<Held, StoreError> {
     let record = content.record;
-    if let Some(existing) = pending_of_same_push(locked.dir, record)? {
+    if let Some(existing) = pending_of_same_push(locked, record)? {
         return Ok(Held {
             approval: existing,
             is_new: false,
@@ -236,13 +236,14 @@ fn create_in(locked: &Locked<'_>, content: &ApprovalContent<'_>) -> Result<Held,
     })
 }
 
-/// The pending approval that binds the same push as `record`, if there is one.
+/// The unexpired pending approval that binds the same push as `record`, if there is one.
 fn pending_of_same_push(
-    dir: &Path,
+    locked: &Locked<'_>,
     record: &ApprovalRecord,
 ) -> Result<Option<StoredApproval>, StoreError> {
-    Ok(pending(dir)?
+    Ok(pending(locked.dir)?
         .into_iter()
+        .filter(|approval| !is_due(approval, locked.now))
         .find(|approval| is_same_push(&approval.record, record)))
 }
 

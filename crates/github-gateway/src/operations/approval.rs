@@ -13,9 +13,9 @@ use github_gateway_protocol::{
 };
 use time::Duration;
 
-use super::Operations;
 use super::approved_push::{ApprovedPush, execute};
 use super::push::PushSession;
+use super::{Operations, require_trusted};
 use crate::approval::{ApprovalContent, StoreError, StoredApproval, rfc3339, sha256_digest};
 use crate::audit::{ApprovalEvent, ApprovalStep, AuditOutcome};
 use crate::caller::Caller;
@@ -146,6 +146,7 @@ pub(crate) async fn approve(
     let id = &decision.approval_id;
     let approval = ops.approvals.load(id).map_err(store_refusal)?;
     require_decidable(&approval, decision)?;
+    require_trusted(&ops.trusted_owners, &approval.record.repository)?;
     let issuer = ops
         .step_up
         .as_deref()

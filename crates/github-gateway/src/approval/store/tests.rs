@@ -423,3 +423,23 @@ fn a_last_line_without_its_line_feed_is_not_an_event_even_when_it_parses() {
     assert_eq!(before, ApprovalState::Pending);
     assert_eq!(state_after_restart(dir.path(), 'a'), ApprovalState::Denied);
 }
+
+#[test]
+fn pushing_the_same_commits_again_after_the_approval_expired_holds_a_fresh_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Now::new();
+    let store = open(dir.path(), &now);
+    create(&store, &record('a', "furedea/repo", "ci/x"));
+    now.set(at(EXPIRES_AT));
+
+    let content = ApprovalContent {
+        record: &record('b', "furedea/repo", "ci/x"),
+        bundle: b"bundle bytes",
+        workflow_diff: b"",
+    };
+    let again = store.create(&content).unwrap();
+
+    assert!(again.is_new);
+    assert_eq!(again.approval.record.approval_id, id('b'));
+    assert_ne!(state_after_restart(dir.path(), 'a'), ApprovalState::Pending);
+}

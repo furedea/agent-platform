@@ -202,3 +202,16 @@ async fn a_step_up_token_a_stopped_gateway_left_on_disk_is_removed_at_start() {
 
     assert!(!left.exists());
 }
+
+#[tokio::test]
+async fn an_approval_for_an_owner_no_longer_trusted_is_refused_before_anything_is_asked() {
+    let (mut harness, _work, id, _) = held().await;
+    harness.restart_trusting(&["someone-else"]);
+
+    let reply = approve(&harness, &id).await;
+
+    assert_eq!(reply.code(), "repository_not_allowed", "{}", reply.json);
+    assert!(harness.owner.prompts().is_empty());
+    assert!(harness.mint_runs().is_empty());
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+}
