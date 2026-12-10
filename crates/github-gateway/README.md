@@ -108,14 +108,18 @@ unless that token has `workflows` write.
 - **Detection.** Every commit the remote lacks is compared with each of its parents
   (`git diff-tree --stdin -r -m --root --no-renames`), so a merge, a commit a later one reverts, a
   rename (a deletion and an addition), and a change of mode or type all count. A change to
-  `.github`, `.github/workflows`, or anything under `.github/workflows/` needs approval.
+  `.github`, `.github/workflows`, or anything under `.github/workflows/` needs approval. Local
+  actions under `.github/actions/` and scripts a workflow runs are not covered. A workflow path that
+  is not UTF-8 or holds a control or bidirectional formatting character is refused with
+  `bundle_invalid`, since the owner could not read it as it is.
 - **Record.** The push becomes an `ApprovalRecord` (schema `github-gateway/approval-record/v1`,
   every value a string): repository, branch, lease, `new_oid`, the new commits, the SHA-256 of the
   bundle, the workflow changes, the SHA-256 of their full-index patch, and when it was created and
   expires (15 minutes later). The owner's decision is bound to
   `record_digest = SHA256(RFC8785_JCS(record))`. `git.push` answers
-  `{"outcome": "approval_required", "approval_id": ...}`, and a newer push of the same branch that
-  also needs approval supersedes the older one.
+  `{"outcome": "approval_required", "approval_id": ...}`. A newer push of the same branch that also
+  needs approval supersedes the older one; pushing the same commits again returns the pending
+  approval instead, so a repeated push cannot replace what the owner is approving.
 - **State.** `state_dir/approvals/<id>/` holds the record, the bundle, the workflow diff, and
   `events.jsonl`, an append-only log synced on every line: `pending`, then `consumed`, `dispatched`,
   and `pushed`, `failed`, or `unknown`; or `denied`, `expired`, or `superseded`. Each state is
@@ -129,6 +133,10 @@ unless that token has `workflows` write.
   Gateway's user alone, and its directory must be out of the agents' sandboxes.
 - **Approval.** `approval.approve` names the approval and the `record_digest` the owner was shown
   (`github-gateway admin approve <id>` shows the record and the diff, then sends that digest). The
+  diff is shown only when its bytes still have the SHA-256 the record holds, with every control and
+  bidirectional formatting character but line feeds and tabs, and every byte that is not UTF-8,
+  written as an escape, so nothing in it can hide a line on the owner's terminal. The device prompt
+  names the commit and the first digits of the record digest. The
   Gateway then asks the owner itself, with the device's authentication prompt (Touch ID, or the
   password), logs `consumed`, and carries the push out from the stored bundle: every check of an
   agent's push again, and the new commits and the workflow diff must be the ones the record binds.
@@ -137,6 +145,7 @@ unless that token has `workflows` write.
   `{token_dir}/token`, which it deletes at once. It refuses a token that
   `GET /installation/repositories` shows reaching more than the repository, logs `dispatched`,
   pushes with the token, and revokes it with `DELETE /installation/token` whatever the push did.
+  A token directory a stopped Gateway left behind is removed when the Gateway starts.
 - **Audit.** Besides the record of each request (on either socket), the audit log has one line per
   step: `push.approval_requested`, `approval.approved`, `approval.denied`, `approval.expired`,
   `approval.superseded`, and `approval.executed`, each with the approval ID, repository, branch,

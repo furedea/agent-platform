@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+use github_gateway::visible_text;
 use github_gateway_protocol::{
     AdminRequest, AdminResponse, ApprovalDecision, ApprovalDetail, ApprovalEntry, ApprovalId,
     ApprovalRecord, ApprovalSelector, ErrorResponse, GitPushResult, NoParams, ObjectId, PushLease,
@@ -165,7 +166,7 @@ fn detail_text(detail: &ApprovalDetail) -> String {
     );
     text.extend(record.workflow_changes.iter().map(change_text));
     text.push('\n');
-    text.push_str(&detail.workflow_diff);
+    text.push_str(&visible_text(detail.workflow_diff.as_bytes()));
     text
 }
 
@@ -192,7 +193,7 @@ fn change_text(change: &WorkflowChange) -> String {
     format!(
         "    {:<14} {} in {}\n",
         format!("{:?}", change.change),
-        change.path,
+        visible_text(change.path.as_bytes()),
         change.commit.as_str(),
     )
 }
@@ -251,6 +252,20 @@ mod tests {
             parse_answer(&answer.to_string()).unwrap_err(),
             "the Gateway refused: the approval is pushed"
         );
+    }
+
+    #[test]
+    fn a_diff_or_path_cannot_move_the_cursor_on_the_owner_s_terminal() {
+        let change = WorkflowChange {
+            commit: ObjectId::try_from("b".repeat(40)).unwrap(),
+            path: ".github/workflows/x\u{1b}[2K.yml".to_owned(),
+            change: github_gateway_protocol::WorkflowChangeKind::Added,
+        };
+
+        let text = change_text(&change);
+
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(text.contains("\\u{001b}"), "{text:?}");
     }
 
     #[test]

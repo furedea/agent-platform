@@ -1,7 +1,7 @@
 //! The append-only state log of one approval, `events.jsonl`.
 
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use github_gateway_protocol::{ApprovalState, Sha256Digest};
@@ -43,29 +43,31 @@ fn next_state(state: ApprovalState, event: &Event) -> Result<ApprovalState, &'st
         .ok_or("the log breaks the state rules")
 }
 
-/// The events of the log at `path`. A last line cut short by a crash is ignored; any other line
-/// that does not parse makes the log unreadable.
+/// The events of the log at `path`. Only a line that ends with a line feed is an event: a last
+/// line a crash cut short is ignored, and any whole line that does not parse makes the log
+/// unreadable.
 pub(super) fn read_events(path: &Path) -> std::io::Result<Vec<Event>> {
-    let lines: Vec<Vec<u8>> = BufReader::new(File::open(path)?)
-        .split(b'\n')
-        .collect::<Result<_, _>>()?;
-    let last = lines.len().saturating_sub(1);
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| parse_event(line, index == last))
+    let content = std::fs::read(path)?;
+    let whole = content.get(..whole_lines_end(&content)).unwrap_or_default();
+    whole
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(parse_event)
         .collect()
 }
 
-/// The event on `line`; nothing for a last line that does not parse.
-fn parse_event(line: &[u8], is_last: bool) -> Option<std::io::Result<Event>> {
-    match serde_json::from_slice(line) {
-        Ok(event) => Some(Ok(event)),
-        Err(_) if is_last => None,
-        Err(_) => Some(Err(std::io::Error::other(
-            "a state log line does not parse",
-        ))),
-    }
+/// Where the last whole line of `content` ends.
+fn whole_lines_end(content: &[u8]) -> usize {
+    content
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |end| end + 1)
+}
+
+fn parse_event(line: &[u8]) -> std::io::Result<Event> {
+    serde_json::from_slice(line).map_err(|_| {
+        std::io::Error::other("cannot read the approval state log: a line does not parse")
+    })
 }
 
 /// Appends `event` to the log at `path` in place of a last line a crash cut short, and syncs it.
@@ -80,11 +82,7 @@ pub(super) fn append_event(path: &Path, event: &Event) -> std::io::Result<()> {
         .open(path)?;
     let mut content = Vec::new();
     file.read_to_end(&mut content)?;
-    let whole_lines = content
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |end| end + 1);
-    let whole_lines = u64::try_from(whole_lines).map_err(std::io::Error::other)?;
+    let whole_lines = u64::try_from(whole_lines_end(&content)).map_err(std::io::Error::other)?;
     file.set_len(whole_lines)?;
     file.seek(SeekFrom::Start(whole_lines))?;
     file.write_all(&line)?;

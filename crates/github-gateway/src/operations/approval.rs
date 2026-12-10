@@ -21,6 +21,7 @@ use crate::audit::{ApprovalEvent, ApprovalStep, AuditOutcome};
 use crate::caller::Caller;
 use crate::error::{Outcome, Refusal};
 use crate::owner_verification::OwnerVerifier;
+use crate::visible::visible_text;
 use crate::workflow_changes::{WorkflowReview, workflow_diff};
 
 /// How long the owner has to decide (plan point 2).
@@ -59,17 +60,14 @@ pub(super) async fn hold(
     let content = ApprovalContent {
         record: &record,
         bundle: &bundle,
-        workflow_diff: &String::from_utf8_lossy(&diff),
+        workflow_diff: &diff,
     };
-    let (digest, superseded) = ops.approvals.create(&content).map_err(store_refusal)?;
-    audit_all(ops, ApprovalEvent::Superseded, &superseded);
-    let held = StoredApproval {
-        record,
-        digest,
-        state: ApprovalState::Pending,
-    };
-    ops.audit_step(&ApprovalStep::new(ApprovalEvent::Requested, &held));
-    Ok(pending_of(held.record))
+    let held = ops.approvals.create(&content).map_err(store_refusal)?;
+    if held.is_new {
+        ops.audit_step(&ApprovalStep::new(ApprovalEvent::Requested, &held.approval));
+    }
+    audit_all(ops, ApprovalEvent::Superseded, &held.superseded);
+    Ok(pending_of(held.approval.record))
 }
 
 /// `approval.status`: how an approval of a push to `params.repository` stands.
@@ -109,12 +107,15 @@ pub(crate) fn list(ops: &Operations) -> Outcome<ApprovalList> {
 pub(crate) fn show(ops: &Operations, id: &ApprovalId) -> Outcome<ApprovalDetail> {
     expire_due(ops)?;
     let approval = ops.approvals.load(id).map_err(store_refusal)?;
-    let workflow_diff = ops.approvals.workflow_diff(id).map_err(store_refusal)?;
+    let diff = ops.approvals.workflow_diff(id).map_err(store_refusal)?;
+    if sha256_digest(&diff) != approval.record.workflow_diff_sha256 {
+        return Err(store_refusal(StoreError::Mismatch));
+    }
     Ok(ApprovalDetail {
         record: approval.record,
         record_digest: approval.digest,
         state: approval.state,
-        workflow_diff,
+        workflow_diff: visible_text(&diff),
     })
 }
 
@@ -141,7 +142,7 @@ pub(crate) async fn approve(
         .step_up
         .as_deref()
         .ok_or_else(|| Refusal::internal("step-up approval is not configured"))?;
-    verify_owner(Arc::clone(&ops.verifier), prompt_for(&approval.record)).await?;
+    verify_owner(Arc::clone(&ops.verifier), prompt_for(&approval)).await?;
     let consumed = ops
         .approvals
         .consume(id, &decision.record_digest)
@@ -199,21 +200,29 @@ fn require_decidable(approval: &StoredApproval, decision: &ApprovalDecision) -> 
 async fn verify_owner(verifier: Arc<dyn OwnerVerifier>, reason: String) -> Outcome<()> {
     let answer = tokio::task::spawn_blocking(move || verifier.verify(&reason))
         .await
-        .map_err(|_| Refusal::internal("the owner prompt failed"))?;
+        .map_err(|_| {
+            Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
+        })?;
     answer.map_err(|why| Refusal::gateway(ErrorCode::OwnerNotVerified, why.to_string()))
 }
 
 /// What the owner's prompt says they approve.
-fn prompt_for(record: &ApprovalRecord) -> String {
-    let oid = record.new_oid.as_str();
-    let short = oid.get(..SHORT_OID).unwrap_or(oid);
+fn prompt_for(approval: &StoredApproval) -> String {
+    let record = &approval.record;
     format!(
-        "approve pushing {short} ({} commits) to {} {}, changing {} workflow files",
+        "approve pushing {} ({} commits) to {} {}, changing {} workflow files, record {}",
+        short(record.new_oid.as_str()),
         record.commits.len(),
         record.repository.as_str(),
         record.branch.as_str(),
         record.workflow_changes.len(),
+        short(approval.digest.as_str()),
     )
+}
+
+/// The first digits of a hexadecimal digest or object ID, as the owner compares them.
+fn short(hex: &str) -> &str {
+    hex.get(..SHORT_OID).unwrap_or(hex)
 }
 
 fn pending_of(record: ApprovalRecord) -> ApprovalPending {

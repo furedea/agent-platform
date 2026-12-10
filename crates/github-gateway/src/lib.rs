@@ -29,6 +29,7 @@ mod step_up;
 #[cfg(test)]
 mod test_support;
 mod token;
+mod visible;
 mod workflow_changes;
 
 pub use caller::Caller;
@@ -40,3 +41,4 @@ pub use gateway::Gateway;
 pub use operations::StartupError;
 pub use owner_verification::{DeviceOwnerPrompt, NoOwnerVerifier, OwnerNotVerified, OwnerVerifier};
 pub use server::{serve, serve_admin_stream, serve_admin_until, serve_stream, serve_until};
+pub use visible::visible_text;

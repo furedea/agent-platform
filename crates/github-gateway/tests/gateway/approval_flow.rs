@@ -8,84 +8,13 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{Harness, REPO, Reply, STEP_UP_TOKEN, TOKEN};
-use crate::support::scenario::{
-    BRANCH, BRANCH_IN_URL, absent, feature_commit, push_request, with_step_up_repository,
+use crate::support::approvals::{
+    approve, approve_with, digest_of, held, ops_in_audit, revocations, state_of,
 };
-use github_gateway_test_support::git_fixture::{Prepared, Work};
-
-const WORKFLOW: &str = ".github/workflows/ci.yml";
-
-/// A Gateway holding a push that adds a workflow file: the approval ID and the push.
-async fn held() -> (Harness, Work, String, Prepared) {
-    let (harness, work) = with_step_up_repository().await;
-    let prepared = feature_commit(&work, WORKFLOW, "on: push\njobs: {}\n");
-    let reply = harness
-        .send(&push_request(&prepared, BRANCH, &absent()))
-        .await;
-    assert_eq!(
-        reply.result()["outcome"],
-        "approval_required",
-        "{}",
-        reply.json
-    );
-    let id = reply.result()["approval_id"].as_str().unwrap().to_owned();
-    (harness, work, id, prepared)
-}
-
-async fn show(harness: &Harness, id: &str) -> Reply {
-    harness
-        .send_admin(&json!({ "op": "approval.show", "params": { "approval_id": id } }))
-        .await
-}
-
-async fn digest_of(harness: &Harness, id: &str) -> String {
-    let shown = show(harness, id).await;
-    shown.result()["record_digest"].as_str().unwrap().to_owned()
-}
-
-async fn approve_with(harness: &Harness, id: &str, digest: &str) -> Reply {
-    let request = json!({
-        "op": "approval.approve",
-        "params": { "approval_id": id, "record_digest": digest },
-    });
-    harness.send_admin(&request).await
-}
-
-async fn approve(harness: &Harness, id: &str) -> Reply {
-    let digest = digest_of(harness, id).await;
-    approve_with(harness, id, &digest).await
-}
-
-async fn state_of(harness: &Harness, id: &str) -> String {
-    let request = json!({
-        "op": "approval.status",
-        "params": { "repository": REPO, "approval_id": id },
-    });
-    let reply = harness.send(&request).await;
-    reply.result()["state"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
-}
-
-fn revocations(harness: &Harness) -> Vec<Option<String>> {
-    harness
-        .github
-        .calls_to(&Route::delete("/installation/token"))
-        .into_iter()
-        .map(|call| call.authorization)
-        .collect()
-}
-
-fn ops_in_audit(harness: &Harness) -> Vec<String> {
-    harness
-        .audit()
-        .iter()
-        .filter_map(|record| record["op"].as_str().map(str::to_owned))
-        .collect()
-}
+use crate::support::fake_github::{Answer, Route};
+use crate::support::harness::{Harness, REPO, STEP_UP_TOKEN, TOKEN};
+use crate::support::scenario::{BRANCH, BRANCH_IN_URL, absent, push_request};
+use github_gateway_test_support::git_fixture::Work;
 
 #[tokio::test]
 async fn an_approved_push_goes_out_with_a_repository_scoped_token_that_is_then_revoked() {

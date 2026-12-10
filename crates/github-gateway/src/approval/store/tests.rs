@@ -5,7 +5,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use github_gateway_protocol::{ApprovalId, ApprovalRecord, ApprovalState};
+use github_gateway_protocol::{ApprovalId, ApprovalRecord, ApprovalState, ObjectId};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
 
@@ -75,9 +75,9 @@ fn create(store: &ApprovalStore, record: &ApprovalRecord) -> Sha256Digest {
     let content = ApprovalContent {
         record,
         bundle: b"bundle bytes",
-        workflow_diff: "diff --git a/x b/x\n",
+        workflow_diff: b"diff --git a/x b/x\n",
     };
-    store.create(&content).unwrap().0
+    store.create(&content).unwrap().approval.digest
 }
 
 fn events_of(dir: &Path, approval: char) -> PathBuf {
@@ -106,7 +106,7 @@ fn a_new_approval_is_pending_and_reads_back_whole_after_a_restart() {
     assert_eq!(reopened.bundle(&id('a')).unwrap(), b"bundle bytes");
     assert_eq!(
         reopened.workflow_diff(&id('a')).unwrap(),
-        "diff --git a/x b/x\n"
+        b"diff --git a/x b/x\n"
     );
 }
 
@@ -192,12 +192,14 @@ fn a_new_approval_supersedes_the_pending_ones_of_its_branch_only() {
     create(&store, &record('a', "furedea/repo", "ci/x"));
     create(&store, &record('b', "furedea/repo", "ci/other"));
 
+    let mut newer = record('c', "Furedea/Repo", "ci/x");
+    newer.new_oid = ObjectId::try_from("c".repeat(40)).unwrap();
     let content = ApprovalContent {
-        record: &record('c', "Furedea/Repo", "ci/x"),
+        record: &newer,
         bundle: b"newer",
-        workflow_diff: "",
+        workflow_diff: b"",
     };
-    let (_, superseded) = store.create(&content).unwrap();
+    let superseded = store.create(&content).unwrap().superseded;
 
     assert_eq!(superseded.len(), 1);
     assert_eq!(superseded[0].record.approval_id, id('a'));
@@ -340,9 +342,9 @@ fn a_whole_log_line_that_does_not_parse_makes_the_approval_unusable() {
     let events = events_of(dir.path(), 'a');
     let mut file = OpenOptions::new().append(true).open(&events).unwrap();
     file.write_all(b"not an event\n").unwrap();
-    store.deny(&id('a')).unwrap();
 
     assert!(store.load(&id('a')).is_err());
+    assert!(store.deny(&id('a')).is_err());
 }
 
 #[test]
@@ -359,4 +361,65 @@ fn a_directory_a_crash_left_half_written_is_removed_and_not_listed() {
 
     assert!(!incoming.exists());
     assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn pushing_the_same_commits_again_keeps_the_pending_approval_the_owner_may_be_approving() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = Now::new();
+    let store = open(dir.path(), &now);
+    let digest = create(&store, &record('a', "furedea/repo", "ci/x"));
+
+    let content = ApprovalContent {
+        record: &record('b', "furedea/repo", "ci/x"),
+        bundle: b"bundle bytes",
+        workflow_diff: b"",
+    };
+    let again = store.create(&content).unwrap();
+
+    assert!(!again.is_new);
+    assert!(again.superseded.is_empty());
+    assert_eq!(again.approval.digest, digest);
+    assert_eq!(state_after_restart(dir.path(), 'a'), ApprovalState::Pending);
+    assert!(store.load(&id('b')).is_err());
+}
+
+#[test]
+fn an_unknown_approval_is_not_found_rather_than_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path(), &Now::new());
+
+    assert!(matches!(store.load(&id('a')), Err(StoreError::NotFound(_))));
+}
+
+#[test]
+fn an_approval_whose_bundle_is_already_gone_still_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path(), &Now::new());
+    create(&store, &record('a', "furedea/repo", "ci/x"));
+    let bundle = dir
+        .path()
+        .join("approvals")
+        .join(id('a').as_str())
+        .join(BUNDLE_FILE);
+    std::fs::remove_file(bundle).unwrap();
+
+    assert!(store.deny(&id('a')).is_ok());
+}
+
+#[test]
+fn a_last_line_without_its_line_feed_is_not_an_event_even_when_it_parses() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path(), &Now::new());
+    create(&store, &record('a', "furedea/repo", "ci/x"));
+    let events = events_of(dir.path(), 'a');
+    let mut file = OpenOptions::new().append(true).open(&events).unwrap();
+    file.write_all(br#"{"state":"denied","at":"2026-12-10T09:01:00Z"}"#)
+        .unwrap();
+
+    let before = store.load(&id('a')).unwrap().state;
+    store.deny(&id('a')).unwrap();
+
+    assert_eq!(before, ApprovalState::Pending);
+    assert_eq!(state_after_restart(dir.path(), 'a'), ApprovalState::Denied);
 }

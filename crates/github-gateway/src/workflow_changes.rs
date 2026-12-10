@@ -7,16 +7,16 @@
 
 use github_gateway_protocol::{ObjectId, WorkflowChange, WorkflowChangeKind};
 
+use crate::bundle_import::invalid;
 use crate::error::{Outcome, Refusal};
 use crate::mirror::Mirror;
+use crate::visible::{has_hidden_characters, visible_text};
 
 /// The paths whose changes need the owner's approval: this directory, its parent, and what is
 /// under it.
 const WORKFLOWS_DIR: &str = ".github/workflows";
 /// The directory that holds [`WORKFLOWS_DIR`].
 const GITHUB_DIR: &str = ".github";
-/// The file mode git gives a symbolic link.
-const SYMLINK_MODE: &str = "120000";
 
 /// What the new commits of a push do to workflow files.
 #[derive(Debug)]
@@ -150,10 +150,26 @@ fn add_change(parsed: &mut RawChanges, meta: &[u8], path: Option<&[u8]>) -> Outc
         change: kind_of(&String::from_utf8_lossy(meta)),
         path: String::from_utf8_lossy(path).into_owned(),
     };
-    if is_workflow_path(&change.path) && !parsed.changes.contains(&change) {
-        parsed.changes.push(change);
+    if !is_workflow_path(&change.path) || parsed.changes.contains(&change) {
+        return Ok(());
     }
+    refuse_unshowable(path)?;
+    parsed.changes.push(change);
     Ok(())
+}
+
+/// Refuses a workflow path the owner could not read as it is: one that is not UTF-8 or holds a
+/// character that would hide or reorder what the owner is shown.
+fn refuse_unshowable(path: &[u8]) -> Outcome<()> {
+    let showable = std::str::from_utf8(path).is_ok_and(|text| !has_hidden_characters(text));
+    if showable {
+        Ok(())
+    } else {
+        Err(invalid(&format!(
+            "the workflow path {} is not UTF-8 or holds control characters",
+            visible_text(path)
+        )))
+    }
 }
 
 fn commit_id(text: &str) -> Outcome<ObjectId> {
@@ -171,18 +187,9 @@ fn kind_of(meta: &str) -> WorkflowChangeKind {
         [_, _, _, _, status] if status.starts_with('D') => WorkflowChangeKind::Deleted,
         [_, _, _, _, status] if status.starts_with('T') => WorkflowChangeKind::TypeChanged,
         [old_mode, new_mode, old_id, new_id, _] if old_id == new_id && old_mode != new_mode => {
-            mode_or_type(old_mode, new_mode)
+            WorkflowChangeKind::ModeChanged
         }
         _ => WorkflowChangeKind::Modified,
-    }
-}
-
-/// A change of mode alone, or of type when one side is a symbolic link.
-fn mode_or_type(old_mode: &str, new_mode: &str) -> WorkflowChangeKind {
-    if old_mode == SYMLINK_MODE || new_mode == SYMLINK_MODE {
-        WorkflowChangeKind::TypeChanged
-    } else {
-        WorkflowChangeKind::ModeChanged
     }
 }
 
@@ -229,6 +236,8 @@ mod tests {
             ".github/workflows/a.yml",
             &format!(":100644 100644 {A} {B} M"),
             ".github/workflows/b.yml",
+            &format!(":100644 100755 {A} {B} M"),
+            ".github/workflows/b2.yml",
             &format!(":100644 100755 {A} {A} M"),
             ".github/workflows/c.yml",
             &format!(":100644 120000 {A} {B} T"),
@@ -249,6 +258,7 @@ mod tests {
             [
                 (".github/workflows/a.yml", WorkflowChangeKind::Added),
                 (".github/workflows/b.yml", WorkflowChangeKind::Modified),
+                (".github/workflows/b2.yml", WorkflowChangeKind::Modified),
                 (".github/workflows/c.yml", WorkflowChangeKind::ModeChanged),
                 (".github/workflows/d.yml", WorkflowChangeKind::TypeChanged),
                 (".github/workflows/e.yml", WorkflowChangeKind::Deleted),
@@ -277,6 +287,18 @@ mod tests {
             .map(|change| change.commit.as_str())
             .collect();
         assert_eq!(commits, [A, B]);
+    }
+
+    #[test]
+    fn a_workflow_path_that_could_hide_what_the_owner_reads_is_refused() {
+        let entry = format!(":000000 100644 {ZERO} {A} A");
+        let hidden = parse_raw_changes(&raw(&[A, &entry, ".github/workflows/x\r.yml"]));
+        let mut not_utf8 = raw(&[A, &entry]);
+        not_utf8.extend_from_slice(b".github/workflows/\xff.yml\0");
+
+        assert!(hidden.is_err());
+        assert!(parse_raw_changes(&not_utf8).is_err());
+        assert!(parse_raw_changes(&raw(&[A, &entry, "docs/x\r.md"])).is_ok());
     }
 
     #[test]

@@ -66,12 +66,22 @@ pub(crate) struct StoredApproval {
     pub(crate) state: ApprovalState,
 }
 
+/// What [`ApprovalStore::create`] left pending, and what it superseded.
+#[derive(Debug)]
+pub(crate) struct Held {
+    /// The pending approval of the push: the new one, or one that already bound the same push.
+    pub(crate) approval: StoredApproval,
+    /// Whether `approval` was created now.
+    pub(crate) is_new: bool,
+    pub(crate) superseded: Vec<StoredApproval>,
+}
+
 /// What a new approval binds besides its record.
 #[derive(Debug)]
 pub(crate) struct ApprovalContent<'a> {
     pub(crate) record: &'a ApprovalRecord,
     pub(crate) bundle: &'a [u8],
-    pub(crate) workflow_diff: &'a str,
+    pub(crate) workflow_diff: &'a [u8],
 }
 
 /// A state change to log.
@@ -118,12 +128,10 @@ impl ApprovalStore {
         self.clock.now()
     }
 
-    /// Stores a new pending approval, and marks every pending approval of the same branch
-    /// superseded first. Returns the record's digest and the approvals it superseded.
-    pub(crate) fn create(
-        &self,
-        content: &ApprovalContent<'_>,
-    ) -> Result<(Sha256Digest, Vec<StoredApproval>), StoreError> {
+    /// Stores a new pending approval, and then marks every other pending approval of the same
+    /// branch superseded. A pending approval of the same push is kept and returned instead, so
+    /// pushing the same commits again does not replace what the owner may be approving.
+    pub(crate) fn create(&self, content: &ApprovalContent<'_>) -> Result<Held, StoreError> {
         create_in(&self.locked(), content)
     }
 
@@ -143,10 +151,8 @@ impl ApprovalStore {
     }
 
     /// The diff of approval `id`'s workflow changes.
-    pub(crate) fn workflow_diff(&self, id: &ApprovalId) -> Result<String, StoreError> {
-        Ok(std::fs::read_to_string(
-            dir_of(&self.dir, id).join(DIFF_FILE),
-        )?)
+    pub(crate) fn workflow_diff(&self, id: &ApprovalId) -> Result<Vec<u8>, StoreError> {
+        Ok(std::fs::read(dir_of(&self.dir, id).join(DIFF_FILE))?)
     }
 
     /// Uses approval `id` once: it must be pending, unexpired, and have the record `digest`.
@@ -203,12 +209,15 @@ impl Step<'_> {
     }
 }
 
-fn create_in(
-    locked: &Locked<'_>,
-    content: &ApprovalContent<'_>,
-) -> Result<(Sha256Digest, Vec<StoredApproval>), StoreError> {
+fn create_in(locked: &Locked<'_>, content: &ApprovalContent<'_>) -> Result<Held, StoreError> {
     let record = content.record;
-    let superseded = supersede(locked, record)?;
+    if let Some(existing) = pending_of_same_push(locked.dir, record)? {
+        return Ok(Held {
+            approval: existing,
+            is_new: false,
+            superseded: Vec::new(),
+        });
+    }
     let digest = record_digest(record).map_err(std::io::Error::other)?;
     let incoming = locked
         .dir
@@ -216,7 +225,36 @@ fn create_in(
     write_new_approval(&incoming, content, &digest)?;
     std::fs::rename(&incoming, dir_of(locked.dir, &record.approval_id))?;
     sync_directory(locked.dir)?;
-    Ok((digest, superseded))
+    Ok(Held {
+        superseded: supersede(locked, record)?,
+        is_new: true,
+        approval: StoredApproval {
+            record: record.clone(),
+            digest,
+            state: ApprovalState::Pending,
+        },
+    })
+}
+
+/// The pending approval that binds the same push as `record`, if there is one.
+fn pending_of_same_push(
+    dir: &Path,
+    record: &ApprovalRecord,
+) -> Result<Option<StoredApproval>, StoreError> {
+    Ok(pending(dir)?
+        .into_iter()
+        .find(|approval| binds_same_push(&approval.record, record)))
+}
+
+/// Whether two records bind the same push: everything but their ID and times is equal.
+fn binds_same_push(record: &ApprovalRecord, other: &ApprovalRecord) -> bool {
+    is_for_same_branch(record, other)
+        && record.lease == other.lease
+        && record.new_oid == other.new_oid
+        && record.commits == other.commits
+        && record.bundle_sha256 == other.bundle_sha256
+        && record.workflow_changes == other.workflow_changes
+        && record.workflow_diff_sha256 == other.workflow_diff_sha256
 }
 
 fn consume_in(
@@ -269,13 +307,14 @@ fn recover_in(locked: &Locked<'_>) -> Result<Vec<StoredApproval>, StoreError> {
         .collect()
 }
 
-/// Marks the pending approvals of `record`'s branch superseded.
+/// Marks the pending approvals of `record`'s branch, other than `record`'s own, superseded.
 fn supersede(
     locked: &Locked<'_>,
     record: &ApprovalRecord,
 ) -> Result<Vec<StoredApproval>, StoreError> {
     pending(locked.dir)?
         .into_iter()
+        .filter(|approval| approval.record.approval_id != record.approval_id)
         .filter(|approval| is_for_same_branch(&approval.record, record))
         .map(|approval| append(locked, approval, Step::to(ApprovalState::Superseded)))
         .collect()
@@ -373,7 +412,7 @@ fn write_new_approval(
     let record = canonical_record(content.record).map_err(std::io::Error::other)?;
     write_synced(&incoming.join(RECORD_FILE), &record)?;
     write_synced(&incoming.join(BUNDLE_FILE), content.bundle)?;
-    write_synced(&incoming.join(DIFF_FILE), content.workflow_diff.as_bytes())?;
+    write_synced(&incoming.join(DIFF_FILE), content.workflow_diff)?;
     let created = Event {
         state: ApprovalState::Pending,
         at: content.record.created_at.clone(),

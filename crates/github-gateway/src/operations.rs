@@ -88,6 +88,7 @@ impl Operations {
         })?;
         let approvals =
             ApprovalStore::open(&config.state_dir, Clock::system()).map_err(approvals_unusable)?;
+        remove_step_up_tokens(&config.state_dir.join(STEP_UP_DIR))?;
         let step_up = config
             .step_up
             .as_ref()
@@ -123,6 +124,18 @@ impl Operations {
     /// Records a step an approval took in the audit log.
     pub(crate) fn audit_step(&self, step: &ApprovalStep<'_>) {
         self.audit.record_approval(step);
+    }
+}
+
+/// Removes the step-up token directories a stopped Gateway may have left, so no token outlives
+/// the process that minted it on disk.
+fn remove_step_up_tokens(dir: &std::path::Path) -> Result<(), StartupError> {
+    match std::fs::remove_dir_all(dir) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(StartupError::State {
+            what: "the step-up token directory",
+            source,
+        }),
+        Err(_) | Ok(()) => Ok(()),
     }
 }
 
