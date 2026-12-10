@@ -39,9 +39,9 @@ pub(super) async fn hold(
 ) -> Outcome<ApprovalPending> {
     let params = session.plan.params;
     let diff = workflow_diff(&session.mirror, &review.commits).await?;
-    let bundle = STANDARD
-        .decode(params.bundle.as_base64())
-        .map_err(|_| Refusal::internal("the checked bundle is no longer base64"))?;
+    let bundle = STANDARD.decode(params.bundle.as_base64()).map_err(|_| {
+        Refusal::internal("cannot hold the push: the checked bundle is no longer base64")
+    })?;
     let now = ops.approvals.now();
     let record = ApprovalRecord {
         schema: ApprovalRecordSchema::V1,
@@ -62,7 +62,12 @@ pub(super) async fn hold(
         bundle: &bundle,
         workflow_diff: &diff,
     };
-    let held = ops.approvals.create(&content).map_err(store_refusal)?;
+    keep_pending(ops, &content)
+}
+
+/// Stores `content` as a pending approval and audits what that did.
+fn keep_pending(ops: &Operations, content: &ApprovalContent<'_>) -> Outcome<ApprovalPending> {
+    let held = ops.approvals.create(content).map_err(store_refusal)?;
     if held.is_new {
         ops.audit_step(&ApprovalStep::new(ApprovalEvent::Requested, &held.approval));
     }
@@ -109,7 +114,10 @@ pub(crate) fn show(ops: &Operations, id: &ApprovalId) -> Outcome<ApprovalDetail>
     let approval = ops.approvals.load(id).map_err(store_refusal)?;
     let diff = ops.approvals.workflow_diff(id).map_err(store_refusal)?;
     if sha256_digest(&diff) != approval.record.workflow_diff_sha256 {
-        return Err(store_refusal(StoreError::Mismatch));
+        return Err(Refusal::gateway(
+            ErrorCode::ApprovalMismatch,
+            "cannot show the approval: its stored diff is not the one the record binds",
+        ));
     }
     Ok(ApprovalDetail {
         record: approval.record,

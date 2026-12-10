@@ -141,12 +141,15 @@ fn set_commit(parsed: &mut RawChanges, field: &[u8]) -> Outcome<()> {
 
 /// Adds the change `meta` describes to `path`, if the path is a workflow path it has not added.
 fn add_change(parsed: &mut RawChanges, meta: &[u8], path: Option<&[u8]>) -> Outcome<()> {
-    let path = path.ok_or_else(|| Refusal::internal("git printed a change without its path"))?;
+    let path = path.ok_or_else(|| {
+        Refusal::internal("cannot read the new commits' changes: git printed one without its path")
+    })?;
     let change = WorkflowChange {
-        commit: parsed
-            .commit
-            .clone()
-            .ok_or_else(|| Refusal::internal("git printed a change before its commit"))?,
+        commit: parsed.commit.clone().ok_or_else(|| {
+            Refusal::internal(
+                "cannot read the new commits' changes: git printed one before its commit",
+            )
+        })?,
         change: kind_of(&String::from_utf8_lossy(meta)),
         path: String::from_utf8_lossy(path).into_owned(),
     };
@@ -166,7 +169,7 @@ fn refuse_unshowable(path: &[u8]) -> Outcome<()> {
         Ok(())
     } else {
         Err(invalid(&format!(
-            "the workflow path {} is not UTF-8 or holds control characters",
+            "cannot show the push to the owner: the workflow path {} is not UTF-8 or holds control characters",
             visible_text(path)
         )))
     }

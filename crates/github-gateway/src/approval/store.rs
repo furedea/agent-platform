@@ -243,11 +243,11 @@ fn pending_of_same_push(
 ) -> Result<Option<StoredApproval>, StoreError> {
     Ok(pending(dir)?
         .into_iter()
-        .find(|approval| binds_same_push(&approval.record, record)))
+        .find(|approval| is_same_push(&approval.record, record)))
 }
 
 /// Whether two records bind the same push: everything but their ID and times is equal.
-fn binds_same_push(record: &ApprovalRecord, other: &ApprovalRecord) -> bool {
+fn is_same_push(record: &ApprovalRecord, other: &ApprovalRecord) -> bool {
     is_for_same_branch(record, other)
         && record.lease == other.lease
         && record.new_oid == other.new_oid
