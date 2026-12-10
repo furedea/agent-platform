@@ -53,7 +53,7 @@ Out:
 
 | Path                | Contents                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------- |
-| `crates/`           | Rust crates (Gateway, `gh-gw`, the protocol types they share, test doubles)         |
+| `crates/`           | Rust crates (Gateway, `gh-gw`, the protocol types, the owner prompt, test doubles)  |
 | `packages/`, `web/` | TypeScript packages (Control Plane) and the browser UI, added when started          |
 | `deploy/`           | Deployment configuration, added when the first component is deployed                |
 | `docs/adr/`         | Architecture decision records                                                       |

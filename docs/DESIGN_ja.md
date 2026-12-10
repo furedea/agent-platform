@@ -16,6 +16,7 @@ protocol 型，GitHub Gateway，`gh-gw` は実装済みで，偽の GitHub と�
 | `github-gateway-protocol`（要求の型，ルール）                          | 実装済み，CI でテスト                                |
 | GitHub Gateway（常駐プロセス）                                         | 実装済み，CI でテスト（[#291 の計画][plan]の段階 2） |
 | `gh-gw`（薄い client）                                                 | 実装済み，CI でテスト（段階 2）                      |
+| workflow を変える push の Step-up 承認（Mac，[#13][13] の Phase 1）    | 実装済み，CI でテスト．端末の認証表示は手動確認      |
 | Mac の配線（launchd ジョブ，トークンと socket のパス，sandbox の規則） | **Planned**，段階 3（dotfiles と agent-config）      |
 | エージェントから見える write トークンの廃止                            | **Planned**，段階 4                                  |
 | 管理 VM のデプロイ                                                     | **Planned**，[#181][181] の一部．未着手              |
@@ -56,7 +57,7 @@ protocol 型，GitHub Gateway，`gh-gw` は実装済みで，偽の GitHub と�
 
 **5. GitHub の規則に任せ，重複して持たない．**
 
-- 決定：`main protection` ruleset（pull request 必須，承認 1，`all-green`，squash のみ，force push 禁止，削除禁止），App に `workflows` 権限がないこと，Gateway のトークンだけが持つ `actions:write` は，GitHub が強制する．Gateway が規則を繰り返すのは，GitHub がどこでも強制するわけではない場合だけである．ruleset がない repo もありうるので，default branch と tag への push はすべての repo で拒否し，上記の出さない操作は省く．ruleset がある repo では GitHub と重なるが，これは多層防御として意図している．
+- 決定：`main protection` ruleset（pull request 必須，承認 1，`all-green`，squash のみ，force push 禁止，削除禁止），下記の step-up トークン以外のどのトークンも `workflows` 権限を持たないこと，Gateway のトークンだけが持つ `actions:write` は，GitHub が強制する．Gateway が規則を繰り返すのは，GitHub がどこでも強制するわけではない場合だけである．ruleset がない repo もありうるので，default branch と tag への push はすべての repo で拒否し，上記の出さない操作は省く．ruleset がある repo では GitHub と重なるが，これは多層防御として意図している．
 - 理由：規則の複製は元の規則からずれていく．保護があると主張する設計は，誰が強制するのかを示さなければならない．
 - 出典：[#291 §1][291]，[決定コメント][291-decision]．
 
@@ -71,6 +72,12 @@ protocol 型，GitHub Gateway，`gh-gw` は実装済みで，偽の GitHub と�
 - 決定：protocol は，検証付きの newtype を持つ手書きの Rust 型である．生の要求は境界で一度だけ parse し，その先ではすべての値が構築時点で妥当である．JSON Schema は，Rust 以外の利用者が現れたときにだけ（schemars で）導出する．
 - 理由：schema を先に置く選択肢を実測すると，2 つ目の validator を動かさない限り，schema が禁じる要求を受理してしまった．規則そのものでもある 1 つの parser のほうが，レビューしやすい．
 - ADR: [0002](adr/0002_repository_layout_and_protocol_types.md)．#181 §6 からは外れており，#181 にその逸脱を記録している．
+
+**8. workflow ファイルを変える push は owner の承認を待ち，そのためだけに mint したトークンで push する．**
+
+- 決定：Gateway は，新規 commit が `.github/workflows/` に触れる push を，`SHA256(RFC8785_JCS(record))` で束縛した record として保留する．owner はエージェントから届かない socket で承認し，端末で本人確認する．Gateway はその後 push を検査し直し，その repo だけに `contents` と `workflows` の write を持つトークンを mint して push し，トークンを revoke する．エージェントは承認の状態を読むことしかできない．
+- 理由：エージェントのトークンに `workflows` write を与えると，プロンプトインジェクションされたエージェントが CI を変えて人目に触れずに動かせる．一方，そうした push をすべて拒否すると，owner が手で push するまでレーンが止まっていた．
+- 出典：[#13][13] とその計画コメント，端末の本人確認は [ADR-0003][adr3]，[Gateway の README](../crates/github-gateway/README.md#step-up-approval)．
 
 ## 検討した代替案
 
@@ -170,5 +177,7 @@ Mac, one OS user
 [291]: https://github.com/furedea/agent-config/issues/291
 [291-decision]: https://github.com/furedea/agent-config/issues/291#issuecomment-7304136370
 [plan]: https://github.com/furedea/agent-config/issues/291#issuecomment-7305650314
+[13]: https://github.com/furedea/agent-platform/issues/13
 [adr1]: adr/0001_per_component_languages.md
 [adr2]: adr/0002_repository_layout_and_protocol_types.md
+[adr3]: adr/0003_owner_verification_with_local_authentication.md
