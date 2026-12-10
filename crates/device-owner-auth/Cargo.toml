@@ -1,0 +1,47 @@
+[package]
+name = "device-owner-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Asks the owner at a macOS device to confirm an action with LocalAuthentication"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
+
+[dependencies]
+thiserror = "2"
+
+# The workspace forbids unsafe code. Calling LocalAuthentication through Objective-C needs it, so
+# this crate alone denies it instead, allows it only where a block is marked with the reason, and
+# requires a SAFETY comment on each such block (docs/adr/0003_owner_verification_with_local_authentication.md).
+# The rest repeats the workspace lints, which Cargo cannot override one at a time.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+mod_module_files = "warn"
+wildcard_enum_match_arm = "warn"
+iter_over_hash_type = "warn"
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+tests_outside_test_module = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+indexing_slicing = "deny"
+expect_used = "deny"
+str_to_string = "warn"
