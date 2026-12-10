@@ -1,0 +1,178 @@
+{
+  "ApprovalRecord": {
+    "valid": [
+      {
+        "description": "a record of a push that changes a workflow file",
+        "instance": {
+          "schema": "github-gateway/approval-record/v1",
+          "approval_id": "0123456789abcdef0123456789abcdef",
+          "repository": "furedea/agent-platform",
+          "branch": "ci/pin-actions",
+          "lease": {
+            "expect": "at",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z",
+          "expires_at": "2026-12-10T09:15:00Z"
+        }
+      },
+      {
+        "description": "a record of a new branch",
+        "instance": {
+          "schema": "github-gateway/approval-record/v1",
+          "approval_id": "0123456789abcdef0123456789abcdef",
+          "repository": "furedea/agent-platform",
+          "branch": "ci/pin-actions",
+          "lease": {
+            "expect": "absent"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z",
+          "expires_at": "2026-12-10T09:15:00Z"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "another schema version",
+        "rejected_at": "/schema",
+        "instance": {
+          "schema": "github-gateway/approval-record/v2",
+          "approval_id": "0123456789abcdef0123456789abcdef",
+          "repository": "furedea/agent-platform",
+          "branch": "ci/pin-actions",
+          "lease": {
+            "expect": "at",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z",
+          "expires_at": "2026-12-10T09:15:00Z"
+        }
+      },
+      {
+        "description": "a number where the record holds only strings",
+        "rejected_at": "/approval_id",
+        "instance": {
+          "schema": "github-gateway/approval-record/v1",
+          "approval_id": 12345,
+          "repository": "furedea/agent-platform",
+          "branch": "ci/pin-actions",
+          "lease": {
+            "expect": "at",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z",
+          "expires_at": "2026-12-10T09:15:00Z"
+        }
+      },
+      {
+        "description": "no expiry",
+        "rejected_at": "",
+        "instance": {
+          "schema": "github-gateway/approval-record/v1",
+          "approval_id": "0123456789abcdef0123456789abcdef",
+          "repository": "furedea/agent-platform",
+          "branch": "ci/pin-actions",
+          "lease": {
+            "expect": "at",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z"
+        }
+      },
+      {
+        "description": "a branch outside the agent branches",
+        "rejected_at": "/branch",
+        "instance": {
+          "schema": "github-gateway/approval-record/v1",
+          "approval_id": "0123456789abcdef0123456789abcdef",
+          "repository": "furedea/agent-platform",
+          "branch": "main",
+          "lease": {
+            "expect": "at",
+            "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "commits": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "workflow_changes": [
+            {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "path": ".github/workflows/ci.yml",
+              "change": "modified"
+            }
+          ],
+          "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "created_at": "2026-12-10T09:00:00Z",
+          "expires_at": "2026-12-10T09:15:00Z"
+        }
+      }
+    ]
+  }
+}

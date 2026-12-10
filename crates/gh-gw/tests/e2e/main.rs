@@ -9,6 +9,7 @@
 
 #![cfg(test)]
 
+mod approvals;
 mod cli;
 mod fetch;
 mod issues;

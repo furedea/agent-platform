@@ -36,6 +36,8 @@ pub(crate) enum Target {
     ThreadId(String),
     /// A workflow run's database ID.
     RunId(u64),
+    /// A step-up approval.
+    ApprovalId(String),
 }
 
 impl RequestSummary {
@@ -87,6 +89,11 @@ fn summarize(request: &Request) -> RequestSummary {
         Request::RunLogs(p) => on("run.logs", &p.repository, run(p.run_id)),
         Request::RunRerunFailed(p) => on("run.rerun_failed", &p.repository, run(p.run_id)),
         Request::RepoFetch(p) => summary("repo.fetch", &p.repository, fetched_branches(p)),
+        Request::ApprovalStatus(p) => on(
+            "approval.status",
+            &p.repository,
+            Target::ApprovalId(p.approval_id.as_str().to_owned()),
+        ),
     }
 }
 
@@ -104,7 +111,7 @@ fn on(op: &'static str, repository: &Repository, target: Target) -> RequestSumma
 
 /// `text` for the audit log, or a note in its place when it holds a credential: a branch name or
 /// a thread ID is chosen by the agent, and the log never holds a credential.
-fn recorded(text: &str) -> String {
+pub(crate) fn recorded(text: &str) -> String {
     if find_secret(text.as_bytes()).is_some() {
         REDACTED.to_owned()
     } else {

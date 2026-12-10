@@ -5,8 +5,9 @@ use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{ErrorCode, ObjectId};
 
 use crate::error::{Outcome, Refusal};
-use crate::git::GitFailure;
+use crate::git::{GitFailure, Remote};
 use crate::mirror::Mirror;
+use crate::token::Token;
 
 /// A branch moving from where the remote has it to a new commit.
 #[derive(Debug)]
@@ -31,6 +32,25 @@ pub(crate) enum PushEffect {
 /// Points the remote's branch at the new commit, only if it is still at the expected one, so a
 /// push never overwrites work it has not seen.
 pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> Outcome<PushEffect> {
+    push_branch_to(mirror, mirror.remote(), update).await
+}
+
+/// Like [`push_branch`], with `token` in place of the write token: the step-up token of an
+/// approved push.
+pub(crate) async fn push_branch_with(
+    mirror: &Mirror,
+    token: Token,
+    update: &BranchUpdate<'_>,
+) -> Outcome<PushEffect> {
+    let remote = Remote::new(mirror.remote().url().to_owned(), token);
+    push_branch_to(mirror, &remote, update).await
+}
+
+async fn push_branch_to(
+    mirror: &Mirror,
+    remote: &Remote,
+    update: &BranchUpdate<'_>,
+) -> Outcome<PushEffect> {
     let branch = update.branch;
     let expected = update.expected.map_or("", ObjectId::as_str);
     let lease = format!("--force-with-lease=refs/heads/{branch}:{expected}");
@@ -40,10 +60,10 @@ pub(crate) async fn push_branch(mirror: &Mirror, update: &BranchUpdate<'_>) -> O
         "--porcelain",
         "--no-verify",
         &lease,
-        mirror.remote().url(),
+        remote.url(),
         &refspec,
     ];
-    let pushed = mirror.git().run_remote(mirror.remote(), &args).await;
+    let pushed = mirror.git().run_remote(remote, &args).await;
     pushed
         .map(|report| effect_of(&report))
         .map_err(|failure| push_refusal(&failure))

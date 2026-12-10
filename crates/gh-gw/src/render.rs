@@ -1,8 +1,8 @@
 //! What gh-gw prints: a short summary for people, or JSON for programs.
 
 use github_gateway_protocol::{
-    ErrorCause, ErrorResponse, GitPushResult, JobLog, ObjectId, RepoFetchResult, Response,
-    RunLogsResult,
+    ApprovalPending, ApprovalStatusResult, ErrorCause, ErrorResponse, GitPushOutcome,
+    GitPushResult, JobLog, ObjectId, RepoFetchResult, Response, RunLogsResult,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -21,7 +21,9 @@ pub(crate) fn success(response: &Response, json: bool) -> Result<String, Failure
 /// The text for standard output of a request the Gateway carried out.
 fn summary(response: &Response) -> Result<String, Failure> {
     match response {
-        Response::GitPush(result) => Ok(pushed(result)),
+        Response::GitPush(GitPushOutcome::Pushed(result)) => Ok(pushed(result)),
+        Response::GitPush(GitPushOutcome::ApprovalRequired(pending)) => Ok(held(pending)),
+        Response::ApprovalStatus(status) => Ok(approval_status(status)),
         Response::PrCreate(pull) | Response::PrEdit(pull) => Ok(line(&pull.url)),
         Response::IssueCreate(issue) | Response::IssueEdit(issue) => Ok(line(&issue.url)),
         Response::PrComment(comment)
@@ -81,6 +83,43 @@ fn pushed(result: &GitPushResult) -> String {
         "pushed {}: {old} -> {}",
         result.branch.as_str(),
         result.new_oid.as_str()
+    ))
+}
+
+/// A push the Gateway holds: what the owner has to approve, and how to follow it.
+fn held(pending: &ApprovalPending) -> String {
+    let mut text = line(&format!(
+        "held {} at {} for the owner's approval {} (expires {}); nothing was pushed",
+        pending.branch.as_str(),
+        pending.new_oid.as_str(),
+        pending.approval_id.as_str(),
+        pending.expires_at,
+    ));
+    for change in &pending.workflow_changes {
+        let kind = serde_json::to_value(change.change).unwrap_or_default();
+        text.push_str(&line(&format!(
+            "  {} {} in {}",
+            kind.as_str().unwrap_or("changed"),
+            change.path,
+            change.commit.as_str()
+        )));
+    }
+    text.push_str(&line(&format!(
+        "follow it with: gh-gw approval status --repo <owner/name> {}",
+        pending.approval_id.as_str()
+    )));
+    text
+}
+
+fn approval_status(status: &ApprovalStatusResult) -> String {
+    let state = serde_json::to_value(status.state).unwrap_or_default();
+    line(&format!(
+        "approval {} of {} at {}: {} (expires {})",
+        status.approval_id.as_str(),
+        status.branch.as_str(),
+        status.new_oid.as_str(),
+        state.as_str().unwrap_or("unknown"),
+        status.expires_at,
     ))
 }
 

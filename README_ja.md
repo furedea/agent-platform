@@ -45,7 +45,7 @@ agent-platform は，1 人のオーナーに代わってコーディングエー
 
 | パス                | 内容                                                                            |
 | ------------------- | ------------------------------------------------------------------------------- |
-| `crates/`           | Rust の crate（Gateway，`gh-gw`，それらが共有する protocol 型，テスト用の代役） |
+| `crates/`           | Rust の crate（Gateway，`gh-gw`，protocol 型，owner の本人確認，テスト用の代役）  |
 | `packages/`, `web/` | TypeScript のパッケージ（Control Plane）とブラウザ UI．着手するときに追加する   |
 | `deploy/`           | デプロイ設定．最初の構成要素をデプロイするときに追加する                        |
 | `docs/adr/`         | Architecture Decision Record                                                    |

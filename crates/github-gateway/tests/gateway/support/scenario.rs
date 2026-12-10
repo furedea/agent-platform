@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::git_fixture::{Prepared, Work};
-use super::harness::{Harness, REPO};
+use super::harness::{Harness, Options, REPO};
 
 /// The branch the agent in these tests works on, and its name as it appears in a URL.
 pub(crate) const BRANCH: &str = "feat/work";
@@ -12,6 +12,19 @@ pub(crate) const BRANCH_IN_URL: &str = "feat%2Fwork";
 /// A Gateway whose repository exists on GitHub (default branch `main`, no rules) and as a remote.
 pub(crate) async fn with_repository() -> (Harness, Work) {
     let harness = Harness::start().await;
+    let work = harness.remotes.create(REPO);
+    harness.stub_repository(REPO, "main");
+    harness.stub_rules(BRANCH_IN_URL, &json!([]));
+    (harness, work)
+}
+
+/// Like [`with_repository`], with pushes that change workflow files waiting for the owner.
+pub(crate) async fn with_step_up_repository() -> (Harness, Work) {
+    let harness = Harness::start_with(&Options {
+        step_up: true,
+        ..Options::default()
+    })
+    .await;
     let work = harness.remotes.create(REPO);
     harness.stub_repository(REPO, "main");
     harness.stub_rules(BRANCH_IN_URL, &json!([]));

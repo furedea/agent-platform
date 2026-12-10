@@ -1,6 +1,8 @@
 //! The operations of the protocol: each checks its request against the Gateway's configuration
 //! and GitHub's state, then carries it out.
 
+pub(crate) mod approval;
+mod approved_push;
 mod comment;
 mod fetch;
 mod issue;
@@ -10,19 +12,28 @@ mod review_comments;
 mod review_thread;
 mod workflow_run;
 
+use std::sync::Arc;
+
 use github_gateway_protocol::{ErrorCode, Repository, Request, Response};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::approval::{ApprovalStore, Clock};
+use crate::audit::{ApprovalStep, AuditLog};
 use crate::branch_ownership::BranchOwnership;
-use crate::config::{AppLogin, GatewayConfig, TrustedOwners};
+use crate::config::{AppLogin, GatewayConfig, StepUpConfig, TrustedOwners};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
 use crate::mirror::Mirrors;
+use crate::owner_verification::OwnerVerifier;
 use crate::push_ledger::PushLedger;
 use crate::request_summary::RequestSummary;
 use crate::secrets::find_secret;
+use crate::step_up::{MintCommandIssuer, StepUpIssuer};
 use crate::token::TokenFile;
+
+/// The directory in the state directory where step-up tokens are written, each for a moment.
+const STEP_UP_DIR: &str = "step_up";
 
 /// Why the Gateway cannot start.
 #[derive(Debug, thiserror::Error)]
@@ -53,18 +64,40 @@ pub(crate) struct Operations {
     mirrors: Mirrors,
     max_bundle_bytes: usize,
     max_payload_bytes: usize,
+    approvals: ApprovalStore,
+    /// Present when pushes that change workflow files wait for the owner's approval.
+    step_up: Option<Box<dyn StepUpIssuer>>,
+    /// Asks the owner before an approval is used.
+    verifier: Arc<dyn OwnerVerifier>,
+    audit: Arc<AuditLog>,
 }
 
 impl Operations {
-    /// The operations configured by `config`.
-    pub(crate) fn new(config: &GatewayConfig) -> Result<Self, StartupError> {
+    /// The operations configured by `config`, auditing to `audit`, asking the owner with
+    /// `verifier`.
+    pub(crate) fn new(
+        config: &GatewayConfig,
+        audit: Arc<AuditLog>,
+        verifier: Arc<dyn OwnerVerifier>,
+    ) -> Result<Self, StartupError> {
         let token = TokenFile::at(config.token_path.clone());
         let github = GithubClient::new(config.api_url(), token)?;
         let ledger = PushLedger::open(&config.state_dir).map_err(|source| StartupError::State {
             what: "the push ledger",
             source,
         })?;
+        let approvals =
+            ApprovalStore::open(&config.state_dir, Clock::system()).map_err(approvals_unusable)?;
+        remove_step_up_tokens(&config.state_dir.join(STEP_UP_DIR))?;
+        let step_up = config
+            .step_up
+            .as_ref()
+            .map(|step_up| issuer_for(step_up, config, &github));
         Ok(Self {
+            approvals,
+            step_up,
+            verifier,
+            audit,
             ownership: BranchOwnership::new(ledger, github.clone(), config.app_login.clone()),
             mirrors: Mirrors::new(
                 config.mirrors_dir.clone(),
@@ -87,6 +120,45 @@ impl Operations {
         require_trusted(&self.trusted_owners, summary.repository())?;
         dispatch(self, request).await
     }
+
+    /// Records a step an approval took in the audit log.
+    pub(crate) fn audit_step(&self, step: &ApprovalStep<'_>) {
+        self.audit.record_approval(step);
+    }
+}
+
+/// Removes the step-up token directories a stopped Gateway may have left, so no token outlives
+/// the process that minted it on disk.
+fn remove_step_up_tokens(dir: &std::path::Path) -> Result<(), StartupError> {
+    match std::fs::remove_dir_all(dir) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(StartupError::State {
+            what: "the step-up token directory",
+            source,
+        }),
+        Err(_) | Ok(()) => Ok(()),
+    }
+}
+
+fn approvals_unusable(source: std::io::Error) -> StartupError {
+    StartupError::State {
+        what: "the approval store",
+        source,
+    }
+}
+
+/// The issuer of step-up tokens `step_up` configures, with token directories in the state
+/// directory.
+fn issuer_for(
+    step_up: &StepUpConfig,
+    config: &GatewayConfig,
+    github: &GithubClient,
+) -> Box<dyn StepUpIssuer> {
+    let issuer = MintCommandIssuer::new(
+        step_up.mint_command.clone(),
+        config.state_dir.join(STEP_UP_DIR),
+        github.clone(),
+    );
+    Box::new(issuer)
 }
 
 /// Refuses a repository whose owner is not trusted.
@@ -131,6 +203,7 @@ async fn dispatch(ops: &Operations, request: &Request) -> Outcome<Response> {
             .await
             .map(Response::RunRerunFailed),
         Request::RepoFetch(p) => fetch::repo_fetch(ops, p).await.map(Response::RepoFetch),
+        Request::ApprovalStatus(p) => approval::status(ops, p).map(Response::ApprovalStatus),
     }
 }
 

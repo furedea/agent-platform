@@ -1,0 +1,104 @@
+{
+  "AdminRequest": {
+    "valid": [
+      {
+        "description": "show one approval",
+        "instance": {
+          "op": "approval.show",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "no approval ID",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "approval.show",
+          "params": {}
+        }
+      }
+    ]
+  },
+  "AdminResponse": {
+    "valid": [
+      {
+        "description": "an approval with the diff of its workflow files",
+        "instance": {
+          "op": "approval.show",
+          "result": {
+            "record": {
+              "schema": "github-gateway/approval-record/v1",
+              "approval_id": "0123456789abcdef0123456789abcdef",
+              "repository": "furedea/agent-platform",
+              "branch": "ci/pin-actions",
+              "lease": {
+                "expect": "at",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "commits": [
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              ],
+              "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "workflow_changes": [
+                {
+                  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "path": ".github/workflows/ci.yml",
+                  "change": "modified"
+                }
+              ],
+              "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "created_at": "2026-12-10T09:00:00Z",
+              "expires_at": "2026-12-10T09:15:00Z"
+            },
+            "record_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+            "state": "pending",
+            "workflow_diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a record digest that is not SHA-256 hex",
+        "rejected_at": "/result/record_digest",
+        "instance": {
+          "op": "approval.show",
+          "result": {
+            "record": {
+              "schema": "github-gateway/approval-record/v1",
+              "approval_id": "0123456789abcdef0123456789abcdef",
+              "repository": "furedea/agent-platform",
+              "branch": "ci/pin-actions",
+              "lease": {
+                "expect": "at",
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "commits": [
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              ],
+              "bundle_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "workflow_changes": [
+                {
+                  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "path": ".github/workflows/ci.yml",
+                  "change": "modified"
+                }
+              ],
+              "workflow_diff_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "created_at": "2026-12-10T09:00:00Z",
+              "expires_at": "2026-12-10T09:15:00Z"
+            },
+            "record_digest": "abc",
+            "state": "pending",
+            "workflow_diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n"
+          }
+        }
+      }
+    ]
+  }
+}

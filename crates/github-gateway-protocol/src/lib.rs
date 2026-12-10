@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 mod account;
+mod admin;
+mod approval;
 mod error_response;
 mod git;
 mod github;
@@ -11,6 +13,15 @@ mod response;
 mod text;
 
 pub use account::{Repository, RepositoryError};
+pub use admin::{
+    AdminRequest, AdminResponse, ApprovalDecision, ApprovalDetail, ApprovalEntry, ApprovalExecuted,
+    ApprovalList, ApprovalSelector, NoParams,
+};
+pub use approval::{
+    ApprovalId, ApprovalIdError, ApprovalPending, ApprovalRecord, ApprovalRecordSchema,
+    ApprovalRef, ApprovalState, ApprovalStatusResult, GitPushOutcome, Sha256Digest,
+    Sha256DigestError, WorkflowChange, WorkflowChangeKind,
+};
 pub use error_response::{
     ErrorCause, ErrorCode, ErrorFieldsError, ErrorResponse, HttpStatus, HttpStatusError,
 };

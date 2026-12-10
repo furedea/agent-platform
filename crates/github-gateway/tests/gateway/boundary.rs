@@ -1,6 +1,8 @@
 //! What the Gateway refuses before it asks GitHub anything: malformed requests, oversized
 //! requests, untrusted repositories, and every operation that is not on the closed list.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::support::harness::{Harness, Options, assert_all_refused, send_all};
@@ -71,6 +73,7 @@ async fn operations_that_are_not_offered_are_refused_without_a_call_to_github() 
 async fn a_request_over_the_limit_is_refused_by_its_size_before_it_is_parsed() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 1024,
+        ..Options::default()
     })
     .await;
 
@@ -122,7 +125,7 @@ async fn a_second_gateway_cannot_use_the_state_directory_of_a_running_one() {
     }))
     .unwrap();
 
-    let second = github_gateway::Gateway::new(&config);
+    let second = github_gateway::Gateway::new(&config, Arc::new(github_gateway::NoOwnerVerifier));
 
     assert!(matches!(
         second,
@@ -146,7 +149,7 @@ async fn a_second_gateway_cannot_use_the_mirror_directory_of_a_running_one_eithe
     }))
     .unwrap();
 
-    let second = github_gateway::Gateway::new(&config);
+    let second = github_gateway::Gateway::new(&config, Arc::new(github_gateway::NoOwnerVerifier));
 
     assert!(matches!(
         second,
@@ -169,5 +172,7 @@ async fn one_directory_may_serve_as_both_state_and_mirrors() {
     }))
     .unwrap();
 
-    assert!(github_gateway::Gateway::new(&config).is_ok());
+    assert!(
+        github_gateway::Gateway::new(&config, Arc::new(github_gateway::NoOwnerVerifier)).is_ok()
+    );
 }

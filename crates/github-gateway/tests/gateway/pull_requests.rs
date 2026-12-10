@@ -354,6 +354,7 @@ async fn reading_a_pull_request_that_does_not_exist_is_not_found() {
 async fn a_diff_larger_than_a_response_may_be_is_refused() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 4096,
+        ..Options::default()
     })
     .await;
     stub_pr_read(&harness);
@@ -374,6 +375,7 @@ fn small_file(index: usize) -> Value {
 async fn parts_that_fit_alone_but_not_together_are_refused() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 6000,
+        ..Options::default()
     })
     .await;
     let head = json!({ "number": 7, "head": { "sha": "a".repeat(40) } });

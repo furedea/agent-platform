@@ -1,9 +1,9 @@
 //! A Gateway wired to a fake GitHub and local remotes, and what a test needs to talk to it.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use github_gateway::{Caller, Gateway, GatewayConfig};
+use github_gateway::{Caller, Gateway, GatewayConfig, OwnerNotVerified, OwnerVerifier};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -18,10 +18,14 @@ pub(crate) const REPO: &str = "furedea/platform";
 pub(crate) const BRANCH_TIP: &str = "9999999999999999999999999999999999999999";
 /// The App's login as GitHub's REST API writes it.
 pub(crate) const APP: &str = "furedea-agent[bot]";
+/// The repository-scoped token the step-up mint command writes in these tests.
+pub(crate) const STEP_UP_TOKEN: &str = "ghs_step_up_token_that_must_never_leak_either";
 
 /// What the Gateway is started with.
 pub(crate) struct Options {
     pub(crate) max_payload_bytes: usize,
+    /// Whether pushes that change workflow files wait for the owner's approval.
+    pub(crate) step_up: bool,
 }
 
 pub(crate) struct Harness {
@@ -29,6 +33,15 @@ pub(crate) struct Harness {
     pub(crate) remotes: Remotes,
     pub(crate) dir: TempDir,
     pub(crate) gateway: Arc<Gateway>,
+    pub(crate) owner: Arc<FakeOwner>,
+    config: GatewayConfig,
+}
+
+/// The owner at the device: confirms or refuses each prompt, and remembers what it was shown.
+#[derive(Debug, Default)]
+pub(crate) struct FakeOwner {
+    refuses: Mutex<bool>,
+    prompts: Mutex<Vec<String>>,
 }
 
 /// The Gateway's answer, as JSON.
@@ -40,6 +53,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             max_payload_bytes: 8 * 1024 * 1024,
+            step_up: false,
         }
     }
 }
@@ -60,13 +74,57 @@ impl Harness {
             root: dir.path().to_path_buf(),
         };
         let config = config(&wiring, options);
-        let gateway = Arc::new(Gateway::new(&config).unwrap());
+        stub_step_up_token(&github);
+        let owner = Arc::new(FakeOwner::default());
+        let gateway = start_gateway(&config, &owner);
         Self {
             github,
             remotes,
             dir,
             gateway,
+            owner,
+            config,
         }
+    }
+
+    /// Stops the Gateway and starts a new one on the same directories, as a restart would.
+    pub(crate) fn restart(&mut self) {
+        let placeholder = tempfile::tempdir().unwrap();
+        let stopped = std::mem::replace(
+            &mut self.gateway,
+            Arc::new(
+                Gateway::new(&scratch_config(placeholder.path()), self.owner.clone()).unwrap(),
+            ),
+        );
+        drop(stopped);
+        self.gateway = restart_gateway(&self.config, &self.owner);
+    }
+
+    /// Restarts the Gateway trusting only `owners`, as after a change of its configuration.
+    pub(crate) fn restart_trusting(&mut self, owners: &[&str]) {
+        let owners: Vec<String> = owners.iter().map(|owner| (*owner).to_owned()).collect();
+        self.config.trusted_owners = github_gateway::TrustedOwners::try_from(owners).unwrap();
+        self.restart();
+    }
+
+    /// Sends a request on the admin socket's handler as the owner.
+    pub(crate) async fn send_admin(&self, request: &Value) -> Reply {
+        let response = self
+            .gateway
+            .handle_admin(request.to_string().as_bytes(), Caller::unknown())
+            .await;
+        Reply {
+            json: serde_json::from_slice(&response).unwrap(),
+        }
+    }
+
+    /// The arguments each run of the step-up mint command got, one run per line.
+    pub(crate) fn mint_runs(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.path().join("mint.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Sends a request as an unidentified caller.
@@ -160,6 +218,81 @@ impl Reply {
     }
 }
 
+impl FakeOwner {
+    /// Makes the owner refuse every prompt from now on.
+    pub(crate) fn refuse(&self) {
+        *self.refuses.lock().unwrap() = true;
+    }
+
+    /// What each prompt said, oldest first.
+    pub(crate) fn prompts(&self) -> Vec<String> {
+        self.prompts.lock().unwrap().clone()
+    }
+}
+
+impl OwnerVerifier for FakeOwner {
+    fn verify(&self, reason: &str) -> Result<(), OwnerNotVerified> {
+        self.prompts.lock().unwrap().push(reason.to_owned());
+        let refuses = *self.refuses.lock().unwrap();
+        refuses
+            .then(|| OwnerNotVerified::new("the owner cancelled"))
+            .map_or(Ok(()), Err)
+    }
+}
+
+fn start_gateway(config: &GatewayConfig, owner: &Arc<FakeOwner>) -> Arc<Gateway> {
+    let verifier: Arc<dyn OwnerVerifier> = owner.clone();
+    Arc::new(Gateway::new(config, verifier).unwrap())
+}
+
+/// Starts a Gateway on the directories of one that was just dropped. Another test of this process
+/// may have forked a child that holds a copy of the dropped instance lock until it execs, so a
+/// refusal as already running is retried for a moment; a real restart is a new process.
+fn restart_gateway(config: &GatewayConfig, owner: &Arc<FakeOwner>) -> Arc<Gateway> {
+    let started = (0..RESTART_ATTEMPTS)
+        .find_map(|_| try_start(config, owner))
+        .expect("the restarted Gateway found its directories still locked");
+    Arc::new(started)
+}
+
+/// A Gateway, or nothing after a pause when its directories are still locked.
+fn try_start(config: &GatewayConfig, owner: &Arc<FakeOwner>) -> Option<Gateway> {
+    let verifier: Arc<dyn OwnerVerifier> = owner.clone();
+    match Gateway::new(config, verifier) {
+        Err(github_gateway::StartupError::AlreadyRunning(_)) => {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            None
+        }
+        started => Some(started.unwrap()),
+    }
+}
+
+/// How often [`restart_gateway`] tries.
+const RESTART_ATTEMPTS: usize = 100;
+
+/// A configuration on directories of its own, for the Gateway that stands in during a restart.
+fn scratch_config(root: &std::path::Path) -> GatewayConfig {
+    let wiring = Wiring {
+        api_url: "http://127.0.0.1:9".to_owned(),
+        remote_template: "/nowhere/{repository}.git".to_owned(),
+        root: root.to_path_buf(),
+    };
+    config(&wiring, &Options::default())
+}
+
+/// Makes GitHub accept the step-up token: scoped to [`REPO`] alone, and revocable.
+fn stub_step_up_token(github: &FakeGithub) {
+    let repositories = json!({ "total_count": 1, "repositories": [{ "full_name": REPO }] });
+    github.on(
+        Route::get("/installation/repositories"),
+        Answer::ok(&repositories),
+    );
+    github.on(
+        Route::delete("/installation/token"),
+        Answer::status(204, &Value::Null),
+    );
+}
+
 /// Sends every request, in order.
 pub(crate) async fn send_all(harness: &Harness, requests: &[Value]) -> Vec<Reply> {
     let mut replies = Vec::new();
@@ -192,7 +325,7 @@ struct Wiring {
 
 fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
     let root = &wiring.root;
-    serde_json::from_value(json!({
+    let mut config = json!({
         "token_path": root.join("token"),
         "state_dir": root.join("state"),
         "mirrors_dir": root.join("mirrors"),
@@ -202,6 +335,28 @@ fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
         "github_api_url": wiring.api_url,
         "git_remote_template": wiring.remote_template,
         "max_payload_bytes": options.max_payload_bytes,
-    }))
-    .unwrap()
+    });
+    if options.step_up {
+        config["step_up"] = json!({ "mint_command": mint_command(root) });
+    }
+    serde_json::from_value(config).unwrap()
+}
+
+/// A mint command that logs its arguments and writes [`STEP_UP_TOKEN`] where it is told to, as
+/// the mint script of dotfiles does with `--format raw`.
+fn mint_command(root: &std::path::Path) -> Value {
+    let log = root.join("mint.log");
+    let script = format!(
+        "echo \"$*\" >> '{}'; printf '%s\\n' '{STEP_UP_TOKEN}' > \"$3/token\"",
+        log.display()
+    );
+    json!([
+        "/bin/sh",
+        "-c",
+        script,
+        "mint",
+        "--repository",
+        "{repository}",
+        "{token_dir}"
+    ])
 }

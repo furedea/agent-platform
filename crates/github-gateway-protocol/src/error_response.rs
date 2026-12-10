@@ -54,6 +54,14 @@ pub enum ErrorCode {
     NotFound,
     /// GitHub could not be reached or rate-limited the Gateway.
     GithubUnavailable,
+    /// The step-up approval is no longer waiting for a decision: it was used, refused, expired,
+    /// or replaced.
+    ApprovalNotPending,
+    /// The approval does not match what it binds: the record the owner was shown, the stored
+    /// bundle, or the workflow changes the push makes now.
+    ApprovalMismatch,
+    /// The owner did not confirm the approval on the device.
+    OwnerNotVerified,
     /// The Gateway failed for a reason unrelated to the request.
     Internal,
 }

@@ -22,6 +22,7 @@ marked **planned** wherever it could be mistaken for working software.
 | `github-gateway-protocol` (request types, rules)                | Built, tested in CI                                |
 | GitHub Gateway (resident process)                               | Built, tested in CI (stage 2 of [#291 plan][plan]) |
 | `gh-gw` (thin client)                                           | Built, tested in CI (stage 2)                      |
+| Step-up approval of workflow pushes (Mac, phase 1 of [#13][13]) | Built, tested in CI; the device prompt is manual   |
 | Mac wiring (launchd job, token and socket paths, sandbox rules) | **Planned**, stage 3 (dotfiles and agent-config)   |
 | Removal of the agent-visible write token                        | **Planned**, stage 4                               |
 | Management VM deployment                                        | **Planned**, part of [#181][181]; not started      |
@@ -89,8 +90,9 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 **5. Rely on GitHub's rules and do not duplicate them.**
 
 - Decision: the `main protection` ruleset (pull request required, one approval, `all-green`, squash
-    only, no force push, no deletion), the App's missing `workflows` permission, and `actions:write`
-    held only by the Gateway's token are enforced by GitHub. The Gateway
+    only, no force push, no deletion), the missing `workflows` permission of every token but the
+    step-up token below, and `actions:write` held only by the Gateway's token are enforced by
+    GitHub. The Gateway
     repeats a rule only where GitHub does not enforce it everywhere: it refuses default-branch and
     tag pushes in every repository, because a repository may have no ruleset, and it omits the
     operations above. Where a ruleset exists this duplicates GitHub on purpose, as defence in depth.
@@ -114,6 +116,18 @@ the GitHub Gateway is the first Capability / Effect Gateway.
     unless a second validator ran; one parser that is also the rule is easier to review.
 - ADR: [0002](adr/0002_repository_layout_and_protocol_types.md). It deviates from #181 §6, and
     #181 records the deviation.
+
+**8. A push that changes workflow files waits for the owner, and then goes out with a token minted for it.**
+
+- Decision: the Gateway holds a push whose new commits touch `.github/workflows/` as a record
+    bound by `SHA256(RFC8785_JCS(record))`. The owner approves it on a socket agents cannot reach,
+    and confirms on the device; the Gateway then checks the push again, mints a token for that
+    repository with `contents` and `workflows` write, pushes, and revokes the token. Agents can only
+    read how an approval stands.
+- Reason: giving the agents' tokens `workflows` write would let a prompt-injected agent change CI
+    and run it unseen; refusing every such push stopped lanes until the owner pushed by hand.
+- Sources: [#13][13] and its plan comment; [ADR-0003][adr3] for the device prompt; the
+    [Gateway README](../crates/github-gateway/README.md#step-up-approval).
 
 ## Alternatives considered
 
@@ -258,5 +272,7 @@ Planned, with the acceptance criteria of [#291][291] as the contract:
 [291]: https://github.com/furedea/agent-config/issues/291
 [291-decision]: https://github.com/furedea/agent-config/issues/291#issuecomment-7304136370
 [plan]: https://github.com/furedea/agent-config/issues/291#issuecomment-7305650314
+[13]: https://github.com/furedea/agent-platform/issues/13
 [adr1]: adr/0001_per_component_languages.md
 [adr2]: adr/0002_repository_layout_and_protocol_types.md
+[adr3]: adr/0003_owner_verification_with_local_authentication.md

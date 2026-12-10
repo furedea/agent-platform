@@ -16,11 +16,14 @@ audit log do not depend on the socket or on launchd, so the core moves to the ma
 
 ```sh
 github-gateway --config /path/to/gateway.json
+github-gateway admin --config /path/to/gateway.json (list | show <id> | approve <id> | deny <id>)
+github-gateway check-owner-auth
 ```
 
 ```json
 {
   "socket_path": "/var/run/agent-gh-gateway/sock",
+  "admin_socket_path": "/var/lib/agent-gh-gateway/admin.sock",
   "gateway": {
     "token_path": "/var/lib/agent-gh-gateway/token",
     "state_dir": "/var/lib/agent-gh-gateway/state",
@@ -30,10 +33,18 @@ github-gateway --config /path/to/gateway.json
     "app_login": "furedea-agent[bot]",
     "github_api_url": "https://api.github.com",
     "git_remote_template": "https://github.com/{repository}.git",
-    "max_payload_bytes": 33554432
+    "max_payload_bytes": 33554432,
+    "step_up": {
+      "mint_command": ["/path/to/mint", "--format", "raw", "--repository", "{name}", "<app id>",
+                       "<private key>", "{token_dir}", "contents=write", "workflows=write",
+                       "metadata=read"]
+    }
   }
 }
 ```
+
+`admin_socket_path` and `step_up` are optional; `step_up` needs `admin_socket_path`, and the two
+sockets must differ. See [Step-up approval](#step-up-approval).
 
 `git_remote_template` takes `{repository}` (`owner/name`), `{owner}`, and `{name}`, and
 `github_api_url` is the REST and GraphQL base, so the Gateway runs against a fake GitHub and local
@@ -80,11 +91,69 @@ unknown op or field is `invalid_request`.
   bundle can hold far more once it is unpacked. The patterns are in
   [`src/secrets.rs`](src/secrets.rs); a refusal names the field or file and the kind of secret,
   never the value.
-- **Audit log.** One JSON line per request, carried out or refused: `timestamp` (RFC 3339 UTC),
+- **Audit log.** One JSON line per request, carried out or refused (and per step of a step-up
+  approval, below): `timestamp` (RFC 3339 UTC),
   `caller_uid` and `caller_pid` (from the socket's peer credentials; `null` where the transport
   cannot tell), `op`, `repository`, `target` (`ref`, `refs`, `number`, `comment_id`, `thread_id`,
   or `run_id`), `payload_digest` (SHA-256 of the received bytes), `outcome` (`ok` or the error
   code), and `github_status` when GitHub refused. It holds no token, bundle, or request text.
+
+## Step-up approval
+
+A push whose new commits change a workflow file waits for the owner instead of going to GitHub
+([#13](https://github.com/furedea/agent-platform/issues/13)). Without `step_up` in the
+configuration, such a push goes out with the write token like any other, and GitHub refuses it
+unless that token has `workflows` write.
+
+- **Detection.** Every commit the remote lacks is compared with each of its parents
+  (`git diff-tree --stdin -r -m --root --no-renames`), so a merge, a commit a later one reverts, a
+  rename (a deletion and an addition), and a change of mode or type all count. A change to
+  `.github`, `.github/workflows`, or anything under `.github/workflows/` needs approval. Local
+  actions under `.github/actions/` and scripts a workflow runs are not covered. A workflow path that
+  is not UTF-8 or holds a control or bidirectional formatting character is refused with
+  `bundle_invalid`, since the owner could not read it as it is.
+- **Record.** The push becomes an `ApprovalRecord` (schema `github-gateway/approval-record/v1`,
+  every value a string): repository, branch, lease, `new_oid`, the new commits, the SHA-256 of the
+  bundle, the workflow changes, the SHA-256 of their full-index patch, and when it was created and
+  expires (15 minutes later). The owner's decision is bound to
+  `record_digest = SHA256(RFC8785_JCS(record))`. `git.push` answers
+  `{"outcome": "approval_required", "approval_id": ...}`. A newer push of the same branch that also
+  needs approval supersedes the older one; pushing the same commits again returns the pending
+  approval instead, so a repeated push cannot replace what the owner is approving.
+- **State.** `state_dir/approvals/<id>/` holds the record, the bundle, the workflow diff, and
+  `events.jsonl`, an append-only log synced on every line: `pending`, then `consumed`, `dispatched`,
+  and `pushed`, `failed`, or `unknown`; or `denied`, `expired`, or `superseded`. Each state is
+  logged before the step it stands for, so a decision, the single use, an expiry, or a replacement
+  holds across a restart. At start, a `consumed` approval becomes `failed` (it never reached the
+  push) and a `dispatched` one `unknown`. A record whose digest is not the logged one, or a log
+  that breaks the state rules, makes the approval unusable. The bundle is deleted when the approval
+  ends.
+- **Sockets.** Agents may only read an approval with `approval.status`. Decisions are
+  `AdminRequest`s, which only the admin socket parses; it is created readable and writable by the
+  Gateway's user alone, and its directory must be out of the agents' sandboxes.
+- **Approval.** `approval.approve` names the approval and the `record_digest` the owner was shown
+  (`github-gateway admin approve <id>` shows the record and the diff, then sends that digest). The
+  diff is shown only when its bytes still have the SHA-256 the record holds, with every control and
+  bidirectional formatting character but line feeds and tabs, and every byte that is not UTF-8,
+  written as an escape, so nothing in it can hide a line on the owner's terminal. The device prompt
+  names the commit and the first digits of the record digest. The
+  Gateway then asks the owner itself, with the device's authentication prompt (Touch ID, or the
+  password), logs `consumed`, and carries the push out from the stored bundle: every check of an
+  agent's push again, and the new commits and the workflow diff must be the ones the record binds.
+  Only then does it run `mint_command`, with `{repository}` (`owner/name`), `{owner}`, `{name}`,
+  and `{token_dir}` filled in, without a shell or environment, and read the token from
+  `{token_dir}/token`, which it deletes at once. It refuses a token that
+  `GET /installation/repositories` shows reaching more than the repository, logs `dispatched`,
+  pushes with the token, and revokes it with `DELETE /installation/token` whatever the push did.
+  A token directory a stopped Gateway left behind is removed when the Gateway starts.
+- **Audit.** Besides the record of each request (on either socket), the audit log has one line per
+  step: `push.approval_requested`, `approval.approved`, `approval.denied`, `approval.expired`,
+  `approval.superseded`, and `approval.executed`, each with the approval ID, repository, branch,
+  `new_oid`, and `record_digest`. No token, bundle, or diff is written to it.
+
+The device prompt needs the owner's logged-in session, so the tests use a fake;
+[ADR-0003](../../docs/adr/0003_owner_verification_with_local_authentication.md) records how it is
+called. `github-gateway check-owner-auth` shows the prompt once, to check it in a session.
 
 Lists that GitHub serves a page at a time (files, reviews, check runs, jobs, review threads, and
 the comments of a thread) are read in full. A list longer than fifty pages is refused with

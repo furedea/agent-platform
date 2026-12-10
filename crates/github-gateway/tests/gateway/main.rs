@@ -7,6 +7,9 @@
 
 #![cfg(test)]
 
+mod approval_detection;
+mod approval_flow;
+mod approval_review;
 mod audit;
 mod boundary;
 mod comments;

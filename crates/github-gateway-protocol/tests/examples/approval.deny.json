@@ -1,0 +1,50 @@
+{
+  "AdminRequest": {
+    "valid": [
+      {
+        "description": "deny an approval",
+        "instance": {
+          "op": "approval.deny",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an approval ID that is not hex",
+        "rejected_at": "/params/approval_id",
+        "instance": {
+          "op": "approval.deny",
+          "params": {
+            "approval_id": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+          }
+        }
+      }
+    ]
+  },
+  "AdminResponse": {
+    "valid": [
+      {
+        "description": "the denied approval",
+        "instance": {
+          "op": "approval.deny",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "no approval ID",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "approval.deny",
+          "result": {}
+        }
+      }
+    ]
+  }
+}

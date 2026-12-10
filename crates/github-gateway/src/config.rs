@@ -33,16 +33,67 @@ pub struct GatewayConfig {
     /// The largest request the Gateway accepts, in bytes.
     #[serde(default = "default_max_payload_bytes")]
     pub max_payload_bytes: usize,
+    /// How a push that changes workflow files is carried out once the owner approves it. Without
+    /// it, such a push goes to GitHub with the write token like any other, and GitHub refuses it
+    /// unless that token has `workflows` write.
+    #[serde(default)]
+    pub step_up: Option<StepUpConfig>,
 }
+
+/// Step-up approval of pushes that change workflow files (furedea/agent-platform#13).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepUpConfig {
+    /// The command that mints a token for one repository with `contents` and `workflows` write.
+    pub mint_command: MintCommand,
+}
+
+/// A program and its arguments, run without a shell or an environment. `{token_dir}` is replaced
+/// by a fresh private directory the command writes the token to as `token`, and
+/// `{repository}` (`owner/name`), `{owner}`, and `{name}` by the repository of the push.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct MintCommand(Vec<String>);
+
+/// Why a list is not a [`MintCommand`].
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "mint_command must name a program and contain {{token_dir}} and {{repository}} or {{name}}"
+)]
+pub struct MintCommandError;
 
 /// The configuration of the Gateway process: where it listens, and the core's configuration.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, try_from = "ServiceFields")]
 pub struct ServiceConfig {
-    /// The path of the Unix domain socket to listen on.
+    /// The path of the agents' Unix domain socket.
     pub socket_path: PathBuf,
+    /// The path of the owner's Unix domain socket, for decisions on step-up approvals. It must
+    /// be out of the agents' reach; the Gateway makes it readable and writable by its user only.
+    pub admin_socket_path: Option<PathBuf>,
     /// The core's configuration.
     pub gateway: GatewayConfig,
+}
+
+/// The fields of a [`ServiceConfig`] before they are checked together.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServiceFields {
+    socket_path: PathBuf,
+    #[serde(default)]
+    admin_socket_path: Option<PathBuf>,
+    gateway: GatewayConfig,
+}
+
+/// Why the fields do not form a [`ServiceConfig`].
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceConfigError {
+    /// Step-up approval is configured, but nothing would let the owner decide.
+    #[error("gateway.step_up needs admin_socket_path, where the owner approves")]
+    StepUpWithoutAdminSocket,
+    /// The admin socket is the agents' socket.
+    #[error("admin_socket_path must differ from socket_path")]
+    SharedSocket,
 }
 
 /// Why a configuration file could not be used.
@@ -102,6 +153,18 @@ impl GatewayConfig {
     /// The API base URL without a trailing slash.
     pub(crate) fn api_url(&self) -> &str {
         self.github_api_url.trim_end_matches('/')
+    }
+}
+
+impl TryFrom<ServiceFields> for ServiceConfig {
+    type Error = ServiceConfigError;
+
+    fn try_from(fields: ServiceFields) -> Result<Self, Self::Error> {
+        check_sockets(&fields).map(|()| Self {
+            socket_path: fields.socket_path,
+            admin_socket_path: fields.admin_socket_path,
+            gateway: fields.gateway,
+        })
     }
 }
 
@@ -166,12 +229,66 @@ impl RemoteTemplate {
     }
 }
 
+impl MintCommand {
+    /// The program and its arguments for a token of `repository` written into `token_dir`.
+    pub(crate) fn for_push(&self, repository: &Repository, token_dir: &Path) -> Vec<String> {
+        let token_dir = token_dir.to_string_lossy();
+        self.0
+            .iter()
+            .map(|argument| fill_in(argument, repository, &token_dir))
+            .collect()
+    }
+}
+
+impl TryFrom<Vec<String>> for MintCommand {
+    type Error = MintCommandError;
+
+    fn try_from(arguments: Vec<String>) -> Result<Self, Self::Error> {
+        check_mint_command(&arguments).map(|()| Self(arguments))
+    }
+}
+
 impl TryFrom<String> for RemoteTemplate {
     type Error = RemoteTemplateError;
 
     fn try_from(template: String) -> Result<Self, Self::Error> {
         check_template(&template).map(|()| Self(template))
     }
+}
+
+/// Checks that the owner has a socket to approve on when step-up is configured, apart from the
+/// agents' socket.
+fn check_sockets(fields: &ServiceFields) -> Result<(), ServiceConfigError> {
+    match &fields.admin_socket_path {
+        None if fields.gateway.step_up.is_some() => {
+            Err(ServiceConfigError::StepUpWithoutAdminSocket)
+        }
+        Some(admin) if *admin == fields.socket_path => Err(ServiceConfigError::SharedSocket),
+        None | Some(_) => Ok(()),
+    }
+}
+
+/// Checks that a mint command names a program, where the token goes, and the repository.
+fn check_mint_command(arguments: &[String]) -> Result<(), MintCommandError> {
+    let mentions = |placeholder: &str| arguments.iter().any(|a| a.contains(placeholder));
+    let complete = arguments.first().is_some_and(|program| !program.is_empty())
+        && mentions("{token_dir}")
+        && (mentions("{repository}") || mentions("{name}"));
+    if complete {
+        Ok(())
+    } else {
+        Err(MintCommandError)
+    }
+}
+
+/// `argument` with the placeholders of a mint command filled in.
+fn fill_in(argument: &str, repository: &Repository, token_dir: &str) -> String {
+    let (owner, name) = repository.as_str().split_once('/').unwrap_or_default();
+    argument
+        .replace("{token_dir}", token_dir)
+        .replace("{repository}", repository.as_str())
+        .replace("{owner}", owner)
+        .replace("{name}", name)
 }
 
 /// Checks that at least one owner is trusted.
@@ -277,6 +394,83 @@ mod tests {
         );
         assert_eq!(rest_login("furedea-agent", Some("User")), "furedea-agent");
         assert_eq!(rest_login("furedea-agent", None), "furedea-agent");
+    }
+
+    fn service(admin_socket: Option<&str>, step_up: bool) -> Result<ServiceConfig, String> {
+        let mut gateway = serde_json::json!({
+            "token_path": "/t", "state_dir": "/s", "mirrors_dir": "/m", "audit_log_path": "/a",
+            "trusted_owners": ["furedea"], "app_login": "furedea-agent",
+            "github_api_url": "https://api.github.com",
+            "git_remote_template": "https://github.com/{repository}.git",
+        });
+        let mint =
+            serde_json::json!({ "mint_command": ["/bin/mint", "{repository}", "{token_dir}"] });
+        gateway["step_up"] = serde_json::json!(step_up.then_some(mint));
+        let config = serde_json::json!({
+            "socket_path": "/run/sock",
+            "admin_socket_path": admin_socket,
+            "gateway": gateway,
+        });
+        serde_json::from_value(config).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn step_up_needs_an_admin_socket_apart_from_the_agents_socket() {
+        assert!(service(None, false).is_ok());
+        assert!(service(Some("/gateway/admin.sock"), true).is_ok());
+        assert!(
+            service(None, true)
+                .unwrap_err()
+                .contains("admin_socket_path")
+        );
+        assert!(
+            service(Some("/run/sock"), true)
+                .unwrap_err()
+                .contains("differ")
+        );
+    }
+
+    #[test]
+    fn the_mint_command_fills_in_the_repository_and_the_token_directory() {
+        let command = MintCommand::try_from(vec![
+            "/bin/mint".to_owned(),
+            "--repository".to_owned(),
+            "{name}".to_owned(),
+            "{token_dir}".to_owned(),
+            "{repository}".to_owned(),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            command.for_push(&repository("furedea/agent-platform"), Path::new("/t/1")),
+            [
+                "/bin/mint",
+                "--repository",
+                "agent-platform",
+                "/t/1",
+                "furedea/agent-platform"
+            ]
+        );
+    }
+
+    /// A complete mint command without the argument `dropped`.
+    fn mint_without(dropped: &str) -> Result<MintCommand, MintCommandError> {
+        let arguments = ["/bin/mint", "{repository}", "{token_dir}"]
+            .into_iter()
+            .filter(|argument| *argument != dropped)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        MintCommand::try_from(arguments)
+    }
+
+    #[test]
+    fn a_mint_command_that_cannot_scope_the_token_or_say_where_it_goes_is_not_a_configuration() {
+        let without = mint_without;
+
+        assert!(without("").is_ok());
+        assert!(without("{repository}").is_err());
+        assert!(without("{token_dir}").is_err());
+        assert!(MintCommand::try_from(Vec::new()).is_err());
     }
 
     #[test]
