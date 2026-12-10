@@ -177,14 +177,31 @@ impl GithubClient {
         graphql_data(&reply)
     }
 
+    /// Reads JSON with `token` in place of the write token; a missing resource is `not_found`.
+    pub(crate) async fn get_as(&self, path: &str, token: &Token) -> Outcome<Value> {
+        let call = Call::read(path, &[], JSON_MEDIA_TYPE);
+        parse_json(&self.execute_as(call, token).await?)
+    }
+
+    /// Removes something with `token` in place of the write token; GitHub's refusal, including
+    /// 404, is reported with its status.
+    pub(crate) async fn delete_as(&self, path: &str, token: &Token) -> Outcome<Value> {
+        let call = Call::write(Method::DELETE, path, None);
+        parse_json(&self.execute_as(call, token).await?)
+    }
+
     async fn json(&self, call: Call<'_>) -> Outcome<Value> {
         parse_json(&self.execute(call).await?)
     }
 
     async fn execute(&self, call: Call<'_>) -> Outcome<String> {
         let token = self.token.read().await?;
+        self.execute_as(call, &token).await
+    }
+
+    async fn execute_as(&self, call: Call<'_>, token: &Token) -> Outcome<String> {
         let response = self
-            .request_for(&call, &token)
+            .request_for(&call, token)
             .send()
             .await
             .map_err(|_| Refusal::unavailable("GitHub could not be reached"))?;

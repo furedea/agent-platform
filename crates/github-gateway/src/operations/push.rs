@@ -1,12 +1,16 @@
 //! `git.push`: pushing an agent's branch from a bundle, with a lease.
 //!
 //! The agent's worktree is never touched. Its commits arrive as bundle bytes, are checked in the
-//! Gateway's own mirror, and are pushed from there with the Gateway's credential.
+//! Gateway's own mirror, and are pushed from there with the Gateway's credential. A push whose new
+//! commits change workflow files waits for the owner's approval instead, when step-up approval is
+//! configured (furedea/agent-platform#13).
 
-use github_gateway_protocol::{ErrorCode, GitPushParams, GitPushResult, ObjectId, PushLease};
+use github_gateway_protocol::{
+    ApprovalPending, ErrorCode, GitPushOutcome, GitPushParams, GitPushResult, ObjectId, PushLease,
+};
 use serde_json::{Value, json};
 
-use super::{Operations, from_github, refuse_secret, text_at, without_nulls};
+use super::{Operations, approval, from_github, refuse_secret, text_at, without_nulls};
 use crate::bundle_import::{import_bundle, invalid};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, get_pages, repo_path};
@@ -15,6 +19,7 @@ use crate::mirror::{Mirror, quarantine, release_quarantine};
 use crate::mirror_transfer::{BranchUpdate, PushEffect, push_branch};
 use crate::new_content::refuse_secrets_in_new_content;
 use crate::push_ledger::BranchAddress;
+use crate::workflow_changes::review_new_commits;
 
 /// The rules that bear on a push, as GitHub reports the rules of a branch.
 struct BranchRules {
@@ -22,21 +27,37 @@ struct BranchRules {
 }
 
 /// A push that has passed the checks that need only the remote branch's state.
-struct PlannedPush<'a> {
-    params: &'a GitPushParams,
+pub(super) struct PlannedPush<'a> {
+    pub(super) params: &'a GitPushParams,
     remote_tip: Option<ObjectId>,
     rules: BranchRules,
 }
 
-pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcome<GitPushResult> {
-    let branch = branch_of(params);
+/// A planned push and the mirror it works in, quarantined until [`close_session`].
+pub(super) struct PushSession<'a> {
+    pub(super) mirror: Mirror,
+    pub(super) plan: PlannedPush<'a>,
+}
+
+pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcome<GitPushOutcome> {
+    let mut session = open_session(ops, params).await?;
+    let outcome = agent_push(ops, &session).await;
+    close_session(&mut session).await;
+    outcome
+}
+
+/// Checks a push against the remote branch, and quarantines the mirror for it.
+pub(super) async fn open_session<'a>(
+    ops: &Operations,
+    params: &'a GitPushParams,
+) -> Outcome<PushSession<'a>> {
     refuse_secret("branch name", params.branch.as_str())?;
     refuse_default_branch(ops, params).await?;
     let rules = branch_rules(ops, params).await?;
     let token = ops.github.token().await?;
     let mut mirror = ops.mirrors.open(&params.repository, token).await?;
     mirror.sync().await?;
-    let remote_tip = mirror.tip(branch.branch).await?;
+    let remote_tip = mirror.tip(params.branch.as_str()).await?;
     let plan = PlannedPush {
         params,
         remote_tip,
@@ -44,13 +65,63 @@ pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcom
     };
     check_remote_branch(ops, &plan).await?;
     quarantine(&mut mirror).await?;
-    let pushed = push_checked_history(ops, &mirror, &plan).await;
-    release_quarantine(&mut mirror).await;
-    let effect = pushed?;
-    if effect == PushEffect::Moved {
-        ops.ownership.record_push(branch, &params.new_oid);
+    Ok(PushSession { mirror, plan })
+}
+
+/// Throws away what the session brought into the mirror.
+pub(super) async fn close_session(session: &mut PushSession<'_>) {
+    release_quarantine(&mut session.mirror).await;
+}
+
+/// An agent's push: held for the owner when it changes workflow files, else pushed now.
+async fn agent_push(ops: &Operations, session: &PushSession<'_>) -> Outcome<GitPushOutcome> {
+    let fast_forward = verify_new_history(&session.mirror, &session.plan).await?;
+    if let Some(pending) = hold_if_workflows_change(ops, session).await? {
+        return Ok(GitPushOutcome::ApprovalRequired(pending));
     }
-    from_github(pushed_json(params, previous_tip(&plan, effect)))
+    final_checks(ops, &session.plan, fast_forward).await?;
+    let effect = push_branch(&session.mirror, &session.plan.update()).await?;
+    finish(ops, &session.plan, effect).map(GitPushOutcome::Pushed)
+}
+
+/// Holds the push for the owner when step-up approval is configured and its new commits change
+/// workflow files.
+async fn hold_if_workflows_change(
+    ops: &Operations,
+    session: &PushSession<'_>,
+) -> Outcome<Option<ApprovalPending>> {
+    if ops.step_up.is_none() {
+        return Ok(None);
+    }
+    let review = review_new_commits(&session.mirror, &session.plan.params.new_oid).await?;
+    if review.changes.is_empty() {
+        return Ok(None);
+    }
+    approval::hold(ops, session, review).await.map(Some)
+}
+
+/// Records a push that moved the branch as the App's, and reports it.
+pub(super) fn finish(
+    ops: &Operations,
+    plan: &PlannedPush<'_>,
+    effect: PushEffect,
+) -> Outcome<GitPushResult> {
+    if effect == PushEffect::Moved {
+        ops.ownership
+            .record_push(branch_of(plan.params), &plan.params.new_oid);
+    }
+    from_github(pushed_json(plan.params, previous_tip(plan, effect)))
+}
+
+impl PlannedPush<'_> {
+    /// The branch update the push makes.
+    pub(super) fn update(&self) -> BranchUpdate<'_> {
+        BranchUpdate {
+            branch: self.params.branch.as_str(),
+            expected: self.remote_tip.as_ref(),
+            new_oid: &self.params.new_oid,
+        }
+    }
 }
 
 fn branch_of(params: &GitPushParams) -> BranchAddress<'_> {
@@ -78,26 +149,18 @@ fn pushed_json(params: &GitPushParams, old_oid: Option<&ObjectId>) -> Value {
     }))
 }
 
-/// Checks the bundle's history, then pushes it. The default branch, the branch's ownership, and
-/// its rules are checked again after the checks that take time, as close to the push as can be:
-/// they can change meanwhile.
-async fn push_checked_history(
+/// The checks that can change while the bundle is checked, made again as close to the push as can
+/// be: the branch's rules, the default branch, and the branch's ownership.
+pub(super) async fn final_checks(
     ops: &Operations,
-    mirror: &Mirror,
     plan: &PlannedPush<'_>,
-) -> Outcome<PushEffect> {
-    let fast_forward = verify_new_history(mirror, plan).await?;
+    fast_forward: bool,
+) -> Outcome<()> {
     let rules = branch_rules(ops, plan.params).await?;
     refuse_unless_updatable(&rules, plan.remote_tip.is_none())?;
     refuse_non_fast_forward(&rules, fast_forward)?;
     refuse_default_branch(ops, plan.params).await?;
-    require_branch_still_the_apps(ops, plan).await?;
-    let update = BranchUpdate {
-        branch: plan.params.branch.as_str(),
-        expected: plan.remote_tip.as_ref(),
-        new_oid: &plan.params.new_oid,
-    };
-    push_branch(mirror, &update).await
+    require_branch_still_the_apps(ops, plan).await
 }
 
 /// Refuses a push to the repository's default branch.
@@ -159,7 +222,7 @@ async fn require_branch_still_the_apps(ops: &Operations, plan: &PlannedPush<'_>)
 
 /// Imports the bundle and checks the history it brings against the mirror, the branch's rules,
 /// and the secret scan. Returns whether the push is a fast-forward.
-async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<bool> {
+pub(super) async fn verify_new_history(mirror: &Mirror, plan: &PlannedPush<'_>) -> Outcome<bool> {
     let new_oid = &plan.params.new_oid;
     import_bundle(mirror, &plan.params.bundle, new_oid).await?;
     if !connects_to_remote(mirror, new_oid).await? {

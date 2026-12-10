@@ -7,7 +7,10 @@
 //! to parse; an invalid instance names the JSON Pointer of the value parsing rejects, so it cannot
 //! fail for an unrelated reason. serde reports the enclosing object instead when the rule spans
 //! several fields (a change set, an error's `github_status`) or the object is internally tagged
-//! (a push `lease`).
+//! (a push `lease`, a `git.push` result).
+//!
+//! The owner's operations on step-up approvals (furedea/agent-platform#13) are a second closed
+//! list, `AdminRequest`, which only the owner's admin socket parses: none of them is a `Request`.
 
 #![cfg(test)]
 
@@ -16,14 +19,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use github_gateway_protocol::{ErrorResponse, Request, Response};
+use github_gateway_protocol::{
+    AdminRequest, AdminResponse, ApprovalRecord, ErrorResponse, Request, Response,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use serde_path_to_error::Segment;
 
-/// The operations the Gateway exposes (furedea/agent-config#291 §2 and its decision comment).
-const GATEWAY_OPS: [&str; 16] = [
+/// The operations the Gateway exposes to agents (furedea/agent-config#291 §2 and its decision
+/// comment, and the read-only `approval.status` of furedea/agent-platform#13).
+const GATEWAY_OPS: [&str; 17] = [
     "git.push",
     "pr.create",
     "pr.edit",
@@ -40,6 +46,15 @@ const GATEWAY_OPS: [&str; 16] = [
     "run.logs",
     "run.rerun_failed",
     "repo.fetch",
+    "approval.status",
+];
+
+/// The operations the owner's admin socket accepts (furedea/agent-platform#13).
+const ADMIN_OPS: [&str; 4] = [
+    "approval.list",
+    "approval.show",
+    "approval.approve",
+    "approval.deny",
 ];
 
 /// One example file: type name to its examples.
@@ -100,11 +115,31 @@ fn request_and_response_ops_are_exactly_the_gateway_operation_list() {
 }
 
 #[test]
+fn admin_request_and_response_ops_are_exactly_the_admin_operation_list() {
+    let expected: BTreeSet<String> = ADMIN_OPS.iter().map(|op| (*op).to_owned()).collect();
+
+    assert_eq!(accepted_ops::<AdminRequest>(), expected);
+    assert_eq!(accepted_ops::<AdminResponse>(), expected);
+}
+
+#[test]
+fn no_admin_op_is_an_agent_op() {
+    let agent_ops = accepted_ops::<Request>();
+
+    for op in ADMIN_OPS {
+        assert!(!agent_ops.contains(op), "{op} is an agent op");
+    }
+}
+
+#[test]
 fn every_op_has_accepted_and_rejected_examples() {
-    let sections = GATEWAY_OPS
+    let agent = GATEWAY_OPS
         .iter()
         .flat_map(|op| ["Request", "Response"].map(|type_name| (*op, type_name)));
-    for (op, type_name) in sections {
+    let admin = ADMIN_OPS
+        .iter()
+        .flat_map(|op| ["AdminRequest", "AdminResponse"].map(|type_name| (*op, type_name)));
+    for (op, type_name) in agent.chain(admin) {
         let file = load(&examples_dir().join(format!("{op}.json")));
         let examples = file
             .get(type_name)
@@ -194,6 +229,9 @@ fn round_trip(type_name: &str, instance: &Value) -> Result<Value, Rejection> {
         "Request" => round_trip_as::<Request>(instance),
         "Response" => round_trip_as::<Response>(instance),
         "ErrorResponse" => round_trip_as::<ErrorResponse>(instance),
+        "AdminRequest" => round_trip_as::<AdminRequest>(instance),
+        "AdminResponse" => round_trip_as::<AdminResponse>(instance),
+        "ApprovalRecord" => round_trip_as::<ApprovalRecord>(instance),
         other => panic!("round-tripping {other}: no protocol type of that name"),
     }
 }

@@ -140,6 +140,7 @@ fn noise(length: usize) -> String {
 async fn a_bundle_too_large_to_return_is_refused_by_size() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 4096,
+        ..Options::default()
     })
     .await;
     let work = harness.remotes.create(REPO);

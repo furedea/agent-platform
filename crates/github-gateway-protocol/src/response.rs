@@ -8,6 +8,7 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 
+use crate::approval::{ApprovalStatusResult, GitPushOutcome};
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
 use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
 use crate::list::first_repeat;
@@ -17,9 +18,9 @@ use crate::text::NonEmptyText;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "op", content = "result", deny_unknown_fields)]
 pub enum Response {
-    /// The branch `git.push` updated.
+    /// The branch `git.push` updated, or the approval it waits for.
     #[serde(rename = "git.push")]
-    GitPush(GitPushResult),
+    GitPush(GitPushOutcome),
     /// The pull request `pr.create` opened.
     #[serde(rename = "pr.create")]
     PrCreate(PullRequestRef),
@@ -65,9 +66,12 @@ pub enum Response {
     /// The bundle and branch tips `repo.fetch` fetched.
     #[serde(rename = "repo.fetch")]
     RepoFetch(RepoFetchResult),
+    /// How the approval `approval.status` asked about stands.
+    #[serde(rename = "approval.status")]
+    ApprovalStatus(ApprovalStatusResult),
 }
 
-/// Result of `git.push`.
+/// A branch `git.push` updated.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitPushResult {

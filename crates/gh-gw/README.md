@@ -27,6 +27,7 @@ One subcommand per operation of the protocol, and nothing else:
 | `gh-gw review-thread resolve --repo R --number N --thread-id ID`                                                            | `review_thread.resolve`                    |
 | `gh-gw run list --repo R [--branch B] [--head-oid OID] [--limit N]`                                                         | `run.list`                                 |
 | `gh-gw run view\|logs\|rerun-failed --repo R --run-id ID`                                                                   | `run.view`, `run.logs`, `run.rerun_failed` |
+| `gh-gw approval status --repo R ID`                                                                                         | `approval.status`                          |
 
 A body is given as `--body <text>` or `--body-file <path>`, where `-` reads standard input.
 `gh-gw <command> --help` lists every option.
@@ -50,6 +51,7 @@ exit code 2, and never reaches the Gateway.
 |    1 | The Gateway, or GitHub through it, refused the request                                          |
 |    2 | The command line is not a request the protocol accepts; nothing was sent                        |
 |    3 | gh-gw could not build the request, reach the Gateway, read its answer, or finish its local step |
+|    4 | The Gateway holds the push for the owner's step-up approval; nothing was pushed yet             |
 
 On success gh-gw prints a short summary: the URL of what a write created or changed, the old and
 new commit of a push, the fetched tips, a run's job logs as text, and the other read results as
@@ -73,7 +75,12 @@ them in the repository it runs in:
     it leaves out only the tip's parents), and sends the branch's tip as `new_oid`. The lease is `--lease` when given (`absent`, or a full
     object ID), else the remote-tracking ref of the branch, else `absent`. After a successful push it
     points the remote-tracking ref at the pushed commit, as `git push` does, so the next push leases
-    on it. Remote-tracking refs can be stale: a branch they reach may have been deleted or
+    on it. A push whose new commits change workflow files, when the Gateway is configured for
+    step-up approval ([#13](https://github.com/furedea/agent-platform/issues/13)), is held
+    instead: gh-gw prints the approval ID, the changed workflow paths, and the expiry, exits with
+    4, and leaves the remote-tracking ref where it was. `gh-gw approval status` then reads whether
+    the owner approved it and the Gateway pushed it; a lane that needs the branch after that runs
+    `gh-gw repo fetch`. Remote-tracking refs can be stale: a branch they reach may have been deleted or
     force-pushed since, so the Gateway's mirror lacks its commits and refuses the bundle with
     `bundle_invalid`. gh-gw then sends the push once more with a bundle of the branch's whole
     history; nothing was pushed in between, and the lease is the same.

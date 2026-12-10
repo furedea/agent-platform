@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use github_gateway_protocol::{
-    AgentBranchName, BranchName, DatabaseId, IssueNumber, Label, ObjectId, PrReadPart, Repository,
-    ReviewThreadId, RunLimit, Title,
+    AgentBranchName, ApprovalId, BranchName, DatabaseId, IssueNumber, Label, ObjectId, PrReadPart,
+    Repository, ReviewThreadId, RunLimit, Title,
 };
 
 /// Ask the GitHub Gateway to act on GitHub. gh-gw holds no GitHub token: every operation is
@@ -53,6 +53,26 @@ pub(crate) enum Command {
     /// Read workflow runs and re-run failed jobs.
     #[command(subcommand)]
     Run(RunCommand),
+    /// Read how the owner's approval of a held push stands.
+    #[command(subcommand)]
+    Approval(ApprovalCommand),
+}
+
+/// `gh-gw approval`.
+#[derive(Debug, Subcommand)]
+pub(crate) enum ApprovalCommand {
+    /// Print how an approval stands: pending, pushed, failed, expired, ... (`approval.status`).
+    Status(ApprovalStatusArgs),
+}
+
+/// Arguments of `gh-gw approval status`.
+#[derive(Debug, Args)]
+pub(crate) struct ApprovalStatusArgs {
+    #[command(flatten)]
+    pub(crate) repository: RepositoryArg,
+    /// The approval ID `gh-gw git push` printed.
+    #[arg(value_parser = parsed::<ApprovalId>)]
+    pub(crate) approval_id: ApprovalId,
 }
 
 /// `gh-gw git`.

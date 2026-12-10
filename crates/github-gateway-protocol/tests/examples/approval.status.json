@@ -1,0 +1,136 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "ask how an approval stands",
+        "instance": {
+          "op": "approval.status",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an uppercase approval ID",
+        "rejected_at": "/params/approval_id",
+        "instance": {
+          "op": "approval.status",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "approval_id": "0123456789ABCDEF0123456789ABCDEF"
+          }
+        }
+      },
+      {
+        "description": "an abbreviated approval ID",
+        "rejected_at": "/params/approval_id",
+        "instance": {
+          "op": "approval.status",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "approval_id": "01234567"
+          }
+        }
+      },
+      {
+        "description": "no repository",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "approval.status",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      {
+        "description": "a decision smuggled into the status query",
+        "rejected_at": "/params/decision",
+        "instance": {
+          "op": "approval.status",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "decision": "approve"
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a pending approval",
+        "instance": {
+          "op": "approval.status",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "pending",
+            "expires_at": "2026-12-10T09:15:00Z"
+          }
+        }
+      },
+      {
+        "description": "an approval the push carried out",
+        "instance": {
+          "op": "approval.status",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "pushed",
+            "expires_at": "2026-12-10T09:15:00Z"
+          }
+        }
+      },
+      {
+        "description": "an approval a newer push replaced",
+        "instance": {
+          "op": "approval.status",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "superseded",
+            "expires_at": "2026-12-10T09:15:00Z"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a state outside the protocol",
+        "rejected_at": "/result/state",
+        "instance": {
+          "op": "approval.status",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "approved_by_agent",
+            "expires_at": "2026-12-10T09:15:00Z"
+          }
+        }
+      },
+      {
+        "description": "a token in the result",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "approval.status",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "pending",
+            "expires_at": "2026-12-10T09:15:00Z",
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

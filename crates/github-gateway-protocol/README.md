@@ -27,13 +27,33 @@ branch names of runs) stay strings there.
 | `run.list`, `run.view`, `run.logs`             | Read workflow runs and failed-job logs                         |
 | `run.rerun_failed`                             | Re-run the failed jobs of a run                                |
 | `repo.fetch`                                   | Fetch branches of a repository as a git bundle                 |
+| `approval.status`                              | Read how the owner's step-up approval of a held push stands    |
 
 Nothing else is representable: `Request` is an enum with one variant per op, tagged by `op` with
 its parameters in `params`, and every object rejects unknown fields, so an unknown op or field fails
 to parse. Merge, auto-merge, review approval or change requests, closing, transfer, deletion of
 branches, tags, comments, or Issues, releases, workflow dispatch or cancellation, repository
-settings, gists, and arbitrary REST or GraphQL relay have no op and no field. An optional field is
-either absent or holds a value; `null` is rejected.
+settings, gists, deciding a step-up approval, and arbitrary REST or GraphQL relay have no op and no
+field. An optional field is either absent or holds a value; `null` is rejected.
+
+`git.push` answers with an outcome: `pushed`, with the branch's old and new commit, or
+`approval_required`, when the Gateway holds a push whose new commits change workflow files for the
+owner ([#13](https://github.com/furedea/agent-platform/issues/13)).
+
+## The owner's operations
+
+`AdminRequest` and `AdminResponse` are a second closed list, for the owner's admin socket only:
+
+| Op                 | Purpose                                                                           |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `approval.list`    | List the approvals the Gateway keeps                                              |
+| `approval.show`    | Show one approval: its record, `record_digest`, state, and workflow diff          |
+| `approval.approve` | Approve the record with the given `record_digest`, and carry out its push         |
+| `approval.deny`    | Refuse an approval                                                                |
+
+None of them is a `Request`, and no `Request` op is an `AdminRequest`. `ApprovalRecord` is what an
+approval binds; every value in it is a string, so the Gateway binds the owner's decision to
+`SHA256(RFC8785_JCS(record))` without number formatting.
 
 ## Which checks live where
 

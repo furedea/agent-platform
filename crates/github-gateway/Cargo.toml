@@ -8,6 +8,8 @@ description = "GitHub Gateway: the resident process that alone holds the GitHub 
 
 [dependencies]
 base64 = "0.22"
+device-owner-auth = { path = "../device-owner-auth" }
+getrandom = "0.4"
 github-gateway-protocol = { path = "../github-gateway-protocol" }
 percent-encoding = "2"
 regex = "1"

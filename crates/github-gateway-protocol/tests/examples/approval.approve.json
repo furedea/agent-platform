@@ -1,0 +1,76 @@
+{
+  "AdminRequest": {
+    "valid": [
+      {
+        "description": "approve the record the owner was shown",
+        "instance": {
+          "op": "approval.approve",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "record_digest": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "an approval without the digest of the record shown",
+        "rejected_at": "/params",
+        "instance": {
+          "op": "approval.approve",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      {
+        "description": "an approval for another commit than the record's",
+        "rejected_at": "/params/new_oid",
+        "instance": {
+          "op": "approval.approve",
+          "params": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "record_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+            "new_oid": "cccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      }
+    ]
+  },
+  "AdminResponse": {
+    "valid": [
+      {
+        "description": "the push the approval carried out",
+        "instance": {
+          "op": "approval.approve",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "push": {
+              "branch": "ci/pin-actions",
+              "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a token in the result",
+        "rejected_at": "/result/token",
+        "instance": {
+          "op": "approval.approve",
+          "result": {
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "push": {
+              "branch": "ci/pin-actions",
+              "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "token": "ghs_x"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use github_gateway::{Gateway, GatewayConfig, serve};
+use github_gateway::{Gateway, GatewayConfig, NoOwnerVerifier, serve};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -43,12 +43,19 @@ pub(crate) struct Harness {
 
 impl Harness {
     pub(crate) async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    /// Starts a Gateway; with `step_up`, pushes that change workflow files wait for the owner.
+    pub(crate) async fn start_with(step_up: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let github = FakeGithub::start().await;
         let remotes = Remotes::new(dir.path().join("remotes"));
         std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
-        let config = config(dir.path(), &github.url(), &remotes.template());
-        let gateway = Arc::new(Gateway::new(&config).unwrap());
+        let mut config = config(dir.path(), &github.url(), &remotes.template());
+        config["step_up"] = json!(step_up.then(failing_mint));
+        let config: GatewayConfig = serde_json::from_value(config).unwrap();
+        let gateway = Arc::new(Gateway::new(&config, Arc::new(NoOwnerVerifier)).unwrap());
         let socket = dir.path().join("gateway.sock");
         let mode = listen(&socket, &gateway);
         Self {
@@ -99,7 +106,12 @@ impl Harness {
 /// A Gateway whose repository exists on GitHub (default branch `main`, no rules on [`BRANCH`])
 /// and as a remote, and an agent's working copy of it.
 pub(crate) async fn with_repository() -> (Harness, Work) {
-    let harness = Harness::start().await;
+    with_repository_and(false).await
+}
+
+/// Like [`with_repository`]; with `step_up`, pushes that change workflow files wait for the owner.
+pub(crate) async fn with_repository_and(step_up: bool) -> (Harness, Work) {
+    let harness = Harness::start_with(step_up).await;
     let work = harness.remotes.create(REPO);
     harness.stub_repository("main");
     let rules = format!("/repos/{REPO}/rules/branches/{BRANCH_IN_URL}");
@@ -127,8 +139,14 @@ fn listen(socket: &Path, gateway: &Arc<Gateway>) -> Mode {
     }
 }
 
-fn config(root: &Path, api_url: &str, remote_template: &str) -> GatewayConfig {
-    serde_json::from_value(json!({
+/// Step-up approval with a mint command that never succeeds, since these tests never get as far
+/// as the owner's approval.
+fn failing_mint() -> Value {
+    json!({ "mint_command": ["/bin/sh", "-c", "exit 1", "mint", "{repository}", "{token_dir}"] })
+}
+
+fn config(root: &Path, api_url: &str, remote_template: &str) -> Value {
+    json!({
         "token_path": root.join("token"),
         "state_dir": root.join("state"),
         "mirrors_dir": root.join("mirrors"),
@@ -138,6 +156,5 @@ fn config(root: &Path, api_url: &str, remote_template: &str) -> GatewayConfig {
         "github_api_url": api_url,
         "git_remote_template": remote_template,
         "max_payload_bytes": 8 * 1024 * 1024,
-    }))
-    .unwrap()
+    })
 }

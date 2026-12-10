@@ -376,7 +376,72 @@
   "Response": {
     "valid": [
       {
-        "description": "a typical result",
+        "description": "a typical push",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "pushed",
+            "branch": "feat/foundation",
+            "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      {
+        "description": "a push of a new branch",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "pushed",
+            "branch": "feat/foundation",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      {
+        "description": "a push held for the owner's approval because it changes workflow files",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "approval_required",
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "expires_at": "2026-12-10T09:15:00Z",
+            "workflow_changes": [
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/ci.yml",
+                "change": "modified"
+              },
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/old.yml",
+                "change": "deleted"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a result field outside the protocol",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "pushed",
+            "branch": "feat/foundation",
+            "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "token": "ghs_x"
+          }
+        }
+      },
+      {
+        "description": "a result without its outcome",
+        "rejected_at": "/result",
         "instance": {
           "op": "git.push",
           "result": {
@@ -385,19 +450,68 @@
             "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
           }
         }
-      }
-    ],
-    "invalid": [
+      },
       {
-        "description": "a result field outside the protocol",
-        "rejected_at": "/result/token",
+        "description": "an outcome outside the protocol",
+        "rejected_at": "/result/outcome",
         "instance": {
           "op": "git.push",
           "result": {
+            "outcome": "forced",
             "branch": "feat/foundation",
             "old_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      {
+        "description": "an approval without its ID",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "approval_required",
+            "branch": "ci/pin-actions",
             "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "token": "ghs_x"
+            "expires_at": "2026-12-10T09:15:00Z",
+            "workflow_changes": [
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/ci.yml",
+                "change": "modified"
+              },
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/old.yml",
+                "change": "deleted"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a workflow change of a kind outside the protocol",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "git.push",
+          "result": {
+            "outcome": "approval_required",
+            "approval_id": "0123456789abcdef0123456789abcdef",
+            "branch": "ci/pin-actions",
+            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "expires_at": "2026-12-10T09:15:00Z",
+            "workflow_changes": [
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/ci.yml",
+                "change": "renamed"
+              },
+              {
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "path": ".github/workflows/old.yml",
+                "change": "deleted"
+              }
+            ]
           }
         }
       }
