@@ -3,23 +3,45 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    treefmt-config = {
+      url = "github:furedea/treefmt-config/v0.1.1";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, nixpkgs-unstable, ... }:
+    {
+      self,
+      nixpkgs,
+      treefmt-config,
+    }:
     let
+      inherit (nixpkgs) lib;
+      # x86_64-linux is where the reusable nix-check workflow builds the checks.
       systems = [
         "aarch64-darwin"
         "x86_64-linux"
       ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      treefmtFor =
+        pkgs:
+        pkgs.treefmt.withConfig [
+          treefmt-config.modules.base
+          treefmt-config.modules.docs
+          treefmt-config.modules.rust
+          ./treefmt.nix
+        ];
     in
     {
+      formatter = forAllSystems treefmtFor;
+
+      checks = forAllSystems (pkgs: {
+        formatting = (treefmtFor pkgs).check self;
+      });
+
       packages = forAllSystems (
-        system:
+        pkgs:
         let
-          pkgs = import nixpkgs { inherit system; };
           inherit (pkgs) lib;
           workspace = (lib.importTOML ./Cargo.toml).workspace.package;
           # One binary of the Cargo workspace, built from the locked dependencies.
@@ -57,31 +79,28 @@
         }
       );
 
-      devShells = forAllSystems (
-        system:
-        let
-          pkgs = import nixpkgs { inherit system; };
-        in
-        {
-          default = pkgs.mkShell {
-            packages = with pkgs; [
-              cargo
-              cargo-deny
-              cargo-machete
-              cargo-mutants
-              clippy
-              commitlint
-              deadnix
-              # lefthook before 2.1.6 runs hooks under a pty, which agent sandboxes deny.
-              nixpkgs-unstable.legacyPackages.${system}.lefthook
-              ls-lint
-              nixfmt
-              rustc
-              rustfmt
-              statix
-            ];
-          };
-        }
-      );
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            (treefmtFor pkgs)
+            pkgs.cargo
+            pkgs.cargo-deny
+            pkgs.cargo-machete
+            pkgs.cargo-mutants
+            pkgs.clippy
+            pkgs.commitlint
+            pkgs.prek
+            pkgs.rustc
+            # treefmt formats Rust; cargo fmt and editors still call rustfmt directly.
+            pkgs.rustfmt
+          ];
+          # --overwrite replaces earlier lefthook shims instead of keeping them as `.legacy` hooks.
+          # An agent sandbox cannot write the prek cache or the hooks directory; the shell must
+          # still start there, including under `set -e` loaders such as direnv.
+          shellHook = ''
+            prek install --overwrite --quiet || echo "prek install failed; run it outside the sandbox" >&2
+          '';
+        };
+      });
     };
 }
