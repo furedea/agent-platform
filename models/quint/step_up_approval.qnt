@@ -14,6 +14,8 @@
 // Two approvals to the same branch stand in for successive pushes. The owner's prompt is the
 // slow step: between `beginApproval` and `consume` the approval can be denied, expire, or be
 // superseded by a newer push; between `consume` and dispatch its presented payload can change.
+// Two prompts can be under way for the same approval at once (two approve requests), competing
+// to consume it; outstanding requests are held separately from the approval records.
 // Properties:
 //
 // - singleUse: no approval is dispatched twice.
@@ -32,6 +34,8 @@ module step_up_approval {
   const GUARDED_BINDING: bool
 
   pure val APPROVALS = Set(1, 2)
+  // Slots for approval requests whose prompt is under way.
+  pure val PROMPT_SLOTS = Set(1, 2)
   // Ticks until an approval expires (15 minutes in the code).
   pure val TTL = 2
   pure val NOW_MAX = 4
@@ -64,6 +68,9 @@ module step_up_approval {
     expiredAtConsume: bool,
   }
   type Executed = { id: int, payload: Payload, approvedDigest: int }
+  // One outstanding approval request: which approval it prompts for, and the digest it carries.
+  // `approval` is 0 when the slot is free.
+  type Prompt = { approval: int, digest: int }
 
   pure def payloadFor(id: int): Payload = if (id == 1) PAYLOAD1 else PAYLOAD2
 
@@ -87,11 +94,14 @@ module step_up_approval {
     expiredAtConsume: false,
   }
 
-  // The approvals by ID; `verifying` is the digest the owner's pending prompt carries, 0 when
-  // no prompt is under way; `presented` is what executing the push would now push: the stored
-  // bundle's new commit, commits, and workflow diff.
+  pure val dummyPrompt = { approval: 0, digest: 0 }
+
+  // The approvals by ID; `prompts` holds the outstanding prompt requests by slot, separately
+  // from the records, so two requests can compete to consume the same approval; `presented`
+  // is what executing the push would now push: the stored bundle's new commit, commits, and
+  // workflow diff.
   var approvals: int -> Approval
-  var verifying: int -> int
+  var prompts: int -> Prompt
   var presented: int -> Payload
   var now: int
   var nextId: int
@@ -100,7 +110,7 @@ module step_up_approval {
 
   action init = all {
     approvals' = APPROVALS.mapBy(id => dummyApproval),
-    verifying' = APPROVALS.mapBy(id => 0),
+    prompts' = PROMPT_SLOTS.mapBy(slot => dummyPrompt),
     presented' = APPROVALS.mapBy(id => PAYLOAD1),
     now' = 0,
     nextId' = 1,
@@ -138,7 +148,7 @@ module step_up_approval {
           expiredAtConsume: false,
         })
         .set(otherId, supersededOther),
-      verifying' = verifying,
+      prompts' = prompts,
       presented' = presented.set(id, payload),
       now' = now,
       nextId' = nextId + 1,
@@ -150,7 +160,7 @@ module step_up_approval {
   action tick = all {
     now < NOW_MAX,
     approvals' = approvals,
-    verifying' = verifying,
+    prompts' = prompts,
     presented' = presented,
     now' = now + 1,
     nextId' = nextId,
@@ -162,15 +172,15 @@ module step_up_approval {
   // only records that a prompt is under way, so the slow prompt can be interleaved with
   // everything else. (The code also refuses a mismatched digest before prompting; that refusal
   // spends nothing and is not what keeps a spent approval spent.)
-  action beginApproval(id: int): bool = {
+  action beginApproval(slot: int, id: int): bool = {
     val approval = approvals.get(id)
     val otherDigest = if (id == 1) 22222 else 11111
     all {
       approval.exists,
       approval.state == Pending,
-      verifying.get(id) == 0,
+      prompts.get(slot).approval == 0,
       nondet digest = Set(recordDigest(approval.record), otherDigest).oneOf()
-      verifying' = verifying.set(id, digest),
+      prompts' = prompts.set(slot, { approval: id, digest: digest }),
       approvals' = approvals,
       presented' = presented,
       now' = now,
@@ -183,31 +193,31 @@ module step_up_approval {
   // The prompt has answered, and the store's locked `consume` runs: pending, unexpired, and
   // the digest the owner approved, or nothing is consumed and the prompt is spent. A due
   // pending approval is marked expired on the way, as `unexpired_pending` does.
-  action consume(id: int): bool = {
-    val approval = approvals.get(id)
-    val digest = verifying.get(id)
+  action consume(slot: int): bool = {
+    val prompt = prompts.get(slot)
+    val approval = approvals.get(prompt.approval)
+    val digest = prompt.digest
     val correct = approval.state == Pending and now < approval.expiresAt and
       digest == recordDigest(approval.record)
     all {
-      approval.exists,
-      digest != 0,
+      prompt.approval != 0,
       if (not(GUARDED_CONSUME) or correct) all {
-        approvals' = approvals.set(id, {
+        approvals' = approvals.set(prompt.approval, {
           ...approval,
           state: Consumed,
           approvedDigest: digest,
           settledAtConsume: approval.state != Pending,
           expiredAtConsume: now >= approval.expiresAt,
         }),
-        verifying' = verifying.set(id, 0),
+        prompts' = prompts.set(slot, dummyPrompt),
         presented' = presented,
         now' = now,
         nextId' = nextId,
         dispatches' = dispatches,
         executed' = executed,
       } else if (approval.state == Pending and now >= approval.expiresAt) all {
-        approvals' = approvals.set(id, { ...approval, state: Expired }),
-        verifying' = verifying.set(id, 0),
+        approvals' = approvals.set(prompt.approval, { ...approval, state: Expired }),
+        prompts' = prompts.set(slot, dummyPrompt),
         presented' = presented,
         now' = now,
         nextId' = nextId,
@@ -215,7 +225,7 @@ module step_up_approval {
         executed' = executed,
       } else all {
         approvals' = approvals,
-        verifying' = verifying.set(id, 0),
+        prompts' = prompts.set(slot, dummyPrompt),
         presented' = presented,
         now' = now,
         nextId' = nextId,
@@ -233,7 +243,7 @@ module step_up_approval {
       approval.state == Pending,
       now < approval.expiresAt,
       approvals' = approvals.set(id, { ...approval, state: Denied }),
-      verifying' = verifying,
+      prompts' = prompts,
       presented' = presented,
       now' = now,
       nextId' = nextId,
@@ -250,7 +260,7 @@ module step_up_approval {
       approval.state == Pending,
       now >= approval.expiresAt,
       approvals' = approvals.set(id, { ...approval, state: Expired }),
-      verifying' = verifying,
+      prompts' = prompts,
       presented' = presented,
       now' = now,
       nextId' = nextId,
@@ -269,7 +279,7 @@ module step_up_approval {
       approval.exists,
       approval.state == Consumed,
       approvals' = approvals,
-      verifying' = verifying,
+      prompts' = prompts,
       presented' = presented.set(id, payload),
       now' = now,
       nextId' = nextId,
@@ -291,7 +301,7 @@ module step_up_approval {
       approval.state == Consumed,
       if (not(GUARDED_BINDING) or payload == payloadOf(approval.record)) all {
         approvals' = approvals.set(id, { ...approval, state: Dispatched }),
-        verifying' = verifying,
+        prompts' = prompts,
         presented' = presented,
         now' = now,
         nextId' = nextId,
@@ -301,7 +311,7 @@ module step_up_approval {
         })),
       } else all {
         approvals' = approvals.set(id, { ...approval, state: Failed }),
-        verifying' = verifying,
+        prompts' = prompts,
         presented' = presented,
         now' = now,
         nextId' = nextId,
@@ -318,7 +328,7 @@ module step_up_approval {
       approval.exists,
       approval.state == Dispatched,
       approvals' = approvals.set(id, { ...approval, state: Pushed }),
-      verifying' = verifying,
+      prompts' = prompts,
       presented' = presented,
       now' = now,
       nextId' = nextId,
@@ -330,10 +340,11 @@ module step_up_approval {
   action step = any {
     create,
     tick,
+    nondet slot = PROMPT_SLOTS.oneOf()
     nondet id = APPROVALS.oneOf()
     any {
-      beginApproval(id),
-      consume(id),
+      beginApproval(slot, id),
+      consume(slot),
       deny(id),
       expireDue(id),
       dispatch(id),
@@ -371,7 +382,8 @@ module guarded {
 
 // `consume` trusts the checks made before the owner's prompt: an approval denied, expired, or
 // superseded while the prompt is under way, or one approved with another record's digest, is
-// still consumed and dispatched.
+// still consumed and dispatched. A second prompt competing for the same approval can consume
+// it again after dispatch and dispatch it a second time, breaking `singleUse`.
 module unguarded_consume {
   import step_up_approval(GUARDED_CONSUME = false, GUARDED_BINDING = true).*
 }
