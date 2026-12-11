@@ -44,12 +44,12 @@ owner ([#13](https://github.com/furedea/agent-platform/issues/13)).
 
 `AdminRequest` and `AdminResponse` are a second closed list, for the owner's admin socket only:
 
-| Op                 | Purpose                                                                           |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `approval.list`    | List the approvals the Gateway keeps                                              |
-| `approval.show`    | Show one approval: its record, `record_digest`, state, and workflow diff          |
-| `approval.approve` | Approve the record with the given `record_digest`, and carry out its push         |
-| `approval.deny`    | Refuse an approval                                                                |
+| Op                 | Purpose                                                                   |
+| ------------------ | ------------------------------------------------------------------------- |
+| `approval.list`    | List the approvals the Gateway keeps                                      |
+| `approval.show`    | Show one approval: its record, `record_digest`, state, and workflow diff  |
+| `approval.approve` | Approve the record with the given `record_digest`, and carry out its push |
+| `approval.deny`    | Refuse an approval                                                        |
 
 None of them is a `Request`, and no `Request` op is an `AdminRequest`. `ApprovalRecord` is what an
 approval binds; every value in it is a string, so the Gateway binds the owner's decision to
