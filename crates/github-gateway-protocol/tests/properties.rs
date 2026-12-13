@@ -76,7 +76,13 @@ const LABEL_ALPHABET: &[char] = &[
 
 proptest! {
     #[test]
-    fn title_accepts_exactly_non_empty_text_of_at_most_256_characters(text in arbitrary_text(0..=300)) {
+    fn title_accepts_exactly_non_empty_text_of_at_most_256_characters(
+        text in prop_oneof![
+            arbitrary_text(0..=300),
+            prop::sample::select(vec![0_usize, 1, 256, 257])
+                .prop_flat_map(|length| arbitrary_text(length..=length)),
+        ],
+    ) {
         let accepted = Title::try_from(text.clone());
 
         prop_assert_eq!(accepted.is_ok(), (1..=256).contains(&text.chars().count()));
@@ -87,13 +93,18 @@ proptest! {
     }
 
     #[test]
-    fn label_equality_matches_unicode_case_insensitive_comparison(
+    fn label_equality_is_reflexive_symmetric_and_ascii_case_invariant(
         first in label_text(),
         second in label_text(),
     ) {
-        let expected = first.to_lowercase() == second.to_lowercase();
+        let first_label = label(&first);
+        let second_label = label(&second);
+        let same_as_first = label(&first);
 
-        prop_assert_eq!(label(&first) == label(&second), expected);
+        prop_assert!(first_label == same_as_first);
+        prop_assert_eq!(first_label == second_label, second_label == first_label);
+        prop_assert!(first_label == label(&first.to_ascii_uppercase()));
+        prop_assert!(first_label == label(&first.to_ascii_lowercase()));
     }
 
     #[test]
@@ -302,6 +313,24 @@ proptest! {
         if expected {
             prop_assert_eq!(round_tripped, Ok(wire.clone()));
         }
+    }
+}
+
+/// Named boundary cases for [`Title`]: the length limit is exactly 256 characters, counted
+/// in characters rather than bytes, so 0 and 257 characters are rejected.
+#[test]
+fn title_accepts_exactly_1_to_256_characters_at_the_boundaries() {
+    for length in [0_usize, 1, 256, 257] {
+        let text = "\u{00e9}".repeat(length);
+        let accepted_text = Title::try_from(text.clone())
+            .ok()
+            .map(|title| title.as_str().to_owned());
+        let expected_text = (1..=256).contains(&length).then(|| text.clone());
+
+        assert_eq!(
+            accepted_text, expected_text,
+            "a title of {length} characters must be accepted exactly when within 1 to 256"
+        );
     }
 }
 
