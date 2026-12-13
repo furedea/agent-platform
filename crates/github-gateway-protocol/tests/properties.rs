@@ -65,6 +65,15 @@ const WORKFLOW_CHANGE_KINDS: [&str; 5] = [
 /// digits, and one letter past `f`.
 const HEX_CANDIDATE_DIGITS: &[u8] = b"0123456789abcdefABCDEFg";
 
+/// The characters a label is drawn from: cased ASCII and non-ASCII letters (accented, Greek
+/// with its final sigma, Cyrillic, fullwidth, and letters whose lowercase form expands or is
+/// not their uppercase form), uncased letters, and the non-letters `Label` accepts.
+const LABEL_ALPHABET: &[char] = &[
+    'a', 'b', 'y', 'z', 'A', 'B', 'Y', 'Z', '0', '9', '-', '_', ' ', 'À', 'É', 'Î', 'Ñ', 'Ö', 'Þ',
+    'à', 'é', 'î', 'ñ', 'ö', 'þ', 'ß', 'ﬀ', 'Ā', 'ā', 'Œ', 'œ', 'İ', 'ı', 'Σ', 'σ', 'ς', 'Ω', 'ω',
+    'Ж', 'ж', 'Я', 'я', 'Ａ', 'Ｂ', 'ａ', 'ｂ', '\u{212A}', '中', '文', '🦀',
+];
+
 proptest! {
     #[test]
     fn title_accepts_exactly_non_empty_text_of_at_most_256_characters(text in arbitrary_text(0..=300)) {
@@ -78,11 +87,11 @@ proptest! {
     }
 
     #[test]
-    fn label_equality_matches_case_insensitive_comparison(
-        first in "[a-zA-Z]{1,50}",
-        second in "[a-zA-Z]{1,50}",
+    fn label_equality_matches_unicode_case_insensitive_comparison(
+        first in label_text(),
+        second in label_text(),
     ) {
-        let expected = first.eq_ignore_ascii_case(&second);
+        let expected = first.to_lowercase() == second.to_lowercase();
 
         prop_assert_eq!(label(&first) == label(&second), expected);
     }
@@ -296,6 +305,74 @@ proptest! {
     }
 }
 
+/// Named boundary cases for [`Label`] equality: pairs that differ only in Unicode case are
+/// equal even when folding changes the character count, while pairs that fold to different
+/// strings stay distinct, however an ASCII-only or uppercase folding would treat them.
+#[test]
+fn label_equality_folds_unicode_case() {
+    let equal = [
+        ("ÀÉÎ-123", "àéî-123"),
+        ("Éclair", "ÉCLAIR"),
+        ("Œuvre", "œuvre"),
+        ("ΟΣ", "ος"),
+        ("ΣΣ", "σς"),
+        ("İ", "i\u{0307}"),
+        ("\u{212A}", "k"),
+        ("ＡＢ", "ａｂ"),
+        ("Bug-123", "BUG-123"),
+    ];
+    let distinct = [
+        ("straße", "STRASSE"),
+        ("ß", "SS"),
+        ("ﬀ", "FF"),
+        ("ı", "I"),
+        ("é", "e"),
+        ("Bug-123", "Bug-124"),
+        ("a-b", "ab"),
+    ];
+
+    for (first, second) in equal {
+        assert!(
+            label(first) == label(second),
+            "{first:?} and {second:?} must be equal under Unicode case folding"
+        );
+    }
+    for (first, second) in distinct {
+        assert!(
+            label(first) != label(second),
+            "{first:?} and {second:?} must stay distinct under Unicode case folding"
+        );
+    }
+}
+
+/// Named boundary cases for the hex identifiers: one invalid digit in an otherwise valid
+/// lowercase hex string of the right length must be rejected, for each identifier.
+#[test]
+fn hex_identifiers_reject_one_invalid_digit_in_otherwise_valid_hex() {
+    for invalid in ['g', 'A'] {
+        let at32 = format!("{invalid}{}", "0".repeat(31));
+        let at40 = format!("{invalid}{}", "0".repeat(39));
+        let at64 = format!("{invalid}{}", "0".repeat(63));
+
+        assert!(
+            ApprovalId::try_from(at32).is_err(),
+            "ApprovalId must reject {invalid:?} in otherwise valid hex"
+        );
+        assert!(
+            ObjectId::try_from(at40).is_err(),
+            "ObjectId must reject {invalid:?} in otherwise valid hex at 40 digits"
+        );
+        assert!(
+            ObjectId::try_from(at64.clone()).is_err(),
+            "ObjectId must reject {invalid:?} in otherwise valid hex at 64 digits"
+        );
+        assert!(
+            Sha256Digest::try_from(at64).is_err(),
+            "Sha256Digest must reject {invalid:?} in otherwise valid hex"
+        );
+    }
+}
+
 /// A string of `length` random characters, character count included.
 fn arbitrary_text(length: RangeInclusive<usize>) -> impl Strategy<Value = String> {
     proptest::collection::vec(any::<char>(), length).prop_map(|chars| chars.into_iter().collect())
@@ -315,24 +392,15 @@ fn lowercase_hex(length: usize) -> impl Strategy<Value = String> {
 fn hex_candidate() -> impl Strategy<Value = String> {
     prop::sample::select(vec![0_usize, 31, 32, 33, 39, 40, 41, 63, 64, 65]).prop_flat_map(
         |length| {
-            proptest::collection::vec(0u8..22, length).prop_map(|digits| hex_candidate_of(&digits))
+            proptest::collection::vec(prop::sample::select(HEX_CANDIDATE_DIGITS), length)
+                .prop_map(hex_candidate_string)
         },
     )
 }
 
-/// The candidate string for digit indexes into [`HEX_CANDIDATE_DIGITS`].
-fn hex_candidate_of(digits: &[u8]) -> String {
-    digits.iter().copied().map(hex_candidate_digit).collect()
-}
-
-/// The candidate character for one digit index into [`HEX_CANDIDATE_DIGITS`].
-fn hex_candidate_digit(digit: u8) -> char {
-    char::from(
-        HEX_CANDIDATE_DIGITS
-            .get(usize::from(digit))
-            .copied()
-            .unwrap_or(b'g'),
-    )
+/// The candidate string for digits drawn from [`HEX_CANDIDATE_DIGITS`].
+fn hex_candidate_string(digits: Vec<u8>) -> String {
+    digits.into_iter().map(char::from).collect()
 }
 
 /// An agent branch name: a Conventional Commits type and a kebab-case subject.
@@ -363,7 +431,13 @@ where
     serde_json::to_value(parsed).map_err(|error| error.to_string())
 }
 
-/// The label a generated ASCII letter string must form.
+/// A label drawn from [`LABEL_ALPHABET`], 1 to 50 characters long.
+fn label_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(prop::sample::select(LABEL_ALPHABET), 1..=50)
+        .prop_map(|chars| chars.into_iter().collect())
+}
+
+/// The label a generated string must form.
 fn label(text: &str) -> Label {
     Label::try_from(text.to_owned())
         .unwrap_or_else(|_| panic!("generated label {text:?} must be valid"))
