@@ -191,3 +191,33 @@ async fn the_requested_parts_of_a_pull_request_are_read() {
     assert_eq!(printed["result"]["diff"], "diff --git a/x b/x\n");
     assert!(printed["result"].get("files").is_none());
 }
+
+#[tokio::test]
+async fn a_pull_request_edit_with_more_than_forty_visible_lines_is_a_usage_error() {
+    let harness = Harness::start().await;
+    stub_pull(&harness, APP);
+    let body = "line\n".repeat(41);
+    let args = [
+        "pr", "edit", "--repo", REPO, "--number", "7", "--body", &body,
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("41 visible lines") && run.stderr.contains("<details>"),
+        "{run:?}"
+    );
+    assert!(harness.github.calls_to(&Route::patch(&pull(7))).is_empty());
+}
+
+#[tokio::test]
+async fn a_pull_request_edit_marked_ready_without_a_body_is_not_length_checked() {
+    let harness = Harness::start().await;
+    stub_pull(&harness, APP);
+    let args = ["pr", "edit", "--repo", REPO, "--number", "7", "--ready"];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.is_success(), "{run:?}");
+}

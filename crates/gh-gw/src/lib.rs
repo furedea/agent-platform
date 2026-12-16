@@ -10,6 +10,7 @@ mod app;
 mod cli;
 mod failure;
 mod git;
+mod pr_body;
 mod render;
 mod reply;
 mod request;

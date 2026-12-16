@@ -186,3 +186,27 @@ async fn a_comment_the_app_wrote_is_edited() {
         json!({ "body": "Corrected" })
     );
 }
+
+#[tokio::test]
+async fn an_issue_body_may_have_more_than_forty_visible_lines() {
+    let harness = Harness::start().await;
+    let created = json!({ "number": 31, "id": 5002,
+        "html_url": format!("https://github.com/{REPO}/issues/31") });
+    let issues = Route::post(&format!("/repos/{REPO}/issues"));
+    harness.github.on(issues, Answer::status(201, &created));
+    let body = "line\n".repeat(50);
+    let args = [
+        "issue",
+        "create",
+        "--repo",
+        REPO,
+        "--title",
+        "feat: long issue",
+        "--body",
+        &body,
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.is_success(), "{run:?}");
+}
