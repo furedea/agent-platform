@@ -206,6 +206,8 @@ fn is_workflow_path(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -310,5 +312,50 @@ mod tests {
 
         assert!(parse_raw_changes(&raw(&[&entry, ".github/workflows/x.yml"])).is_err());
         assert!(parse_raw_changes(&raw(&[A, &entry])).is_err());
+    }
+
+    fn arbitrary_path() -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 0..=60)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    proptest! {
+        #[test]
+        fn a_path_under_github_workflows_always_requires_step_up(suffix in arbitrary_path()) {
+            let path = format!(".github/workflows/{suffix}");
+
+            prop_assert!(is_workflow_path(&path));
+        }
+
+        #[test]
+        fn workflow_paths_are_exactly_the_github_directory_and_its_workflows(
+            path in arbitrary_path(),
+        ) {
+            let expected = path == ".github"
+                || path == ".github/workflows"
+                || path.starts_with(".github/workflows/");
+
+            prop_assert_eq!(is_workflow_path(&path), expected);
+        }
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn workflow_paths_are_exactly_the_github_directory_and_its_workflows() {
+        // `.github/workflows/` is 18 bytes, leaving room for a short path suffix.
+        let bytes: [u8; 24] = kani::any();
+        kani::assume(bytes.iter().all(|byte| byte.is_ascii()));
+        let Ok(path) = std::str::from_utf8(&bytes) else {
+            return;
+        };
+        let expected = path == ".github"
+            || path == ".github/workflows"
+            || path.starts_with(".github/workflows/");
+
+        assert_eq!(is_workflow_path(path), expected);
     }
 }

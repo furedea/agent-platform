@@ -144,7 +144,30 @@ pub(crate) fn validate_pr_body_length(body: &str) -> Result<(), PrBodyTooLongErr
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+
+    fn arbitrary_body() -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 0..=80)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn markup_body() -> impl Strategy<Value = String> {
+        const MARKUP_ALPHABET: &[char] = &[
+            '<', '>', '/', 'd', 'e', 't', 'a', 'i', 'l', 's', 'D', 'E', 'T', 'A', 'I', 'L', 'S',
+            '`', '~', '\n', ' ', '\t', '\r', 'x', 'é', '日', '🦀',
+        ];
+        proptest::collection::vec(prop::sample::select(MARKUP_ALPHABET), 0..=120)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn plain_line() -> impl Strategy<Value = String> {
+        const PLAIN_ALPHABET: &[char] =
+            &['a', 'b', 'c', 'x', '0', '1', '-', '_', ' ', '\t', 'é', '日'];
+        proptest::collection::vec(prop::sample::select(PLAIN_ALPHABET), 0..=20)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
 
     fn numbered_lines(count: usize) -> String {
         "line\n".repeat(count)
@@ -211,5 +234,81 @@ mod tests {
         let fence = format!("````\n```\n<details>\n```\n````\n{}", numbered_lines(41));
         assert!(validate_pr_body_length(&fence).is_err());
         assert_eq!(count_visible_pr_body_lines("text <details></details>"), 1);
+    }
+
+    proptest! {
+        #[test]
+        fn visible_count_never_exceeds_total_lines(body in arbitrary_body()) {
+            let visible = count_visible_pr_body_lines(&body);
+
+            prop_assert!(visible <= body.lines().count());
+        }
+
+        #[test]
+        fn markup_and_unicode_never_panic(body in markup_body()) {
+            let visible = count_visible_pr_body_lines(&body);
+
+            prop_assert!(visible <= body.lines().count());
+            let _ = validate_pr_body_length(&body);
+        }
+
+        #[test]
+        fn details_block_of_plain_lines_does_not_increase_visible_count(
+            before in proptest::collection::vec(plain_line(), 0..=20),
+            inner in proptest::collection::vec(plain_line(), 0..=30),
+            after in proptest::collection::vec(plain_line(), 0..=20),
+        ) {
+            let outer_lines = before.len() + after.len();
+            let details = format!("<details>\n{}\n</details>", inner.join("\n"));
+            let body = before
+                .into_iter()
+                .chain([details])
+                .chain(after)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let visible = count_visible_pr_body_lines(&body);
+
+            prop_assert!(visible <= outer_lines);
+            prop_assert!(visible <= body.lines().count());
+        }
+
+        #[test]
+        fn validation_agrees_with_the_visible_line_limit(body in arbitrary_body()) {
+            let visible = count_visible_pr_body_lines(&body);
+            let validated = validate_pr_body_length(&body);
+
+            prop_assert_eq!(validated.is_ok(), visible <= MAX_VISIBLE_PR_BODY_LINES);
+            if let Err(error) = validated {
+                prop_assert_eq!(error.visible, visible);
+            }
+        }
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn count_visible_never_panics_or_exceeds_total_lines() {
+        let bytes: [u8; 16] = kani::any();
+        if let Ok(body) = std::str::from_utf8(&bytes) {
+            let visible = count_visible_pr_body_lines(body);
+
+            assert!(visible <= body.lines().count());
+        }
+    }
+
+    #[kani::proof]
+    fn validation_agrees_with_the_visible_line_limit() {
+        let bytes: [u8; 16] = kani::any();
+        if let Ok(body) = std::str::from_utf8(&bytes) {
+            let visible = count_visible_pr_body_lines(body);
+
+            assert_eq!(
+                validate_pr_body_length(body).is_ok(),
+                visible <= MAX_VISIBLE_PR_BODY_LINES
+            );
+        }
     }
 }

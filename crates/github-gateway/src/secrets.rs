@@ -96,6 +96,8 @@ fn compile(kind: SecretKind, source: &str) -> Option<Pattern> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn found(text: &str) -> Option<SecretKind> {
@@ -205,5 +207,28 @@ mod tests {
         data.extend_from_slice(&[0, 9, 9]);
 
         assert_eq!(find_secret(&data), Some(SecretKind::GithubToken));
+    }
+
+    proptest! {
+        #[test]
+        fn secret_detection_always_terminates_on_arbitrary_bytes(
+            content in proptest::collection::vec(any::<u8>(), 0..=256),
+        ) {
+            let _ = find_secret(&content);
+        }
+
+        #[test]
+        fn a_github_token_is_found_between_any_bytes(
+            prefix in proptest::collection::vec(any::<u8>(), 0..=16),
+            body in "[A-Za-z0-9]{36,64}",
+            suffix in proptest::collection::vec(any::<u8>(), 0..=16),
+        ) {
+            let mut content = prefix;
+            content.extend_from_slice(b"ghp_");
+            content.extend_from_slice(body.as_bytes());
+            content.extend_from_slice(&suffix);
+
+            prop_assert_eq!(find_secret(&content), Some(SecretKind::GithubToken));
+        }
     }
 }
