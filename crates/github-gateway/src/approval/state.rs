@@ -71,3 +71,72 @@ mod tests {
         assert_eq!(ALL.into_iter().filter(|state| !is_final(*state)).count(), 3);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use ApprovalState::{
+        Consumed, Denied, Dispatched, Expired, Failed, Pending, Pushed, Superseded, Unknown,
+    };
+    use github_gateway_protocol::ApprovalState;
+
+    use super::{is_final, may_become};
+
+    fn any_approval_state() -> ApprovalState {
+        let value: u8 = kani::any();
+        kani::assume(value < 9);
+        match value {
+            0 => Pending,
+            1 => Consumed,
+            2 => Dispatched,
+            3 => Pushed,
+            4 => Failed,
+            5 => Unknown,
+            6 => Denied,
+            7 => Expired,
+            8 => Superseded,
+            _ => unreachable!("the value is bounded to the nine ApprovalState variants"),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn final_states_never_transition() {
+        let from = any_approval_state();
+        let to = any_approval_state();
+        kani::assume(is_final(from));
+        assert!(!may_become(from, to));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn no_transition_returns_to_pending() {
+        let from = any_approval_state();
+        let to = any_approval_state();
+        kani::assume(may_become(from, to));
+        assert_ne!(to, Pending);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn pending_only_moves_to_consumed_denied_expired_or_superseded() {
+        let to = any_approval_state();
+        let allowed = matches!(to, Consumed | Denied | Expired | Superseded);
+        assert_eq!(may_become(Pending, to), allowed);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn consumed_only_moves_to_dispatched_or_failed() {
+        let to = any_approval_state();
+        let allowed = matches!(to, Dispatched | Failed);
+        assert_eq!(may_become(Consumed, to), allowed);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn dispatched_only_moves_to_pushed_failed_or_unknown() {
+        let to = any_approval_state();
+        let allowed = matches!(to, Pushed | Failed | Unknown);
+        assert_eq!(may_become(Dispatched, to), allowed);
+    }
+}
