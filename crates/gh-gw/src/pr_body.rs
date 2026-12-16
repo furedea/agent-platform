@@ -39,26 +39,31 @@ struct BodyState {
     visible: usize,
     depth: usize,
     saw_tag: bool,
-    code_fence: Option<char>,
+    has_visible_text: bool,
+    code_fence: Option<(char, usize)>,
 }
 
 fn visit(state: &mut BodyState, line: &str) {
-    if let Some(open) = state.code_fence {
+    if let Some((ch, len)) = state.code_fence {
         state.visible += usize::from(state.depth == 0);
-        state.code_fence = (fence_char(line) != Some(open)).then_some(open);
+        let trimmed = line.trim_start();
+        let run = trimmed.chars().take_while(|&c| c == ch).count();
+        let closed = run >= len && trimmed[run..].trim().is_empty();
+        state.code_fence = (!closed).then_some((ch, len));
         return;
     }
-    if let Some(open) = fence_char(line) {
+    if let Some(fence) = fence_marker(line) {
         state.visible += usize::from(state.depth == 0);
-        state.code_fence = Some(open);
+        state.code_fence = Some(fence);
         return;
     }
     let saw_tag = apply_details_tags(line, state);
-    state.visible += usize::from(!saw_tag && state.depth == 0);
+    state.visible += usize::from((!saw_tag && state.depth == 0) || state.has_visible_text);
 }
 
 fn apply_details_tags(line: &str, state: &mut BodyState) -> bool {
     state.saw_tag = false;
+    state.has_visible_text = false;
     let lower = line.to_ascii_lowercase();
     let mut cursor = 0;
     while let Some(next) = scan_tag(&lower, cursor, state) {
@@ -68,9 +73,19 @@ fn apply_details_tags(line: &str, state: &mut BodyState) -> bool {
 }
 
 fn scan_tag(lower: &str, cursor: usize, state: &mut BodyState) -> Option<usize> {
-    let offset = lower[cursor..].find('<')?;
+    let rest = &lower[cursor..];
+    let offset = rest.find(['<', '`']);
+    observe_text(state, offset.map_or(rest, |i| &rest[..i]));
+    let offset = offset?;
     let index = cursor + offset;
+    if rest[offset..].starts_with('`') {
+        let count = rest[offset..].chars().take_while(|&c| c == '`').count();
+        let end = closing_backticks(&rest[offset..], count).map_or(count, |e| e + count);
+        observe_text(state, &rest[offset..offset + end]);
+        return Some(index + end);
+    }
     let Some((length, open)) = details_tag(&lower[index..]) else {
+        observe_text(state, "<");
         return Some(index + 1);
     };
     state.saw_tag = true;
@@ -80,6 +95,17 @@ fn scan_tag(lower: &str, cursor: usize, state: &mut BodyState) -> Option<usize> 
         state.depth = state.depth.saturating_sub(1);
     }
     Some(index + length)
+}
+
+fn observe_text(state: &mut BodyState, text: &str) {
+    state.has_visible_text |= state.depth == 0 && text.chars().any(|c| !c.is_whitespace());
+}
+
+fn closing_backticks(rest: &str, count: usize) -> Option<usize> {
+    rest.char_indices().skip(count).find_map(|(i, c)| {
+        let run = rest[i..].chars().take_while(|&c| c == '`').count();
+        (c == '`' && !rest[..i].ends_with('`') && run == count).then_some(i)
+    })
 }
 
 fn details_tag(rest: &str) -> Option<(usize, bool)> {
@@ -92,15 +118,11 @@ fn details_tag(rest: &str) -> Option<(usize, bool)> {
     }
 }
 
-fn fence_char(line: &str) -> Option<char> {
+fn fence_marker(line: &str) -> Option<(char, usize)> {
     let trimmed = line.trim_start();
-    if trimmed.starts_with("```") {
-        Some('`')
-    } else if trimmed.starts_with("~~~") {
-        Some('~')
-    } else {
-        None
-    }
+    let ch = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let len = trimmed.chars().take_while(|&c| c == ch).count();
+    (len >= 3).then_some((ch, len))
 }
 
 fn is_details_open(rest: &str) -> bool {
@@ -181,5 +203,13 @@ mod tests {
     fn details_inside_a_code_fence_does_not_hide_later_lines() {
         let body = "```\n<details>\n```\nafter\n";
         assert_eq!(count_visible_pr_body_lines(body), 4);
+    }
+    #[test]
+    fn details_corner_cases_are_visible() {
+        let inline = format!("Use `<details>` for logs.\n{}", numbered_lines(41));
+        assert_eq!(count_visible_pr_body_lines(&inline), 42);
+        let fence = format!("````\n```\n<details>\n```\n````\n{}", numbered_lines(41));
+        assert!(validate_pr_body_length(&fence).is_err());
+        assert_eq!(count_visible_pr_body_lines("text <details></details>"), 1);
     }
 }
