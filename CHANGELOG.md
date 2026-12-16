@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/furedea/agent-platform/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* **gh-gw:** enforce 40-line visible PR body limit outside &lt;details&gt; ([#25](https://github.com/furedea/agent-platform/issues/25)) ([2115222](https://github.com/furedea/agent-platform/commit/2115222584ed56ed9815f209034f690caa86e2a9))
+
 ## [0.2.0](https://github.com/furedea/agent-platform/compare/v0.1.2...v0.2.0) (2026-12-10)
 
 
