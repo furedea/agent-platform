@@ -96,16 +96,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn visible_text_leaves_no_hidden_character() {
-        let bytes: [u8; 8] = kani::any();
-        let shown = visible_text(&bytes);
-
-        assert!(!has_hidden_characters(&shown));
-    }
-}

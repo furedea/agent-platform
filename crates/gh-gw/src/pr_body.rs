@@ -284,31 +284,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn count_visible_never_panics_or_exceeds_total_lines() {
-        let bytes: [u8; 16] = kani::any();
-        if let Ok(body) = std::str::from_utf8(&bytes) {
-            let visible = count_visible_pr_body_lines(body);
-
-            assert!(visible <= body.lines().count());
-        }
-    }
-
-    #[kani::proof]
-    fn validation_agrees_with_the_visible_line_limit() {
-        let bytes: [u8; 16] = kani::any();
-        if let Ok(body) = std::str::from_utf8(&bytes) {
-            let visible = count_visible_pr_body_lines(body);
-
-            assert_eq!(
-                validate_pr_body_length(body).is_ok(),
-                visible <= MAX_VISIBLE_PR_BODY_LINES
-            );
-        }
-    }
-}

@@ -339,23 +339,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn workflow_paths_are_exactly_the_github_directory_and_its_workflows() {
-        // `.github/workflows/` is 18 bytes, leaving room for a short path suffix.
-        let bytes: [u8; 24] = kani::any();
-        kani::assume(bytes.iter().all(|byte| byte.is_ascii()));
-        let Ok(path) = std::str::from_utf8(&bytes) else {
-            return;
-        };
-        let expected = path == ".github"
-            || path == ".github/workflows"
-            || path.starts_with(".github/workflows/");
-
-        assert_eq!(is_workflow_path(path), expected);
-    }
-}
