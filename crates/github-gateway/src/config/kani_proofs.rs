@@ -3,6 +3,7 @@
 use super::*;
 
 #[kani::proof]
+#[kani::unwind(16)]
 fn an_owner_not_in_the_allowlist_is_always_denied() {
     let trusted: [u8; 4] = kani::any();
     let other: [u8; 4] = kani::any();

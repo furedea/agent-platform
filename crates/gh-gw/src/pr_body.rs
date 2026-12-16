@@ -290,6 +290,7 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(20)]
     fn count_visible_never_panics_or_exceeds_total_lines() {
         let bytes: [u8; 16] = kani::any();
         if let Ok(body) = std::str::from_utf8(&bytes) {
@@ -300,6 +301,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(20)]
     fn validation_agrees_with_the_visible_line_limit() {
         let bytes: [u8; 16] = kani::any();
         if let Ok(body) = std::str::from_utf8(&bytes) {

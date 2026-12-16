@@ -345,6 +345,7 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(28)]
     fn workflow_paths_are_exactly_the_github_directory_and_its_workflows() {
         // `.github/workflows/` is 18 bytes, leaving room for a short path suffix.
         let bytes: [u8; 24] = kani::any();
