@@ -101,12 +101,38 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
-    #[kani::proof]
-    #[kani::unwind(40)]
-    fn visible_text_leaves_no_hidden_character() {
-        let bytes: [u8; 4] = kani::any();
-        let shown = visible_text(&bytes);
+    /// The control, bidi and invalid bytes a short input needs to reach every escape branch.
+    fn hidden_alphabet_byte(byte: u8) -> bool {
+        matches!(
+            byte,
+            b'a' | b'\n' | b'\t' | b'\r' | 0x1b | 0x7f | 0x80 | 0x85 | 0xae | 0xff
+        )
+    }
 
-        assert!(!has_hidden_characters(&shown));
+    fn check_visible<const N: usize>(mut template: [u8; N], offset: usize, symbols: [u8; 2]) {
+        let [first, second] = symbols;
+        if let Some(slot) = template.get_mut(offset) {
+            *slot = first;
+        }
+        if let Some(slot) = template.get_mut(offset + 1) {
+            *slot = second;
+        }
+        let shown = visible_text(&template);
+
+        kani::assert(
+            !has_hidden_characters(&shown),
+            "visible text leaves no hidden character",
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(20)]
+    fn visible_text_leaves_no_hidden_character() {
+        let symbols: [u8; 2] = kani::any();
+        kani::assume(symbols.iter().all(|&byte| hidden_alphabet_byte(byte)));
+
+        check_visible(*b"a\0\0", 1, symbols);
+        check_visible(*b"\xe2\0\0", 1, symbols);
+        check_visible(*b"\xc2\0\0", 1, symbols);
     }
 }

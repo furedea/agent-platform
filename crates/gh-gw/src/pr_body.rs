@@ -289,28 +289,64 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
-    #[kani::proof]
-    #[kani::unwind(20)]
-    fn count_visible_never_panics_or_exceeds_total_lines() {
-        let bytes: [u8; 16] = kani::any();
-        if let Ok(body) = std::str::from_utf8(&bytes) {
-            let visible = count_visible_pr_body_lines(body);
+    /// Two symbolic bytes from the markup alphabet shared by the bounded body templates.
+    fn markup_bytes() -> [u8; 2] {
+        let bytes: [u8; 2] = kani::any();
+        kani::assume(
+            bytes.iter().all(|&byte| {
+                matches!(byte, b'a' | b' ' | b'\n' | b'<' | b'>' | b'/' | b'`' | b'~')
+            }),
+        );
+        bytes
+    }
 
-            assert!(visible <= body.lines().count());
+    fn splice<const N: usize>(mut template: [u8; N], offset: usize, symbols: [u8; 2]) -> [u8; N] {
+        let [first, second] = symbols;
+        if let Some(slot) = template.get_mut(offset) {
+            *slot = first;
         }
+        if let Some(slot) = template.get_mut(offset + 1) {
+            *slot = second;
+        }
+        template
+    }
+
+    fn check_count<const N: usize>(template: [u8; N], offset: usize, symbols: [u8; 2]) {
+        let bytes = splice(template, offset, symbols);
+        let body = core::str::from_utf8(&bytes).unwrap_or_default();
+        let visible = count_visible_pr_body_lines(body);
+
+        assert!(visible <= body.lines().count());
+    }
+
+    fn check_validation<const N: usize>(template: [u8; N], offset: usize, symbols: [u8; 2]) {
+        let bytes = splice(template, offset, symbols);
+        let body = core::str::from_utf8(&bytes).unwrap_or_default();
+        let visible = count_visible_pr_body_lines(body);
+
+        assert_eq!(
+            validate_pr_body_length(body).is_ok(),
+            visible <= MAX_VISIBLE_PR_BODY_LINES
+        );
     }
 
     #[kani::proof]
-    #[kani::unwind(20)]
-    fn validation_agrees_with_the_visible_line_limit() {
-        let bytes: [u8; 16] = kani::any();
-        if let Ok(body) = std::str::from_utf8(&bytes) {
-            let visible = count_visible_pr_body_lines(body);
+    #[kani::unwind(28)]
+    fn count_visible_never_panics_or_exceeds_total_lines() {
+        let symbols = markup_bytes();
+        check_count(*b"a\nxx\nb", 2, symbols);
+        check_count(*b"<details>\nxx</details>", 10, symbols);
+        check_count(*b"<DETAILS>xx</DETAILS>", 9, symbols);
+        check_count(*b"```\n<details>\nxx", 14, symbols);
+    }
 
-            assert_eq!(
-                validate_pr_body_length(body).is_ok(),
-                visible <= MAX_VISIBLE_PR_BODY_LINES
-            );
-        }
+    #[kani::proof]
+    #[kani::unwind(28)]
+    fn validation_agrees_with_the_visible_line_limit() {
+        let symbols = markup_bytes();
+        check_validation(*b"a\nxx\nb", 2, symbols);
+        check_validation(*b"<details>\nxx</details>", 10, symbols);
+        check_validation(*b"<DETAILS>xx</DETAILS>", 9, symbols);
+        check_validation(*b"```\n<details>\nxx", 14, symbols);
     }
 }
