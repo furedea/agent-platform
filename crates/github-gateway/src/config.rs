@@ -349,10 +349,20 @@ fn default_max_payload_bytes() -> usize {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn repository(text: &str) -> Repository {
         Repository::try_from(text.to_owned()).unwrap()
+    }
+
+    fn account_name() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9][A-Za-z0-9-]{0,11}"
+    }
+
+    fn repo_name() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9_][A-Za-z0-9._-]{0,15}"
     }
 
     #[test]
@@ -488,5 +498,61 @@ mod tests {
             "/srv/furedea/agent-platform.git"
         );
         assert!(RemoteTemplate::try_from("https://x/fixed.git".to_owned()).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn owner_allowlist_accepts_exactly_the_trusted_owners_ignoring_ascii_case(
+            trusted in proptest::collection::vec(account_name(), 1..=5),
+            owner in account_name(),
+            name in repo_name(),
+        ) {
+            let owners = TrustedOwners::try_from(trusted.clone()).unwrap();
+            let repo = repository(&format!("{owner}/{name}"));
+            let expected = trusted
+                .iter()
+                .any(|trusted_owner| trusted_owner.eq_ignore_ascii_case(&owner));
+
+            prop_assert_eq!(owners.allows(&repo), expected);
+        }
+
+        #[test]
+        fn an_owner_not_in_the_allowlist_is_always_denied(
+            trusted in proptest::collection::vec(account_name(), 1..=5),
+            owner in account_name(),
+            name in repo_name(),
+        ) {
+            prop_assume!(
+                !trusted
+                    .iter()
+                    .any(|trusted_owner| trusted_owner.eq_ignore_ascii_case(&owner))
+            );
+            let owners = TrustedOwners::try_from(trusted).unwrap();
+            let repo = repository(&format!("{owner}/{name}"));
+
+            prop_assert!(!owners.allows(&repo));
+        }
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn an_owner_not_in_the_allowlist_is_always_denied() {
+        let trusted: [u8; 4] = kani::any();
+        let other: [u8; 4] = kani::any();
+        kani::assume(trusted.iter().all(|byte| byte.is_ascii_lowercase()));
+        kani::assume(other.iter().all(|byte| byte.is_ascii_lowercase()));
+        let trusted_owner = String::from_utf8(trusted.to_vec()).unwrap_or_default();
+        let other_owner = String::from_utf8(other.to_vec()).unwrap_or_default();
+        kani::assume(!trusted_owner.eq_ignore_ascii_case(&other_owner));
+
+        if let Ok(owners) = TrustedOwners::try_from(vec![trusted_owner])
+            && let Ok(repo) = Repository::try_from(format!("{other_owner}/repo"))
+        {
+            assert!(!owners.allows(&repo));
+        }
     }
 }

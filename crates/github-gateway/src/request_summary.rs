@@ -155,3 +155,28 @@ fn fetched_branches(params: &RepoFetchParams) -> Option<Target> {
         .as_ref()
         .map(|branches| Target::Refs(names(branches.as_slice())))
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arbitrary_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 0..=120)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    proptest! {
+        #[test]
+        fn recorded_redacts_exactly_the_texts_holding_a_credential(text in arbitrary_text()) {
+            let recorded = recorded(&text);
+
+            if find_secret(text.as_bytes()).is_some() {
+                prop_assert_eq!(recorded, REDACTED);
+            } else {
+                prop_assert_eq!(recorded, text);
+            }
+        }
+    }
+}
