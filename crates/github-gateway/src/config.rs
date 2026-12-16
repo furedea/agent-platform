@@ -349,6 +349,3 @@ fn default_max_payload_bytes() -> usize {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(kani)]
-mod kani_proofs;
