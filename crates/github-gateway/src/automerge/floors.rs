@@ -7,11 +7,19 @@ use super::glob::matches_glob;
 
 /// Hard-blocked path patterns in categories A, B, and C.
 pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
-    // Category A: permissions, security boundaries, `.github/**`, CODEOWNERS, and Gateway crates.
+    // Category A: permissions, security boundaries, `.github/**`, CODEOWNERS, build hooks, and Gateway crates.
     (AutoMergeCategory::Permission, ".github/**"),
     (AutoMergeCategory::Permission, ".github"),
     (AutoMergeCategory::Permission, "CODEOWNERS"),
     (AutoMergeCategory::Permission, "docs/CODEOWNERS"),
+    (AutoMergeCategory::Permission, ".cargo/**"),
+    (AutoMergeCategory::Permission, ".envrc"),
+    (AutoMergeCategory::Permission, ".gitmodules"),
+    (AutoMergeCategory::Permission, ".husky/**"),
+    (AutoMergeCategory::Permission, ".devcontainer/**"),
+    (AutoMergeCategory::Permission, "**/build.rs"),
+    (AutoMergeCategory::Permission, "Makefile"),
+    (AutoMergeCategory::Permission, "justfile"),
     (AutoMergeCategory::Permission, "agents/hooks/**"),
     (AutoMergeCategory::Permission, "agents/*policy*.json"),
     (
@@ -19,7 +27,7 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
         "agents/command_permissions.json",
     ),
     (AutoMergeCategory::Permission, "crates/**"),
-    // Category B: AI behaviour, skills, linters, formatters, and verification rules.
+    // Category B: AI behaviour, skills, linters, formatters, dotfiles, and verification rules.
     (AutoMergeCategory::Behavior, "**/AGENTS.md"),
     (AutoMergeCategory::Behavior, "**/CLAUDE.md"),
     (AutoMergeCategory::Behavior, ".claude/**"),
@@ -31,6 +39,7 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Behavior, ".pre-commit*"),
     (AutoMergeCategory::Behavior, "lefthook.yml"),
     (AutoMergeCategory::Behavior, ".commitlintrc.yml"),
+    (AutoMergeCategory::Behavior, ".ls-lint.yml"),
     (AutoMergeCategory::Behavior, "ast-grep/**"),
     (AutoMergeCategory::Behavior, ".ast-grep/**"),
     (AutoMergeCategory::Behavior, "clippy.toml"),
@@ -69,6 +78,9 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
         AutoMergeCategory::Dependency,
         ".release-please-manifest.json",
     ),
+    // Catch-all for any remaining root dotfile or dot-directory config (fail-closed).
+    (AutoMergeCategory::Behavior, ".*"),
+    (AutoMergeCategory::Behavior, ".*/**"),
 ];
 
 /// Case-insensitive substrings in any path segment that always trigger Category A.

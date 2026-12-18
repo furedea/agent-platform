@@ -123,6 +123,26 @@ mod tests {
     }
 
     #[test]
+    fn blocks_dotfiles_and_build_configs() {
+        assert_eq!(
+            classify_floor(".cargo/config.toml"),
+            Some(AutoMergeCategory::Permission)
+        );
+        assert_eq!(
+            classify_floor(".envrc"),
+            Some(AutoMergeCategory::Permission)
+        );
+        assert_eq!(
+            classify_floor(".ls-lint.yml"),
+            Some(AutoMergeCategory::Behavior)
+        );
+        assert_eq!(
+            classify_floor(".unknown-tool/config.toml"),
+            Some(AutoMergeCategory::Behavior)
+        );
+    }
+
+    #[test]
     fn rename_from_blocked_path_stays_blocked() {
         assert_eq!(
             classify_change("docs/notes.md", Some(".github/workflows/ci.yml"), &[]),
