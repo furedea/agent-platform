@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use github_gateway_protocol::Repository;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The default limit on the size of one request, in bytes.
 const DEFAULT_MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
@@ -40,12 +40,27 @@ pub struct GatewayConfig {
     pub step_up: Option<StepUpConfig>,
 }
 
+/// How the owner approves a push that changes workflow files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepUpMode {
+    /// Hold the push and wait for the owner's separate `admin approve` command. This is the
+    /// default, for backwards compatibility and headless VMs.
+    #[default]
+    Admin,
+    /// Ask the owner directly during `git.push` and continue to the push when they approve.
+    Inline,
+}
+
 /// Step-up approval of pushes that change workflow files (furedea/agent-platform#13).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepUpConfig {
     /// The command that mints a token for one repository with `contents` and `workflows` write.
     pub mint_command: MintCommand,
+    /// How the owner approves the push; defaults to [`StepUpMode::Admin`].
+    #[serde(default)]
+    pub mode: StepUpMode,
 }
 
 /// A program and its arguments, run without a shell or an environment. `{token_dir}` is replaced
@@ -88,8 +103,8 @@ struct ServiceFields {
 /// Why the fields do not form a [`ServiceConfig`].
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceConfigError {
-    /// Step-up approval is configured, but nothing would let the owner decide.
-    #[error("gateway.step_up needs admin_socket_path, where the owner approves")]
+    /// Admin-mode step-up approval is configured, but nothing would let the owner decide.
+    #[error("gateway.step_up with admin mode needs admin_socket_path, where the owner approves")]
     StepUpWithoutAdminSocket,
     /// The admin socket is the agents' socket.
     #[error("admin_socket_path must differ from socket_path")]
@@ -259,10 +274,13 @@ impl TryFrom<String> for RemoteTemplate {
 /// Checks that the owner has a socket to approve on when step-up is configured, apart from the
 /// agents' socket.
 fn check_sockets(fields: &ServiceFields) -> Result<(), ServiceConfigError> {
+    let needs_admin_socket = fields
+        .gateway
+        .step_up
+        .as_ref()
+        .is_some_and(|step_up| step_up.mode == StepUpMode::Admin);
     match &fields.admin_socket_path {
-        None if fields.gateway.step_up.is_some() => {
-            Err(ServiceConfigError::StepUpWithoutAdminSocket)
-        }
+        None if needs_admin_socket => Err(ServiceConfigError::StepUpWithoutAdminSocket),
         Some(admin) if *admin == fields.socket_path => Err(ServiceConfigError::SharedSocket),
         None | Some(_) => Ok(()),
     }

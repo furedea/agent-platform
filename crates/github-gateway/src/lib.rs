@@ -35,7 +35,7 @@ mod workflow_changes;
 pub use caller::Caller;
 pub use config::{
     AppLogin, ConfigError, GatewayConfig, MintCommand, RemoteTemplate, ServiceConfig,
-    ServiceConfigError, StepUpConfig, TrustedOwners,
+    ServiceConfigError, StepUpConfig, StepUpMode, TrustedOwners,
 };
 pub use gateway::Gateway;
 pub use operations::StartupError;

@@ -6,11 +6,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The environment variable that names the Gateway's socket.
 pub const SOCKET_ENV: &str = "GITHUB_GATEWAY_SOCKET";
 /// The socket used when neither `--socket` nor [`SOCKET_ENV`] names one.
 pub const DEFAULT_SOCKET: &str = "/var/run/agent-gh-gateway/sock";
+/// How long gh-gw waits for the Gateway's answer. An inline step-up prompt can keep the owner
+/// answering for up to two minutes, so the client leaves room beyond that.
+const RESPONSE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// Carries one request to the Gateway and brings back its response.
 pub trait Transport {
@@ -46,6 +50,7 @@ pub fn exchange_over(stream: &UnixStream, request: &[u8]) -> std::io::Result<Vec
     writer.write_all(b"\n")?;
     writer.flush()?;
     stream.shutdown(Shutdown::Write)?;
+    stream.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
     let mut response = Vec::new();
     BufReader::new(stream).read_until(b'\n', &mut response)?;
     if response.pop() != Some(b'\n') {
@@ -102,6 +107,11 @@ mod tests {
         server.read_to_end(&mut received).unwrap();
         server.write_all(b"{\"op\":\"x\"}\n").unwrap();
         received
+    }
+
+    #[test]
+    fn the_response_timeout_leaves_room_for_an_inline_owner_prompt() {
+        assert!(RESPONSE_TIMEOUT >= Duration::from_mins(2));
     }
 
     #[test]
