@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use github_gateway_protocol::Repository;
+use github_gateway_protocol::{AutoMergeLevel, Repository};
 use serde::Deserialize;
 
 /// The default limit on the size of one request, in bytes.
@@ -38,6 +38,29 @@ pub struct GatewayConfig {
     /// unless that token has `workflows` write.
     #[serde(default)]
     pub step_up: Option<StepUpConfig>,
+    /// Gateway-level cap and serialisation timeout for `pr.auto_merge`. Disabled when absent.
+    #[serde(default)]
+    pub auto_merge: Option<AutoMergeConfig>,
+}
+
+/// Gateway-level configuration for `pr.auto_merge`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoMergeConfig {
+    /// Maximum autonomy level across all repositories (repository policy cannot exceed this).
+    #[serde(default = "default_auto_merge_level")]
+    pub max_level: AutoMergeLevel,
+    /// Maximum time in seconds to wait for a repository's serialisation slot.
+    #[serde(default = "default_serialization_wait_seconds")]
+    pub serialization_wait_seconds: u64,
+}
+
+fn default_auto_merge_level() -> AutoMergeLevel {
+    AutoMergeLevel::L0
+}
+
+fn default_serialization_wait_seconds() -> u64 {
+    120
 }
 
 /// Step-up approval of pushes that change workflow files (furedea/agent-platform#13).

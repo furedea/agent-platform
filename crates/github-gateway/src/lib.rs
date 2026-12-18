@@ -6,6 +6,7 @@
 
 mod approval;
 mod audit;
+mod automerge;
 mod branch_ownership;
 mod bundle_import;
 mod caller;
@@ -34,8 +35,8 @@ mod workflow_changes;
 
 pub use caller::Caller;
 pub use config::{
-    AppLogin, ConfigError, GatewayConfig, MintCommand, RemoteTemplate, ServiceConfig,
-    ServiceConfigError, StepUpConfig, TrustedOwners,
+    AppLogin, AutoMergeConfig, ConfigError, GatewayConfig, MintCommand, RemoteTemplate,
+    ServiceConfig, ServiceConfigError, StepUpConfig, TrustedOwners,
 };
 pub use gateway::Gateway;
 pub use operations::StartupError;

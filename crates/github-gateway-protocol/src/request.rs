@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::Repository;
 use crate::approval::ApprovalRef;
+use crate::auto_merge::PrAutoMergeParams;
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
 use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
 use crate::list::UniqueList;
@@ -77,6 +78,9 @@ pub enum Request {
     /// Read how a step-up approval of a push stands; deciding one is not an agent's operation.
     #[serde(rename = "approval.status")]
     ApprovalStatus(ApprovalRef),
+    /// Ask the Gateway to independently check and, if eligible, head-pinned squash-merge a PR.
+    #[serde(rename = "pr.auto_merge")]
+    PrAutoMerge(PrAutoMergeParams),
 }
 
 /// Parameters of `git.push`.

@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
 
 use crate::approval::{ApprovalStatusResult, GitPushOutcome};
+use crate::auto_merge::AutoMergeOutcome;
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
 use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
 use crate::list::first_repeat;
@@ -69,6 +70,9 @@ pub enum Response {
     /// How the approval `approval.status` asked about stands.
     #[serde(rename = "approval.status")]
     ApprovalStatus(ApprovalStatusResult),
+    /// The outcome of `pr.auto_merge`: merged, blocked, or pending.
+    #[serde(rename = "pr.auto_merge")]
+    PrAutoMerge(AutoMergeOutcome),
 }
 
 /// A branch `git.push` updated.

@@ -62,6 +62,8 @@ pub enum ErrorCode {
     ApprovalMismatch,
     /// The owner did not confirm the approval on the device.
     OwnerNotVerified,
+    /// `pr.auto_merge` is disabled in the Gateway's configuration.
+    AutoMergeDisabled,
     /// The Gateway failed for a reason unrelated to the request.
     Internal,
 }

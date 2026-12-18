@@ -42,6 +42,7 @@ fn summary(response: &Response) -> Result<String, Failure> {
         Response::PrRead(result) => pretty(result),
         Response::RunList(result) => pretty(result),
         Response::RunView(result) => pretty(result),
+        Response::PrAutoMerge(outcome) => pretty(outcome),
     }
 }
 
