@@ -7,7 +7,7 @@
 /// Maximum length in bytes of a validated glob pattern.
 pub(crate) const MAX_PATTERN_BYTES: usize = 256;
 /// Maximum length in bytes of a path matched against a glob.
-const MAX_PATH_BYTES: usize = 4096;
+pub(crate) const MAX_PATH_BYTES: usize = 4096;
 
 /// A validated glob pattern for repository-relative paths.
 #[derive(Debug, Clone, PartialEq, Eq)]

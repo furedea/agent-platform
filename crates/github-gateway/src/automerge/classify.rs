@@ -3,14 +3,14 @@
 use github_gateway_protocol::AutoMergeCategory;
 
 use super::floors::{BLOCKED_PATHS, SECRET_SEGMENT_WORDS};
-use super::glob::{Glob, matches_glob};
+use super::glob::{Glob, MAX_PATH_BYTES, matches_glob};
 
 /// Classifies `path` against the hard-coded A/B/C floors only.
 ///
-/// Unprintable paths (control characters or bidirectional overrides) always return
-/// [`AutoMergeCategory::Permission`] so they are blocked without leaking raw control characters.
+/// Unprintable paths (control characters or bidirectional overrides) and paths exceeding
+/// [`MAX_PATH_BYTES`] always return [`AutoMergeCategory::Permission`] (fail-closed).
 pub(crate) fn classify_floor(path: &str) -> Option<AutoMergeCategory> {
-    if has_unprintable(path) {
+    if path.len() > MAX_PATH_BYTES || has_unprintable(path) {
         return Some(AutoMergeCategory::Permission);
     }
     if let Some((category, _)) = BLOCKED_PATHS
@@ -130,6 +130,26 @@ mod tests {
         assert_eq!(
             classify_floor("docs/\u{202E}guide.md"),
             Some(AutoMergeCategory::Permission)
+        );
+    }
+
+    #[test]
+    fn oversized_path_fails_closed_as_permission() {
+        let long_path = format!(".github/workflows/{}.yml", "a".repeat(MAX_PATH_BYTES));
+        assert_eq!(
+            classify_floor(&long_path),
+            Some(AutoMergeCategory::Permission)
+        );
+    }
+
+    #[test]
+    fn every_lockfile_pattern_is_blocked_by_floor() {
+        use crate::automerge::floors::LOCKFILE_PATTERNS;
+
+        assert!(
+            LOCKFILE_PATTERNS
+                .iter()
+                .all(|&lockfile| classify_floor(lockfile) == Some(AutoMergeCategory::Dependency))
         );
     }
 

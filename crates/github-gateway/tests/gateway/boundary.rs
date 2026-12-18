@@ -40,7 +40,7 @@ async fn operations_that_are_not_offered_are_refused_without_a_call_to_github() 
     let repository = json!({ "repository": "furedea/platform", "number": 1 });
     let not_offered = [
         "pr.merge",
-        "pr.auto_merge",
+        "pr.enable_auto_merge",
         "pr.approve",
         "pr.request_changes",
         "pr.close",

@@ -7,12 +7,9 @@ use super::glob::matches_glob;
 
 /// Hard-blocked path patterns in categories A, B, and C.
 pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
-    // Category A: permissions, security boundaries, workflows, and auto-merge policy itself.
-    (AutoMergeCategory::Permission, ".github/workflows/**"),
-    (AutoMergeCategory::Permission, ".github/workflows"),
-    (AutoMergeCategory::Permission, ".github/actions/**"),
-    (AutoMergeCategory::Permission, ".github/actions"),
-    (AutoMergeCategory::Permission, ".github/auto-merge.json"),
+    // Category A: permissions, security boundaries, `.github/**`, and Gateway crates.
+    (AutoMergeCategory::Permission, ".github/**"),
+    (AutoMergeCategory::Permission, ".github"),
     (AutoMergeCategory::Permission, "agents/hooks/**"),
     (AutoMergeCategory::Permission, "agents/*policy*.json"),
     (
@@ -22,6 +19,9 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Permission, "crates/**"),
     // Category B: AI behaviour, skills, linters, formatters, and verification rules.
     (AutoMergeCategory::Behavior, "**/AGENTS.md"),
+    (AutoMergeCategory::Behavior, "**/CLAUDE.md"),
+    (AutoMergeCategory::Behavior, ".claude/**"),
+    (AutoMergeCategory::Behavior, "**/.mcp.json"),
     (AutoMergeCategory::Behavior, "agents/skills/**"),
     (AutoMergeCategory::Behavior, "skills/**"),
     (AutoMergeCategory::Behavior, "treefmt.nix"),
@@ -37,7 +37,7 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Behavior, "models/quint/**"),
     (AutoMergeCategory::Behavior, "eslint.config.*"),
     (AutoMergeCategory::Behavior, ".eslintrc*"),
-    // Category C: external dependencies and infrastructure.
+    // Category C: external dependencies, lockfiles, package-manager config, and infrastructure.
     (AutoMergeCategory::Dependency, "flake.nix"),
     (AutoMergeCategory::Dependency, "flake.lock"),
     (AutoMergeCategory::Dependency, "nix/**"),
@@ -48,11 +48,20 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Dependency, "Cargo.lock"),
     (AutoMergeCategory::Dependency, "package.json"),
     (AutoMergeCategory::Dependency, "**/package.json"),
+    (AutoMergeCategory::Dependency, "package-lock.json"),
+    (AutoMergeCategory::Dependency, "**/package-lock.json"),
+    (AutoMergeCategory::Dependency, "npm-shrinkwrap.json"),
     (AutoMergeCategory::Dependency, "pnpm-lock.yaml"),
     (AutoMergeCategory::Dependency, "pnpm-workspace.yaml"),
+    (AutoMergeCategory::Dependency, "yarn.lock"),
+    (AutoMergeCategory::Dependency, ".npmrc"),
+    (AutoMergeCategory::Dependency, ".yarnrc*"),
     (AutoMergeCategory::Dependency, "pyproject.toml"),
     (AutoMergeCategory::Dependency, "uv.lock"),
+    (AutoMergeCategory::Dependency, "uv.toml"),
+    (AutoMergeCategory::Dependency, "poetry.lock"),
     (AutoMergeCategory::Dependency, "requirements*.txt"),
+    (AutoMergeCategory::Dependency, "Gemfile.lock"),
     (AutoMergeCategory::Dependency, "go.mod"),
     (AutoMergeCategory::Dependency, "go.sum"),
     (AutoMergeCategory::Dependency, "renovate.json"),

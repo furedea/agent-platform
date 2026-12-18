@@ -1,14 +1,16 @@
 //! Category D unified-diff scanner for newly added linter/test suppression directives.
 //!
-//! Scans only added lines (`+` excluding `+++ `) in non-documentation files. Pattern scanning is
-//! a defence-in-depth heuristic, not a formal proof.
+//! Tracks `diff --git` and `@@ ` hunk boundaries so added lines starting with `++ ` are scanned
+//! as content rather than headers, and handles Git-quoted destination paths fail-closed.
 
 /// Suppression directives that block auto-merge when added in a PR diff.
 pub(crate) const DIRECTIVES: &[&str] = &[
     "# noqa",
     "# type: ignore",
     "#[allow(",
+    "#![allow(",
     "#[expect(",
+    "#![expect(",
     "@ts-ignore",
     "@ts-expect-error",
     "@ts-nocheck",
@@ -40,35 +42,59 @@ pub(crate) struct SuppressionHit {
     pub(crate) directive: &'static str,
 }
 
+struct ScanState<'a> {
+    current_path: Option<&'a str>,
+    in_hunk: bool,
+}
+
 /// Scans a unified diff for newly added suppression directives in non-documentation files.
 pub(crate) fn scan_added_suppressions(diff: &str) -> Vec<SuppressionHit> {
     let mut hits = Vec::new();
-    let mut current_path: Option<&str> = None;
+    let mut state = ScanState {
+        current_path: None,
+        in_hunk: false,
+    };
 
     for line in diff.lines() {
-        process_diff_line(line, &mut current_path, &mut hits);
+        process_diff_line(line, &mut state, &mut hits);
     }
     hits
 }
 
-fn process_diff_line<'a>(
-    line: &'a str,
-    current_path: &mut Option<&'a str>,
-    hits: &mut Vec<SuppressionHit>,
-) {
-    if let Some(rest) = line.strip_prefix("+++ b/") {
-        *current_path = Some(rest);
+fn process_diff_line<'a>(line: &'a str, state: &mut ScanState<'a>, hits: &mut Vec<SuppressionHit>) {
+    if line.starts_with("diff --git ") {
+        state.current_path = None;
+        state.in_hunk = false;
         return;
     }
-    if line == "+++ /dev/null" {
-        *current_path = None;
+    if line.starts_with("@@ ") {
+        state.in_hunk = true;
         return;
     }
-    if line.starts_with("+++ ") || line.starts_with("--- ") {
+    if !state.in_hunk {
+        update_header_path(line, state);
         return;
     }
-    if let Some(hit) = match_added_line(line, *current_path) {
+    if let Some(hit) = match_added_line(line, state.current_path) {
         hits.push(hit);
+    }
+}
+
+fn update_header_path<'a>(line: &'a str, state: &mut ScanState<'a>) {
+    if line == "+++ /dev/null" {
+        state.current_path = None;
+        return;
+    }
+    if let Some(rest) = line.strip_prefix("+++ b/") {
+        state.current_path = Some(rest);
+        return;
+    }
+    if let Some(rest) = line.strip_prefix("+++ \"b/") {
+        state.current_path = Some(rest.strip_suffix('"').unwrap_or(rest));
+        return;
+    }
+    if let Some(rest) = line.strip_prefix("+++ ") {
+        state.current_path = Some(rest);
     }
 }
 
@@ -112,12 +138,49 @@ mod tests {
     }
 
     #[test]
+    fn scans_quoted_git_paths_and_plus_plus_lines_inside_hunks() {
+        let diff = "\
+diff --git a/docs/readme.md b/docs/readme.md
+--- a/docs/readme.md
++++ b/docs/readme.md
+@@ -1 +1 @@
++# noqa
+diff --git \"a/src/caf\\303\\251.py\" \"b/src/caf\\303\\251.py\"
+--- \"a/src/caf\\303\\251.py\"
++++ \"b/src/caf\\303\\251.py\"
+@@ -1 +1 @@
++# noqa
+diff --git a/src/app.js b/src/app.js
+--- a/src/app.js
++++ b/src/app.js
+@@ -1 +1 @@
++++ x; // eslint-disable-line
+";
+        let hits = scan_added_suppressions(diff);
+        assert_eq!(
+            hits,
+            vec![
+                SuppressionHit {
+                    path: "src/caf\\303\\251.py".to_owned(),
+                    directive: "# noqa",
+                },
+                SuppressionHit {
+                    path: "src/app.js".to_owned(),
+                    directive: "eslint-disable",
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn ignores_doc_files_removed_lines_and_headers() {
         let diff = "\
+diff --git a/docs/guide.md b/docs/guide.md
 --- a/docs/guide.md
 +++ b/docs/guide.md
 @@ -1 +1 @@
 +# noqa
+diff --git a/src/app.py b/src/app.py
 --- a/src/app.py
 +++ b/src/app.py
 @@ -1 +1 @@
