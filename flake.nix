@@ -87,6 +87,7 @@
             pkgs.cargo-deny
             pkgs.cargo-machete
             pkgs.cargo-mutants
+            pkgs.cargo-nextest
             pkgs.clippy
             pkgs.commitlint
             pkgs.prek

@@ -37,3 +37,10 @@ unwrap_used = "deny"
 indexing_slicing = "deny"
 expect_used = "deny"
 str_to_string = "warn"
+
+# cargo-mutants selects this profile from `.cargo/mutants.toml`. It keeps the `test` profile's
+# settings but drops debug info: the mutants' tests only report pass or fail, and the smaller
+# artifacts cut the build time of every mutant.
+[profile.mutants]
+inherits = "test"
+debug = "none"
