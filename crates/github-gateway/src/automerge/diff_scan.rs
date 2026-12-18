@@ -3,7 +3,7 @@
 //! Tracks `diff --git` and `@@ ` hunk boundaries so added lines starting with `++ ` are scanned
 //! as content rather than headers, and handles Git-quoted destination paths fail-closed.
 
-/// Suppression directives that block auto-merge when added in a PR diff.
+/// Suppression directives (lowercase) that block auto-merge when added in a PR diff.
 pub(crate) const DIRECTIVES: &[&str] = &[
     "# noqa",
     "# type: ignore",
@@ -15,6 +15,7 @@ pub(crate) const DIRECTIVES: &[&str] = &[
     "@ts-expect-error",
     "@ts-nocheck",
     "//nolint",
+    "// nolint",
     "# pylint: disable",
     "# pyright: ignore",
     "eslint-disable",
@@ -25,9 +26,9 @@ pub(crate) const DIRECTIVES: &[&str] = &[
     "describe.skip",
     "it.skip",
     "test.skip",
-    "#[ignore]",
-    "t.Skip(",
-    "@Disabled",
+    "#[ignore",
+    "t.skip(",
+    "@disabled",
 ];
 
 /// Documentation file extensions excluded from suppression-directive scanning.
@@ -101,7 +102,8 @@ fn update_header_path<'a>(line: &'a str, state: &mut ScanState<'a>) {
 fn match_added_line(line: &str, current_path: Option<&str>) -> Option<SuppressionHit> {
     let added = line.strip_prefix('+')?;
     let path = current_path.filter(|p| !is_doc_path(p))?;
-    let &directive = DIRECTIVES.iter().find(|&&d| added.contains(d))?;
+    let lower = added.to_ascii_lowercase();
+    let &directive = DIRECTIVES.iter().find(|&&d| lower.contains(d))?;
     Some(SuppressionHit {
         path: path.to_owned(),
         directive,
