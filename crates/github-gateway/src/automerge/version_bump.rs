@@ -73,16 +73,18 @@ fn is_valid_ghsa_tail(tail: Option<&[u8]>) -> bool {
 
 struct BumpCollector {
     in_hunk: bool,
-    removed: BTreeMap<String, Semver>,
-    added: BTreeMap<String, Semver>,
+    current_manifest: Option<String>,
+    removed: BTreeMap<(String, String), Semver>,
+    added: BTreeMap<(String, String), Semver>,
 }
 
 /// Checks that every added/removed line in `diff` is a parseable `(dependency, version)` line,
-/// that the removed and added dependency sets are identical (no swaps or duplicate keys), and
-/// that every dependency's transition is a non-breaking patch or minor bump.
+/// that the removed and added dependency sets are identical per manifest (no swaps or duplicate
+/// keys), and that every dependency's transition is a non-breaking patch or minor bump.
 pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
     let mut state = BumpCollector {
         in_hunk: false,
+        current_manifest: None,
         removed: BTreeMap::new(),
         added: BTreeMap::new(),
     };
@@ -93,10 +95,10 @@ pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
 
     !state.removed.is_empty()
         && state.removed.len() == state.added.len()
-        && state.removed.iter().all(|(name, old)| {
+        && state.removed.iter().all(|(key, old)| {
             state
                 .added
-                .get(name)
+                .get(key)
                 .is_some_and(|new| old.is_patch_or_minor_to(*new))
         })
 }
@@ -104,6 +106,7 @@ pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
 fn collect_bump_line(line: &str, state: &mut BumpCollector) -> bool {
     if line.starts_with("diff --git ") {
         state.in_hunk = false;
+        state.current_manifest = manifest_from_git_header(line);
         return true;
     }
     if line.starts_with("@@ ") {
@@ -111,22 +114,45 @@ fn collect_bump_line(line: &str, state: &mut BumpCollector) -> bool {
         return true;
     }
     if !state.in_hunk {
+        update_manifest(line, state);
         return true;
     }
+    let Some(manifest) = state.current_manifest.clone() else {
+        return false;
+    };
     if let Some(rest) = line.strip_prefix('-') {
-        return insert_named_version(rest, &mut state.removed);
+        return insert_named_version(&manifest, rest, &mut state.removed);
     }
     if let Some(rest) = line.strip_prefix('+') {
-        return insert_named_version(rest, &mut state.added);
+        return insert_named_version(&manifest, rest, &mut state.added);
     }
     true
 }
 
-fn insert_named_version(line: &str, target: &mut BTreeMap<String, Semver>) -> bool {
+/// The destination path of a `diff --git a/<path> b/<path>` header, as a manifest fallback.
+fn manifest_from_git_header(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("diff --git ")?;
+    let (_, destination) = rest.rsplit_once(" b/")?;
+    Some(destination.to_owned())
+}
+
+fn update_manifest(line: &str, state: &mut BumpCollector) {
+    if let Some(rest) = line.strip_prefix("+++ b/") {
+        state.current_manifest = Some(rest.to_owned());
+    } else if line == "+++ /dev/null" {
+        state.current_manifest = None;
+    }
+}
+
+fn insert_named_version(
+    manifest: &str,
+    line: &str,
+    target: &mut BTreeMap<(String, String), Semver>,
+) -> bool {
     let Some((name, ver)) = extract_named_version(line) else {
         return false;
     };
-    target.insert(name, ver).is_none()
+    target.insert((manifest.to_owned(), name), ver).is_none()
 }
 
 fn extract_named_version(line: &str) -> Option<(String, Semver)> {
@@ -250,5 +276,55 @@ mod tests {
     fn detects_ghsa_references() {
         assert!(references_ghsa("Fixes GHSA-abcd-1234-efgh."));
         assert!(!references_ghsa("Fixes GHSA-short."));
+    }
+
+    #[test]
+    fn accepts_the_same_dependency_bumped_in_separate_manifests() {
+        let diff = "\
+diff --git a/a/package.json b/a/package.json
+--- a/a/package.json
++++ b/a/package.json
+@@ -1 +1 @@
+-\"foo\": \"1.2.3\"
++\"foo\": \"1.2.4\"
+diff --git a/b/package.json b/b/package.json
+--- a/b/package.json
++++ b/b/package.json
+@@ -1 +1 @@
+-\"foo\": \"1.2.3\"
++\"foo\": \"1.2.4\"
+";
+        assert!(all_bumps_are_patch_or_minor(diff));
+    }
+
+    #[test]
+    fn rejects_major_bump_or_duplicate_within_one_manifest() {
+        let major_in_one = "\
+diff --git a/a/package.json b/a/package.json
+--- a/a/package.json
++++ b/a/package.json
+@@ -1 +1 @@
+-\"foo\": \"1.2.3\"
++\"foo\": \"1.2.4\"
+diff --git a/b/package.json b/b/package.json
+--- a/b/package.json
++++ b/b/package.json
+@@ -1 +1 @@
+-\"foo\": \"2.0.0\"
++\"foo\": \"3.0.0\"
+";
+        assert!(!all_bumps_are_patch_or_minor(major_in_one));
+
+        let duplicate_in_one = "\
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,2 +1,2 @@
+-\"foo\": \"1.2.3\"
+-\"foo\": \"1.2.4\"
++\"foo\": \"1.2.5\"
++\"foo\": \"1.2.6\"
+";
+        assert!(!all_bumps_are_patch_or_minor(duplicate_in_one));
     }
 }

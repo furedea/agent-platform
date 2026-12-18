@@ -12,14 +12,17 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Permission, ".github"),
     (AutoMergeCategory::Permission, "CODEOWNERS"),
     (AutoMergeCategory::Permission, "docs/CODEOWNERS"),
-    (AutoMergeCategory::Permission, ".cargo/**"),
-    (AutoMergeCategory::Permission, ".envrc"),
-    (AutoMergeCategory::Permission, ".gitmodules"),
-    (AutoMergeCategory::Permission, ".husky/**"),
-    (AutoMergeCategory::Permission, ".devcontainer/**"),
+    (AutoMergeCategory::Permission, "**/.cargo/**"),
+    (AutoMergeCategory::Permission, "**/.envrc"),
+    (AutoMergeCategory::Permission, "**/.gitmodules"),
+    (AutoMergeCategory::Permission, "**/.husky/**"),
+    (AutoMergeCategory::Permission, "**/.devcontainer/**"),
     (AutoMergeCategory::Permission, "**/build.rs"),
-    (AutoMergeCategory::Permission, "Makefile"),
-    (AutoMergeCategory::Permission, "justfile"),
+    (AutoMergeCategory::Permission, "**/Makefile"),
+    (AutoMergeCategory::Permission, "**/makefile"),
+    (AutoMergeCategory::Permission, "**/GNUmakefile"),
+    (AutoMergeCategory::Permission, "**/justfile"),
+    (AutoMergeCategory::Permission, "**/Justfile"),
     (AutoMergeCategory::Permission, "agents/hooks/**"),
     (AutoMergeCategory::Permission, "agents/*policy*.json"),
     (
@@ -30,24 +33,24 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     // Category B: AI behaviour, skills, linters, formatters, dotfiles, and verification rules.
     (AutoMergeCategory::Behavior, "**/AGENTS.md"),
     (AutoMergeCategory::Behavior, "**/CLAUDE.md"),
-    (AutoMergeCategory::Behavior, ".claude/**"),
+    (AutoMergeCategory::Behavior, "**/.claude/**"),
     (AutoMergeCategory::Behavior, "**/.mcp.json"),
     (AutoMergeCategory::Behavior, "agents/skills/**"),
     (AutoMergeCategory::Behavior, "skills/**"),
-    (AutoMergeCategory::Behavior, "treefmt.nix"),
-    (AutoMergeCategory::Behavior, "prek.toml"),
-    (AutoMergeCategory::Behavior, ".pre-commit*"),
-    (AutoMergeCategory::Behavior, "lefthook.yml"),
-    (AutoMergeCategory::Behavior, ".commitlintrc.yml"),
-    (AutoMergeCategory::Behavior, ".ls-lint.yml"),
-    (AutoMergeCategory::Behavior, "ast-grep/**"),
-    (AutoMergeCategory::Behavior, ".ast-grep/**"),
-    (AutoMergeCategory::Behavior, "clippy.toml"),
-    (AutoMergeCategory::Behavior, "rustfmt.toml"),
-    (AutoMergeCategory::Behavior, "deny.toml"),
+    (AutoMergeCategory::Behavior, "**/treefmt.nix"),
+    (AutoMergeCategory::Behavior, "**/prek.toml"),
+    (AutoMergeCategory::Behavior, "**/.pre-commit*"),
+    (AutoMergeCategory::Behavior, "**/lefthook.yml"),
+    (AutoMergeCategory::Behavior, "**/.commitlintrc.yml"),
+    (AutoMergeCategory::Behavior, "**/.ls-lint.yml"),
+    (AutoMergeCategory::Behavior, "**/ast-grep/**"),
+    (AutoMergeCategory::Behavior, "**/.ast-grep/**"),
+    (AutoMergeCategory::Behavior, "**/clippy.toml"),
+    (AutoMergeCategory::Behavior, "**/rustfmt.toml"),
+    (AutoMergeCategory::Behavior, "**/deny.toml"),
     (AutoMergeCategory::Behavior, "models/quint/**"),
-    (AutoMergeCategory::Behavior, "eslint.config.*"),
-    (AutoMergeCategory::Behavior, ".eslintrc*"),
+    (AutoMergeCategory::Behavior, "**/eslint.config.*"),
+    (AutoMergeCategory::Behavior, "**/.eslintrc*"),
     // Category C: external dependencies, lockfiles, package-manager config, and infrastructure.
     (AutoMergeCategory::Dependency, "**/flake.nix"),
     (AutoMergeCategory::Dependency, "**/flake.lock"),
@@ -78,9 +81,9 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
         AutoMergeCategory::Dependency,
         ".release-please-manifest.json",
     ),
-    // Catch-all for any remaining root dotfile or dot-directory config (fail-closed).
-    (AutoMergeCategory::Behavior, ".*"),
-    (AutoMergeCategory::Behavior, ".*/**"),
+    // Catch-all for any remaining dotfile or dot-directory config at any depth (fail-closed).
+    (AutoMergeCategory::Behavior, "**/.*"),
+    (AutoMergeCategory::Behavior, "**/.*/**"),
 ];
 
 /// Case-insensitive substrings in any path segment that always trigger Category A.
@@ -192,5 +195,38 @@ fn parse_allowed_commit_type(
     match (level, parsed) {
         (AutoMergeLevel::L0, AllowedCommitType::Docs) | (AutoMergeLevel::L1, _) => Some(parsed),
         (AutoMergeLevel::L0, _) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automerge::glob::matches_glob;
+
+    fn floor_category(path: &str) -> Option<AutoMergeCategory> {
+        BLOCKED_PATHS
+            .iter()
+            .find(|(_, pattern)| matches_glob(pattern, path))
+            .map(|(category, _)| *category)
+    }
+
+    fn assert_blocks(path: &str, expected: AutoMergeCategory) {
+        assert_eq!(floor_category(path), Some(expected), "{path}");
+    }
+
+    #[test]
+    fn nested_build_hooks_and_dotfiles_are_blocked() {
+        assert_blocks("docs/Makefile", AutoMergeCategory::Permission);
+        assert_blocks("docs/.envrc", AutoMergeCategory::Permission);
+        assert_blocks("web/.husky/pre-commit", AutoMergeCategory::Permission);
+        assert_blocks("pkg/justfile", AutoMergeCategory::Permission);
+        assert_blocks("tools/GNUmakefile", AutoMergeCategory::Permission);
+        assert_blocks("sub/makefile", AutoMergeCategory::Permission);
+        assert_blocks("sub/Justfile", AutoMergeCategory::Permission);
+        assert_blocks("nested/.gitmodules", AutoMergeCategory::Permission);
+        assert_blocks(
+            "apps/web/.devcontainer/devcontainer.json",
+            AutoMergeCategory::Permission,
+        );
     }
 }

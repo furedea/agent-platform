@@ -6,7 +6,13 @@
 /// Suppression directives (lowercase, whitespace-stripped) that block auto-merge when added in a PR diff.
 pub(crate) const DIRECTIVES: &[&str] = &[
     "#noqa",
+    "#ruff:noqa",
+    "#flake8:noqa",
     "#type:ignore",
+    "#mypy:ignore-errors",
+    "#nosec",
+    "#pragma:nocover",
+    "#fmt:off",
     "#[allow(",
     "#![allow(",
     "#[expect(",
@@ -25,10 +31,15 @@ pub(crate) const DIRECTIVES: &[&str] = &[
     "describe.skip",
     "it.skip",
     "test.skip",
+    "xit(",
+    "xdescribe(",
     "#[ignore",
     "t.skip(",
     "@disabled",
 ];
+
+/// Directive literal reported for `cfg_attr`-gated suppressions.
+const CFG_ATTR_DIRECTIVE: &str = "cfg_attr(";
 
 /// Documentation file extensions excluded from suppression-directive scanning.
 const DOC_EXTENSIONS: &[&str] = &[".md", ".mdx", ".txt", ".rst", ".adoc"];
@@ -106,11 +117,41 @@ fn match_added_line(line: &str, current_path: Option<&str>) -> Option<Suppressio
         .filter(|ch| !ch.is_whitespace())
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    let &directive = DIRECTIVES.iter().find(|&&d| compact.contains(d))?;
+    let directive = find_directive(&compact)?;
     Some(SuppressionHit {
         path: path.to_owned(),
         directive,
     })
+}
+
+fn find_directive(compact: &str) -> Option<&'static str> {
+    let cfg_attr = compact.contains("cfg_attr(")
+        && (compact.contains("allow(")
+            || compact.contains("expect(")
+            || compact.contains("ignore"));
+    if cfg_attr {
+        return Some(CFG_ATTR_DIRECTIVE);
+    }
+    DIRECTIVES
+        .iter()
+        .copied()
+        .find(|&directive| directive_present(directive, compact))
+}
+
+/// Whether `directive` is a standalone token rather than the tail of a longer identifier, so a
+/// bare `xit(` does not match `exit(`.
+fn directive_present(directive: &str, compact: &str) -> bool {
+    if !matches!(directive, "xit(" | "xdescribe(") {
+        return compact.contains(directive);
+    }
+    compact.match_indices(directive).any(|(idx, _)| {
+        let before = idx.checked_sub(1).and_then(|i| compact.as_bytes().get(i));
+        !before.is_some_and(|byte| is_identifier_byte(*byte))
+    })
+}
+
+fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn is_doc_path(path: &str) -> bool {
@@ -140,6 +181,45 @@ mod tests {
             .iter()
             .copied()
             .for_each(assert_detects_directive);
+    }
+
+    #[test]
+    fn detects_file_level_directives_and_disabled_tests() {
+        assert_detects_directive("#ruff:noqa");
+        assert_detects_directive("#flake8:noqa");
+        assert_detects_directive("#mypy:ignore-errors");
+        assert_detects_directive("#nosec");
+        assert_detects_directive("#pragma:nocover");
+        assert_detects_directive("#fmt:off");
+        assert_detects_directive("xit(");
+        assert_detects_directive("xdescribe(");
+    }
+
+    fn assert_detects_cfg_attr(line: &str) {
+        let diff = format!("--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+{line}\n");
+        assert_eq!(
+            scan_added_suppressions(&diff),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }],
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn detects_cfg_attr_gated_suppressions_only_with_a_suppressed_lint() {
+        assert_detects_cfg_attr("#[cfg_attr(test, allow(dead_code))]");
+        assert_detects_cfg_attr("#[cfg_attr(feature = \"x\", expect(unused))]");
+        assert_detects_cfg_attr("#[cfg_attr(test, ignore)]");
+        let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+#[cfg_attr(test, derive(Debug))]\n";
+        assert!(scan_added_suppressions(benign).is_empty());
+    }
+
+    #[test]
+    fn does_not_match_identifier_suffixes() {
+        let diff = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+std::process::exit(1);\n";
+        assert!(scan_added_suppressions(diff).is_empty());
     }
 
     #[test]

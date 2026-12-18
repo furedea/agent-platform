@@ -25,6 +25,18 @@ pub(crate) enum GlobError {
     /// The pattern contains a control character.
     #[error("glob pattern must not contain control characters")]
     ControlChar,
+    /// The pattern starts with `/`, which never matches a repository-relative path.
+    #[error("glob pattern must not start with '/'")]
+    LeadingSlash,
+    /// The pattern ends with `/`, which never matches a repository-relative path.
+    #[error("glob pattern must not end with '/'")]
+    TrailingSlash,
+    /// The pattern contains an empty segment (`//`), which never matches a repository-relative path.
+    #[error("glob pattern must not contain empty segments ('//')")]
+    EmptySegment,
+    /// The pattern contains a `.` or `..` segment, which never matches a repository-relative path.
+    #[error("glob pattern must not contain '.' or '..' segments")]
+    DotSegment,
 }
 
 impl Glob {
@@ -53,6 +65,21 @@ fn parse_glob(pattern: String) -> Result<Glob, GlobError> {
     }
     if pattern.chars().any(char::is_control) {
         return Err(GlobError::ControlChar);
+    }
+    if pattern.starts_with('/') {
+        return Err(GlobError::LeadingSlash);
+    }
+    if pattern.ends_with('/') {
+        return Err(GlobError::TrailingSlash);
+    }
+    if pattern.contains("//") {
+        return Err(GlobError::EmptySegment);
+    }
+    if pattern
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err(GlobError::DotSegment);
     }
     Ok(Glob(pattern))
 }
@@ -213,6 +240,19 @@ mod tests {
             Err(GlobError::TooLong)
         );
         assert!(Glob::parse("a".repeat(MAX_PATTERN_BYTES)).is_ok());
+    }
+
+    #[test]
+    fn rejects_patterns_that_cannot_match_repo_relative_paths() {
+        assert_eq!(Glob::parse("/secrets/**"), Err(GlobError::LeadingSlash));
+        assert_eq!(Glob::parse("src/payments/"), Err(GlobError::TrailingSlash));
+        assert_eq!(Glob::parse("a//b"), Err(GlobError::EmptySegment));
+        assert_eq!(Glob::parse("./foo/**"), Err(GlobError::DotSegment));
+        assert_eq!(Glob::parse("a/./b"), Err(GlobError::DotSegment));
+        assert_eq!(Glob::parse("."), Err(GlobError::DotSegment));
+        assert_eq!(Glob::parse("/"), Err(GlobError::LeadingSlash));
+        assert!(Glob::parse("src/**").is_ok());
+        assert!(Glob::parse("**/.*").is_ok());
     }
 
     proptest! {
