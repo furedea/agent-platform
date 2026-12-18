@@ -6,7 +6,9 @@
 /// Suppression directives (lowercase) that block auto-merge when added in a PR diff.
 pub(crate) const DIRECTIVES: &[&str] = &[
     "# noqa",
+    "#noqa",
     "# type: ignore",
+    "#type: ignore",
     "#[allow(",
     "#![allow(",
     "#[expect(",

@@ -10,7 +10,7 @@ use super::glob::{Glob, MAX_PATH_BYTES, matches_glob};
 /// Unprintable paths (control characters or bidirectional overrides) and paths exceeding
 /// [`MAX_PATH_BYTES`] always return [`AutoMergeCategory::Permission`] (fail-closed).
 pub(crate) fn classify_floor(path: &str) -> Option<AutoMergeCategory> {
-    if path.len() > MAX_PATH_BYTES || has_unprintable(path) {
+    if path.len() > MAX_PATH_BYTES || has_unprintable(path) || has_secret_segment_word(path) {
         return Some(AutoMergeCategory::Permission);
     }
     if let Some((category, _)) = BLOCKED_PATHS
@@ -18,9 +18,6 @@ pub(crate) fn classify_floor(path: &str) -> Option<AutoMergeCategory> {
         .find(|(_, pattern)| matches_glob(pattern, path))
     {
         return Some(*category);
-    }
-    if has_secret_segment_word(path) {
-        return Some(AutoMergeCategory::Permission);
     }
     None
 }
@@ -100,6 +97,14 @@ mod tests {
         );
         assert_eq!(
             classify_floor("src/SecretStore.ts"),
+            Some(AutoMergeCategory::Permission)
+        );
+        assert_eq!(
+            classify_floor("auth/package.json"),
+            Some(AutoMergeCategory::Permission)
+        );
+        assert_eq!(
+            classify_floor("CODEOWNERS"),
             Some(AutoMergeCategory::Permission)
         );
         assert_eq!(

@@ -7,9 +7,11 @@ use super::glob::matches_glob;
 
 /// Hard-blocked path patterns in categories A, B, and C.
 pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
-    // Category A: permissions, security boundaries, `.github/**`, and Gateway crates.
+    // Category A: permissions, security boundaries, `.github/**`, CODEOWNERS, and Gateway crates.
     (AutoMergeCategory::Permission, ".github/**"),
     (AutoMergeCategory::Permission, ".github"),
+    (AutoMergeCategory::Permission, "CODEOWNERS"),
+    (AutoMergeCategory::Permission, "docs/CODEOWNERS"),
     (AutoMergeCategory::Permission, "agents/hooks/**"),
     (AutoMergeCategory::Permission, "agents/*policy*.json"),
     (
