@@ -2,3 +2,16 @@
 examine_globs = ["crates/*/src/**/*.rs"]
 # `main` only wires output to stdout, which unit tests do not observe.
 exclude_re = ["replace main with \\(\\)"]
+
+# Build each mutant with the `mutants` profile in the root Cargo.toml: it inherits `test` but drops
+# debug info, which is what makes the per-mutant rebuild the slow part of a run.
+profile = "mutants"
+
+# nextest starts one process per test from a single build, so a mutant's verdict arrives without
+# cargo's per-binary scheduling overhead.
+test_tool = "nextest"
+
+# The default floor is close to the time a single test needs here, so a mutant that only makes a
+# small crate's test slower would be recorded as a timeout instead of a catch. Sixty seconds is far
+# above the tests' real runtime and still bounds a hung mutant.
+minimum_test_timeout = 60
