@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{
     ApprovalDecision, ApprovalDetail, ApprovalEntry, ApprovalExecuted, ApprovalId, ApprovalList,
     ApprovalPending, ApprovalRecord, ApprovalRecordSchema, ApprovalRef, ApprovalState,
-    ApprovalStatusResult, ErrorCause, ErrorCode,
+    ApprovalStatusResult, ErrorCause, ErrorCode, GitPushResult, Sha256Digest,
 };
 use time::Duration;
 
@@ -21,6 +21,7 @@ use crate::audit::{ApprovalEvent, ApprovalStep, AuditOutcome};
 use crate::caller::Caller;
 use crate::error::{Outcome, Refusal};
 use crate::owner_verification::OwnerVerifier;
+use crate::step_up::StepUpIssuer;
 use crate::visible::visible_text;
 use crate::workflow_changes::{WorkflowReview, workflow_diff};
 
@@ -152,21 +153,75 @@ pub(crate) async fn approve(
         .as_deref()
         .ok_or_else(|| Refusal::internal("step-up approval is not configured"))?;
     verify_owner(Arc::clone(&ops.verifier), prompt_for(&approval)).await?;
-    let consumed = ops
-        .approvals
-        .consume(id, &decision.record_digest)
-        .map_err(store_refusal)?;
-    ops.audit_step(&ApprovalStep::new(ApprovalEvent::Approved, &consumed).by(caller));
-    let approved = ApprovedPush {
+    let push = execute_consumed(&Consumption {
         ops,
+        id,
+        digest: &decision.record_digest,
         issuer,
-        approval: &consumed,
-    };
-    let push = execute(&approved, caller).await?;
+        caller,
+    })
+    .await?;
     Ok(ApprovalExecuted {
         approval_id: id.clone(),
         push,
     })
+}
+
+/// Uses a freshly held approval at once for inline step-up: asks the owner directly on the
+/// device, denies the approval if they do not confirm, and otherwise carries out its push.
+pub(super) async fn approve_inline(ops: &Operations, id: &ApprovalId) -> Outcome<GitPushResult> {
+    expire_due(ops)?;
+    let approval = ops.approvals.load(id).map_err(store_refusal)?;
+    require_trusted(&ops.trusted_owners, &approval.record.repository)?;
+    let issuer = ops
+        .step_up
+        .as_deref()
+        .ok_or_else(|| Refusal::internal("step-up approval is not configured"))?;
+    if let Err(refusal) = verify_owner(Arc::clone(&ops.verifier), prompt_for(&approval)).await {
+        deny_inline(ops, id);
+        return Err(refusal);
+    }
+    execute_consumed(&Consumption {
+        ops,
+        id,
+        digest: &approval.digest,
+        issuer,
+        caller: Caller::unknown(),
+    })
+    .await
+}
+
+/// What consuming and carrying out an approved push needs.
+struct Consumption<'a> {
+    ops: &'a Operations,
+    id: &'a ApprovalId,
+    digest: &'a Sha256Digest,
+    issuer: &'a dyn StepUpIssuer,
+    caller: Caller,
+}
+
+/// Consumes the approval, logs that the owner approved it, and carries out its push.
+async fn execute_consumed(consumption: &Consumption<'_>) -> Outcome<GitPushResult> {
+    let ops = consumption.ops;
+    let consumed = ops
+        .approvals
+        .consume(consumption.id, consumption.digest)
+        .map_err(store_refusal)?;
+    ops.audit_step(&ApprovalStep::new(ApprovalEvent::Approved, &consumed).by(consumption.caller));
+    let approved = ApprovedPush {
+        ops,
+        issuer: consumption.issuer,
+        approval: &consumed,
+    };
+    execute(&approved, consumption.caller).await
+}
+
+/// Records that the owner did not confirm an inline approval.
+fn deny_inline(ops: &Operations, id: &ApprovalId) {
+    match ops.approvals.deny(id) {
+        Ok(denied) => ops.audit_step(&ApprovalStep::new(ApprovalEvent::Denied, &denied)),
+        Err(error) => eprintln!("github-gateway: cannot deny an inline approval: {error}"),
+    }
 }
 
 /// Ends what a stopped Gateway left under way and expires what is due, for a Gateway starting up.
@@ -218,13 +273,19 @@ async fn verify_owner(verifier: Arc<dyn OwnerVerifier>, reason: String) -> Outco
 /// What the owner's prompt says they approve.
 fn prompt_for(approval: &StoredApproval) -> String {
     let record = &approval.record;
+    let files: Vec<String> = record
+        .workflow_changes
+        .iter()
+        .map(|change| visible_text(change.path.as_bytes()))
+        .collect();
     format!(
-        "approve pushing {} ({} commits) to {} {}, changing {} workflow files, record {}",
-        short(record.new_oid.as_str()),
+        "approve pushing {} ({} commits) to {} {}, changing {} workflow files ({}), record {}",
+        record.new_oid.as_str(),
         record.commits.len(),
         record.repository.as_str(),
         record.branch.as_str(),
         record.workflow_changes.len(),
+        files.join(", "),
         short(approval.digest.as_str()),
     )
 }

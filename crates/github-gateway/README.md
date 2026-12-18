@@ -35,6 +35,7 @@ github-gateway check-owner-auth
     "git_remote_template": "https://github.com/{repository}.git",
     "max_payload_bytes": 33554432,
     "step_up": {
+      "mode": "inline",
       "mint_command": [
         "/path/to/mint",
         "--format",
@@ -53,8 +54,9 @@ github-gateway check-owner-auth
 }
 ```
 
-`admin_socket_path` and `step_up` are optional; `step_up` needs `admin_socket_path`, and the two
-sockets must differ. See [Step-up approval](#step-up-approval).
+`admin_socket_path` and `step_up` are optional; with `step_up.mode` omitted or `"admin"`,
+`step_up` needs `admin_socket_path`, and the two sockets must differ. With `"mode": "inline"` no
+admin socket is needed. See [Step-up approval](#step-up-approval).
 
 `git_remote_template` takes `{repository}` (`owner/name`), `{owner}`, and `{name}`, and
 `github_api_url` is the REST and GraphQL base, so the Gateway runs against a fake GitHub and local
@@ -141,6 +143,15 @@ unless that token has `workflows` write.
 - **Sockets.** Agents may only read an approval with `approval.status`. Decisions are
     `AdminRequest`s, which only the admin socket parses; it is created readable and writable by the
     Gateway's user alone, and its directory must be out of the agents' sandboxes.
+- **Approval mode.** `step_up.mode` is `"admin"` by default, keeping the two-step flow for headless
+    VMs: `git.push` answers `approval_required` and the owner approves later with
+    `github-gateway admin approve <id>`. With `"mode": "inline"`, `git.push` holds the same record
+    and asks the owner directly through the device prompt (naming the repository, branch, new
+    commit, and changed workflow files); if they confirm, the Gateway consumes the approval and
+    carries out the same checked push in that request, returning `pushed`. If they cancel or
+    verification fails, nothing is pushed, the approval is denied, and the refusal is audited.
+    `gh-gw` allows five minutes for the Gateway's answer, beyond the device prompt's two-minute
+    limit.
 - **Approval.** `approval.approve` names the approval and the `record_digest` the owner was shown
     (`github-gateway admin approve <id>` shows the record and the diff, then sends that digest). The
     diff is shown only when its bytes still have the SHA-256 the record holds, with every control and
