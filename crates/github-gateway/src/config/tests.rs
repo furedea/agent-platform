@@ -75,6 +75,56 @@ fn service(admin_socket: Option<&str>, step_up: bool) -> Result<ServiceConfig, S
 }
 
 #[test]
+fn step_up_mode_defaults_to_admin_and_accepts_inline_and_admin() {
+    let mint = serde_json::json!(["/bin/mint", "{repository}", "{token_dir}"]);
+    let omitted: StepUpConfig =
+        serde_json::from_value(serde_json::json!({ "mint_command": mint })).unwrap();
+    let inline: StepUpConfig =
+        serde_json::from_value(serde_json::json!({ "mint_command": mint, "mode": "inline" }))
+            .unwrap();
+    let admin: StepUpConfig =
+        serde_json::from_value(serde_json::json!({ "mint_command": mint, "mode": "admin" }))
+            .unwrap();
+    let invalid = serde_json::from_value::<StepUpConfig>(
+        serde_json::json!({ "mint_command": mint, "mode": "automatic" }),
+    );
+
+    assert_eq!(omitted.mode, StepUpMode::Admin);
+    assert_eq!(inline.mode, StepUpMode::Inline);
+    assert_eq!(admin.mode, StepUpMode::Admin);
+    assert!(invalid.is_err());
+}
+
+#[test]
+fn inline_step_up_does_not_need_an_admin_socket() {
+    let mut gateway = serde_json::json!({
+        "token_path": "/t", "state_dir": "/s", "mirrors_dir": "/m", "audit_log_path": "/a",
+        "trusted_owners": ["furedea"], "app_login": "furedea-agent",
+        "github_api_url": "https://api.github.com",
+        "git_remote_template": "https://github.com/{repository}.git",
+        "step_up": {
+            "mint_command": ["/bin/mint", "{repository}", "{token_dir}"],
+            "mode": "inline"
+        },
+    });
+    let config = serde_json::json!({
+        "socket_path": "/run/sock",
+        "admin_socket_path": null,
+        "gateway": gateway,
+    });
+
+    assert!(serde_json::from_value::<ServiceConfig>(config).is_ok());
+
+    gateway["step_up"]["mode"] = serde_json::json!("admin");
+    let config = serde_json::json!({
+        "socket_path": "/run/sock",
+        "admin_socket_path": null,
+        "gateway": gateway,
+    });
+    assert!(serde_json::from_value::<ServiceConfig>(config).is_err());
+}
+
+#[test]
 fn step_up_needs_an_admin_socket_apart_from_the_agents_socket() {
     assert!(service(None, false).is_ok());
     assert!(service(Some("/gateway/admin.sock"), true).is_ok());

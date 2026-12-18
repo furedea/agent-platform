@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::approval::{ApprovalStore, Clock};
 use crate::audit::{ApprovalStep, AuditLog};
 use crate::branch_ownership::BranchOwnership;
-use crate::config::{AppLogin, GatewayConfig, StepUpConfig, TrustedOwners};
+use crate::config::{AppLogin, GatewayConfig, StepUpConfig, StepUpMode, TrustedOwners};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
 use crate::mirror::Mirrors;
@@ -67,6 +67,8 @@ pub(crate) struct Operations {
     approvals: ApprovalStore,
     /// Present when pushes that change workflow files wait for the owner's approval.
     step_up: Option<Box<dyn StepUpIssuer>>,
+    /// How the owner approves a held push when step-up is configured.
+    step_up_mode: Option<StepUpMode>,
     /// Asks the owner before an approval is used.
     verifier: Arc<dyn OwnerVerifier>,
     audit: Arc<AuditLog>,
@@ -93,9 +95,11 @@ impl Operations {
             .step_up
             .as_ref()
             .map(|step_up| issuer_for(step_up, config, &github));
+        let step_up_mode = config.step_up.as_ref().map(|step_up| step_up.mode);
         Ok(Self {
             approvals,
             step_up,
+            step_up_mode,
             verifier,
             audit,
             ownership: BranchOwnership::new(ledger, github.clone(), config.app_login.clone()),

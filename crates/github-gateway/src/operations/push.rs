@@ -6,12 +6,14 @@
 //! configured (furedea/agent-platform#13).
 
 use github_gateway_protocol::{
-    ApprovalPending, ErrorCode, GitPushOutcome, GitPushParams, GitPushResult, ObjectId, PushLease,
+    ApprovalId, ApprovalPending, ErrorCode, GitPushOutcome, GitPushParams, GitPushResult, ObjectId,
+    PushLease,
 };
 use serde_json::{Value, json};
 
 use super::{Operations, approval, from_github, refuse_secret, text_at, without_nulls};
 use crate::bundle_import::{import_bundle, invalid};
+use crate::config::StepUpMode;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, get_pages, repo_path};
 use crate::history::{connects_to_remote, is_ancestor};
@@ -39,11 +41,28 @@ pub(super) struct PushSession<'a> {
     pub(super) plan: PlannedPush<'a>,
 }
 
+/// How an agent's push ended before the session was closed.
+enum AgentOutcome {
+    /// It went to GitHub with the Gateway's own credential.
+    Pushed(GitPushResult),
+    /// It waits for the owner's separate admin approval.
+    ApprovalRequired(ApprovalPending),
+    /// The owner's approval is asked for inline, after the session is closed.
+    InlineApproval(ApprovalId),
+}
+
 pub(super) async fn git_push(ops: &Operations, params: &GitPushParams) -> Outcome<GitPushOutcome> {
     let mut session = open_session(ops, params).await?;
     let outcome = agent_push(ops, &session).await;
     close_session(&mut session).await;
-    outcome
+    drop(session);
+    match outcome? {
+        AgentOutcome::Pushed(result) => Ok(GitPushOutcome::Pushed(result)),
+        AgentOutcome::ApprovalRequired(pending) => Ok(GitPushOutcome::ApprovalRequired(pending)),
+        AgentOutcome::InlineApproval(id) => approval::approve_inline(ops, &id)
+            .await
+            .map(GitPushOutcome::Pushed),
+    }
 }
 
 /// Checks a push against the remote branch, and quarantines the mirror for it.
@@ -74,14 +93,14 @@ pub(super) async fn close_session(session: &mut PushSession<'_>) {
 }
 
 /// An agent's push: held for the owner when it changes workflow files, else pushed now.
-async fn agent_push(ops: &Operations, session: &PushSession<'_>) -> Outcome<GitPushOutcome> {
+async fn agent_push(ops: &Operations, session: &PushSession<'_>) -> Outcome<AgentOutcome> {
     let fast_forward = verify_new_history(&session.mirror, &session.plan).await?;
-    if let Some(pending) = hold_if_workflows_change(ops, session).await? {
-        return Ok(GitPushOutcome::ApprovalRequired(pending));
+    if let Some(outcome) = hold_if_workflows_change(ops, session).await? {
+        return Ok(outcome);
     }
     final_checks(ops, &session.plan, fast_forward).await?;
     let effect = push_branch(&session.mirror, &session.plan.update()).await?;
-    finish(ops, &session.plan, effect).map(GitPushOutcome::Pushed)
+    finish(ops, &session.plan, effect).map(AgentOutcome::Pushed)
 }
 
 /// Holds the push for the owner when step-up approval is configured and its new commits change
@@ -89,7 +108,7 @@ async fn agent_push(ops: &Operations, session: &PushSession<'_>) -> Outcome<GitP
 async fn hold_if_workflows_change(
     ops: &Operations,
     session: &PushSession<'_>,
-) -> Outcome<Option<ApprovalPending>> {
+) -> Outcome<Option<AgentOutcome>> {
     if ops.step_up.is_none() {
         return Ok(None);
     }
@@ -97,7 +116,12 @@ async fn hold_if_workflows_change(
     if review.changes.is_empty() {
         return Ok(None);
     }
-    approval::hold(ops, session, review).await.map(Some)
+    let pending = approval::hold(ops, session, review).await?;
+    let outcome = match ops.step_up_mode {
+        Some(StepUpMode::Inline) => AgentOutcome::InlineApproval(pending.approval_id),
+        Some(StepUpMode::Admin) | None => AgentOutcome::ApprovalRequired(pending),
+    };
+    Ok(Some(outcome))
 }
 
 /// Records a push that moved the branch as the App's, and reports it.

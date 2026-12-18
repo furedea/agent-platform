@@ -26,6 +26,8 @@ pub(crate) struct Options {
     pub(crate) max_payload_bytes: usize,
     /// Whether pushes that change workflow files wait for the owner's approval.
     pub(crate) step_up: bool,
+    /// The approval mode when step-up is configured; absent keeps the default, `admin`.
+    pub(crate) step_up_mode: Option<&'static str>,
 }
 
 pub(crate) struct Harness {
@@ -54,6 +56,7 @@ impl Default for Options {
         Self {
             max_payload_bytes: 8 * 1024 * 1024,
             step_up: false,
+            step_up_mode: None,
         }
     }
 }
@@ -337,9 +340,18 @@ fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
         "max_payload_bytes": options.max_payload_bytes,
     });
     if options.step_up {
-        config["step_up"] = json!({ "mint_command": mint_command(root) });
+        config["step_up"] = step_up_config(root, options.step_up_mode);
     }
     serde_json::from_value(config).unwrap()
+}
+
+/// The `step_up` configuration, with `mode` when it is named.
+fn step_up_config(root: &std::path::Path, mode: Option<&str>) -> Value {
+    let mut step_up = json!({ "mint_command": mint_command(root) });
+    if let Some(mode) = mode {
+        step_up["mode"] = json!(mode);
+    }
+    step_up
 }
 
 /// A mint command that logs its arguments and writes [`STEP_UP_TOKEN`] where it is told to, as
