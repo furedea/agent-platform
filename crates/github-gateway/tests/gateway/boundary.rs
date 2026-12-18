@@ -70,6 +70,18 @@ async fn operations_that_are_not_offered_are_refused_without_a_call_to_github() 
 }
 
 #[tokio::test]
+async fn auto_merge_is_disabled_by_default_without_calling_github() {
+    let harness = Harness::start().await;
+    let request = json!({
+        "op": "pr.auto_merge",
+        "params": { "repository": "furedea/platform", "number": 1 },
+    });
+
+    assert_eq!(harness.send(&request).await.code(), "auto_merge_disabled");
+    assert!(harness.github.calls().is_empty());
+}
+
+#[tokio::test]
 async fn a_request_over_the_limit_is_refused_by_its_size_before_it_is_parsed() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 1024,

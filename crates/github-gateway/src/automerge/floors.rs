@@ -89,27 +89,28 @@ pub(crate) const SECRET_SEGMENT_WORDS: &[&str] = &["auth", "secret", "sandbox", 
 /// Category C files eligible for the Renovate patch/minor or GHSA exception.
 /// Infrastructure files (`flake.lock`, `nix/**`, `Dockerfile*`, `wrangler.*`) are never eligible.
 pub(crate) const RENOVATE_ELIGIBLE_LOCKFILES: &[&str] = &[
-    "Cargo.lock",
-    "package.json",
+    "**/Cargo.lock",
     "**/package.json",
-    "pnpm-lock.yaml",
-    "uv.lock",
-    "go.mod",
-    "go.sum",
+    "**/pnpm-lock.yaml",
+    "**/uv.lock",
+    "**/go.mod",
+    "**/go.sum",
 ];
 
 /// Lockfiles excluded from the changed-line count of Category D.
 pub(crate) const LOCKFILE_PATTERNS: &[&str] = &[
-    "flake.lock",
-    "Cargo.lock",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "uv.lock",
-    "go.sum",
+    "**/flake.lock",
+    "**/Cargo.lock",
+    "**/pnpm-lock.yaml",
+    "**/package-lock.json",
+    "**/uv.lock",
+    "**/go.sum",
 ];
 
-/// Allowed paths for `docs:` pull requests (L0 and L1).
-pub(crate) const DOCS_PATHS: &[&str] = &["docs/**", "**/*.md"];
+/// Allowed paths for `docs:` pull requests (L0 and L1): documentation extensions only so scripts
+/// such as `docs/conf.py` cannot ride a `docs:` PR.
+pub(crate) const DOCS_PATHS: &[&str] =
+    &["**/*.md", "**/*.mdx", "**/*.txt", "**/*.rst", "**/*.adoc"];
 
 /// Allowed paths for `test:` pull requests (L1).
 pub(crate) const TEST_PATHS: &[&str] = &[

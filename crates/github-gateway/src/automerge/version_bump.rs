@@ -34,11 +34,10 @@ impl Semver {
 }
 
 fn parse_semver(raw: &str) -> Option<Semver> {
-    let trimmed = raw
-        .trim()
-        .trim_start_matches(['v', '^', '~'])
-        .split(['-', '+'])
-        .next()?;
+    let trimmed = raw.trim().trim_start_matches(['v', '^', '~']);
+    if trimmed.contains(['-', '+']) {
+        return None;
+    }
     let mut parts = trimmed.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next()?.parse::<u64>().ok()?;

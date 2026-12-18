@@ -167,6 +167,12 @@ mod tests {
         );
     }
 
+    fn lockfile_blocked_everywhere(pattern: &str) -> bool {
+        let sample = pattern.trim_start_matches("**/");
+        classify_floor(sample) == Some(AutoMergeCategory::Dependency)
+            && classify_floor(&format!("sub/{sample}")) == Some(AutoMergeCategory::Dependency)
+    }
+
     #[test]
     fn every_lockfile_pattern_is_blocked_by_floor() {
         use crate::automerge::floors::LOCKFILE_PATTERNS;
@@ -174,7 +180,7 @@ mod tests {
         assert!(
             LOCKFILE_PATTERNS
                 .iter()
-                .all(|&lockfile| classify_floor(lockfile) == Some(AutoMergeCategory::Dependency))
+                .all(|&pattern| lockfile_blocked_everywhere(pattern))
         );
     }
 
