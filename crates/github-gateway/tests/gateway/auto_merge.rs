@@ -294,3 +294,90 @@ async fn an_incomplete_diff_fails_closed_without_merging() {
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
     assert_no_merge_call(&harness);
 }
+
+#[tokio::test]
+async fn running_required_checks_with_blocked_mergeable_state_return_pending() {
+    let harness = auto_merge_harness().await;
+    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
+    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
+    stub_scenario(&harness, "docs: update", "", &files, diff, "blocked");
+    harness.github.on(
+        Route::get(&check_runs_path()),
+        Answer::ok(&json!({
+            "total_count": 1,
+            "check_runs": [
+                { "name": "ci", "status": "in_progress", "conclusion": null }
+            ],
+        })),
+    );
+
+    let reply = harness.send(&request()).await;
+
+    assert_eq!(reply_outcome(&reply), "pending", "{}", reply.json);
+    assert_eq!(reply.result()["state"], "checks_running");
+    assert_eq!(reply.result()["head_sha"], HEAD_SHA);
+    assert_no_merge_call(&harness);
+    assert_eq!(evaluation_audit(&harness)["verdict"], "pending");
+}
+
+fn stub_pull_movement(harness: &Harness, diff: &str, (base_sha, head_sha): (&str, &str)) {
+    let github = harness.github.clone();
+    let updated_pull = json!({
+        "number": 7,
+        "state": "open",
+        "draft": false,
+        "title": "docs: fix typo",
+        "body": "",
+        "user": { "login": "kaito", "type": "User" },
+        "base": { "ref": "main", "sha": base_sha },
+        "head": { "sha": head_sha },
+        "mergeable": true,
+        "mergeable_state": "clean",
+        "additions": 1,
+        "deletions": 0,
+        "changed_files": 1,
+    });
+    let answer = Answer::text(diff).then(move || {
+        github.on(Route::get(&pull_path()), Answer::ok(&updated_pull));
+    });
+    harness
+        .github
+        .on(Route::get(&pull_path()).accepting("diff"), answer);
+}
+
+#[tokio::test]
+async fn a_head_change_during_fetch_returns_pending_without_evaluating_stale_diff() {
+    let harness = auto_merge_harness().await;
+    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
+    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
+    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    let updated_head = "3333333333333333333333333333333333333333";
+    stub_pull_movement(&harness, diff, (BASE_SHA, updated_head));
+
+    let reply = harness.send(&request()).await;
+
+    assert_eq!(reply_outcome(&reply), "pending", "{}", reply.json);
+    assert_eq!(reply.result()["state"], "branch_updated");
+    assert_eq!(reply.result()["head_sha"], updated_head);
+    assert_no_merge_call(&harness);
+    let audit = evaluation_audit(&harness);
+    assert_eq!(audit["verdict"], "pending");
+    assert_eq!(audit["head_sha"], updated_head);
+}
+
+#[tokio::test]
+async fn a_base_change_during_fetch_returns_pending_without_evaluating_stale_policy() {
+    let harness = auto_merge_harness().await;
+    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
+    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
+    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    let updated_base = "4444444444444444444444444444444444444444";
+    stub_pull_movement(&harness, diff, (updated_base, HEAD_SHA));
+
+    let reply = harness.send(&request()).await;
+
+    assert_eq!(reply_outcome(&reply), "pending", "{}", reply.json);
+    assert_eq!(reply.result()["state"], "branch_updated");
+    assert_no_merge_call(&harness);
+    assert_eq!(evaluation_audit(&harness)["verdict"], "pending");
+}

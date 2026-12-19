@@ -128,6 +128,9 @@ fn mergeability_pending(analysis: &mut Analysis<'_, '_>) -> bool {
     if state == Some("clean") {
         return check_clean_mergeable(analysis);
     }
+    if state == Some("blocked") && blocked_explained_by_pending(analysis) {
+        return check_clean_mergeable(analysis);
+    }
     let blocked = state.is_some_and(is_blocked_mergeable_state);
     if blocked {
         record_blocked_mergeable(analysis, state);
@@ -176,6 +179,10 @@ fn push_not_mergeable(analysis: &mut Analysis<'_, '_>) {
 
 fn is_blocked_mergeable_state(state: &str) -> bool {
     matches!(state, "dirty" | "draft" | "blocked" | "unstable")
+}
+
+fn blocked_explained_by_pending(analysis: &Analysis<'_, '_>) -> bool {
+    analysis.pending.contains(&PendingState::ChecksRunning) || analysis.input.unresolved_threads > 0
 }
 
 fn record_blocked_mergeable(analysis: &mut Analysis<'_, '_>, state: Option<&str>) {

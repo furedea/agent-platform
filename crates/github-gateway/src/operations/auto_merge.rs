@@ -125,6 +125,18 @@ pub(super) async fn auto_merge(
         .github
         .get_diff(&path, ops.max_payload_bytes.min(MAX_DIFF_BYTES))
         .await?;
+    if let Some(updated_pull) = detect_pull_movement(&target, &path).await? {
+        let updated_target = MergeTarget {
+            ops,
+            params,
+            pull: &updated_pull,
+        };
+        return Ok(finish_pending(
+            &updated_target,
+            PendingState::BranchUpdated,
+            60,
+        ));
+    }
     validate_diff_complete(&diff, &files)?;
     let owned_checks = fetch_checks(ops, &params.repository, &pull).await?;
     let owned_statuses = fetch_statuses(ops, &params.repository, &pull).await?;
@@ -170,6 +182,15 @@ fn finish(target: &MergeTarget<'_>, verdict: Verdict) -> Outcome<AutoMergeOutcom
         } => Ok(finish_pending(target, state, retry_after_seconds)),
         Verdict::Eligible { level } => finish_eligible(target, level),
     }
+}
+
+async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<Option<ParsedPull>> {
+    let number = target.params.number.get().get();
+    let refreshed = parse_pull(&target.ops.github.get(path).await?, number)?;
+    let moved = refreshed.head_oid != target.pull.head_oid
+        || refreshed.base_sha != target.pull.base_sha
+        || refreshed.base_ref != target.pull.base_ref;
+    if moved { Ok(Some(refreshed)) } else { Ok(None) }
 }
 
 fn finish_blocked(

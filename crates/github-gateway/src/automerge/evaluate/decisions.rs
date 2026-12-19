@@ -109,21 +109,36 @@ fn check_classified_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, policy:
 fn check_floor_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, category: AutoMergeCategory) {
     let path = file.path.as_str();
     let previous = file.previous_path.as_ref().map(BoundedText::as_str);
+    let extra_blocked = matches_extra_blocked(path, previous, analysis.policy);
     let renovate_allowed = category == AutoMergeCategory::Dependency
         && analysis.renovate_ok
+        && !extra_blocked
         && is_renovate_eligible(path)
         && previous.is_none_or(is_renovate_eligible);
     if renovate_allowed {
         return;
     }
+    let effective_category =
+        if extra_blocked && category == AutoMergeCategory::Dependency && analysis.renovate_ok {
+            AutoMergeCategory::Eligibility
+        } else {
+            category
+        };
     push_reason(
         &mut analysis.reasons,
-        category,
+        effective_category,
         format!(
             "path {path} is blocked by category {}",
-            category_label(category)
+            category_label(effective_category)
         ),
     );
+}
+
+fn matches_extra_blocked(path: &str, previous: Option<&str>, policy: &Policy) -> bool {
+    let extra = &policy.extra_blocked_paths;
+    let current_blocked = extra.iter().any(|glob| glob.matches(path));
+    let previous_blocked = previous.is_some_and(|prev| extra.iter().any(|glob| glob.matches(prev)));
+    current_blocked || previous_blocked
 }
 
 fn check_commit_paths(analysis: &mut Analysis<'_, '_>, commit_type: AllowedCommitType) {
