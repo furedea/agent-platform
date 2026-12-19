@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/furedea/agent-platform/compare/v0.3.0...v0.4.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auto-merge:** `，非ドットファイルの linter 設定，複数行
+
+### Features
+
+* **auto-merge:** add protocol types, ADR-0004, and pure policy core ([#32](https://github.com/furedea/agent-platform/issues/32)) ([8506262](https://github.com/furedea/agent-platform/commit/8506262d6bfb89b187415ec132fb04706e788e1b))
+* **auto-merge:** execute head-pinned squash merge and branch update ([#39](https://github.com/furedea/agent-platform/issues/39)) ([305c7c3](https://github.com/furedea/agent-platform/commit/305c7c3c947ed5754289c14df1a63b2f7ad8a5ee))
+* **auto-merge:** wire read-only Gateway evaluation and tests ([#37](https://github.com/furedea/agent-platform/issues/37)) ([a3347f7](https://github.com/furedea/agent-platform/commit/a3347f7c08df4216eff6cbbd66dbb60ed2e7964d))
+* **gh-gw:** require Japanese PR and Issue bodies ([#40](https://github.com/furedea/agent-platform/issues/40)) ([edd054b](https://github.com/furedea/agent-platform/commit/edd054b7b66f452210438d5e721620682ec8872d))
+* **step-up:** support inline Touch ID owner verification during git.push ([#34](https://github.com/furedea/agent-platform/issues/34)) ([94e9cb4](https://github.com/furedea/agent-platform/commit/94e9cb42c8f38de4d6b7c88d463f8b6a47f98c05)), closes [#33](https://github.com/furedea/agent-platform/issues/33)
+
+
+### Performance Improvements
+
+* **mutants:** run mutation tests with nextest and a debug-free profile ([#36](https://github.com/furedea/agent-platform/issues/36)) ([ef7be4c](https://github.com/furedea/agent-platform/commit/ef7be4cf9d903942bd405a8b5a2810ae317a5836))
+
 ## [0.3.0](https://github.com/furedea/agent-platform/compare/v0.2.0...v0.3.0) (2026-12-16)
 
 
