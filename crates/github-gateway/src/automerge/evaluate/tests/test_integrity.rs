@@ -138,7 +138,57 @@ fn test_removing_test_file_is_blocked_by_test_integrity() {
 #[test]
 fn test_renaming_test_file_is_blocked_by_test_integrity() {
     let files = [renamed_file("tests/new_test.rs", "tests/a_test.rs")];
-    assert_test_integrity_block("test: rename test file", &files, "tests/new_test.rs");
+    let reasons = blocked_reasons("test: rename test file", &files);
+    assert!(
+        reasons.iter().any(|reason| {
+            reason.category == AutoMergeCategory::TestIntegrity
+                && reason.detail.as_str().contains("tests/a_test.rs")
+                && reason.detail.as_str().contains("tests/new_test.rs")
+        }),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn refactor_touching_nested_or_sibling_test_files_is_blocked_by_test_integrity() {
+    let sibling = [file(
+        "crates/github-gateway/src/automerge/evaluate/tests.rs",
+        FileStatus::Modified,
+    )];
+    assert_test_integrity_block(
+        "refactor: tidy helper",
+        &sibling,
+        "crates/github-gateway/src/automerge/evaluate/tests.rs",
+    );
+    let nested = [file("pkg/tests/helpers.py", FileStatus::Modified)];
+    assert_test_integrity_block("refactor: tidy helper", &nested, "pkg/tests/helpers.py");
+}
+
+#[test]
+fn test_copied_and_changed_statuses_are_blocked_by_test_integrity() {
+    let copied = [file("tests/copied_test.rs", FileStatus::Copied)];
+    assert_test_integrity_block("test: copy test", &copied, "tests/copied_test.rs");
+    let changed = [file("tests/mode_test.rs", FileStatus::Changed)];
+    assert_test_integrity_block("test: chmod test", &changed, "tests/mode_test.rs");
+}
+
+#[test]
+fn test_touching_non_test_file_does_not_emit_test_integrity_reason() {
+    let mut non_test = file("src/lib.rs", FileStatus::Modified);
+    non_test.deletions = 2;
+    let reasons = blocked_reasons("test: touch implementation", &[non_test]);
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.category == AutoMergeCategory::Eligibility),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .all(|reason| reason.category != AutoMergeCategory::TestIntegrity),
+        "{reasons:?}"
+    );
 }
 
 #[test]

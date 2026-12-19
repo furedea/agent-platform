@@ -226,18 +226,28 @@ fn check_test_file_churn(analysis: &mut Analysis<'_, '_>) {
 }
 
 fn check_test_file_removal(analysis: &mut Analysis<'_, '_>, file: &PrFile) {
+    let path = file.path.as_str();
+    let previous = file.previous_path.as_ref().map(BoundedText::as_str);
+    if !is_test_path(path) && !previous.is_some_and(is_test_path) {
+        return;
+    }
     let preserves_existing_tests =
         file.deletions == 0 && matches!(file.status, FileStatus::Added | FileStatus::Modified);
     if preserves_existing_tests {
         return;
     }
+    let detail = match previous {
+        Some(prev) => {
+            format!("test: pull request deletes or modifies existing test file {prev} -> {path}")
+        }
+        None => {
+            format!("test: pull request deletes or removes lines from existing test file {path}")
+        }
+    };
     push_reason(
         &mut analysis.reasons,
         AutoMergeCategory::TestIntegrity,
-        format!(
-            "test: pull request deletes or removes lines from existing test file {}",
-            file.path.as_str()
-        ),
+        detail,
     );
 }
 

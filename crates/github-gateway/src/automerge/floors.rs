@@ -130,9 +130,11 @@ pub(crate) const DOCS_PATHS: &[&str] =
 
 /// Allowed paths for `test:` pull requests and static test-integrity checks.
 pub(crate) const TEST_PATHS: &[&str] = &[
-    "tests/**",
-    "crates/**/tests/**",
+    "**/tests/**",
+    "**/test/**",
     "**/__tests__/**",
+    "**/tests.rs",
+    "**/test.rs",
     "**/*_test.rs",
     "**/test_*.py",
     "**/*_test.py",
@@ -284,6 +286,12 @@ mod tests {
         let test_paths = [
             "tests/flow.rs",
             "crates/app/tests/integration.rs",
+            "pkg/tests/helpers.py",
+            "web/tests/setup.ts",
+            "src/tests/fixtures.rs",
+            "pkg/test/helper.py",
+            "crates/github-gateway/src/automerge/evaluate/tests.rs",
+            "src/test.rs",
             "src/parser_test.rs",
             "tests/test_parser.py",
             "pkg/parser_test.py",
