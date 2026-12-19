@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use github_gateway_protocol::ErrorCode;
+use tokio::sync::Semaphore;
 
 use crate::error::{Outcome, Refusal};
 
@@ -60,12 +61,65 @@ impl OwnerVerifier for NoOwnerVerifier {
     }
 }
 
-/// Asks the owner, on a thread that may block until they answer.
-pub(crate) async fn verify_owner(verifier: Arc<dyn OwnerVerifier>, reason: String) -> Outcome<()> {
-    let answer = tokio::task::spawn_blocking(move || verifier.verify(&reason))
-        .await
-        .map_err(|_| {
-            Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
-        })?;
+/// Serializes owner confirmation prompts so at most one prompt is in flight at a time.
+///
+/// Holding the single permit inside the blocking prompt task prevents concurrent or
+/// disconnect-and-retry requests from stacking system dialogs or exhausting connection permits.
+#[derive(Debug)]
+pub(crate) struct OwnerGate {
+    verifier: Arc<dyn OwnerVerifier>,
+    in_flight: Arc<Semaphore>,
+}
+
+impl OwnerGate {
+    pub(crate) fn new(verifier: Arc<dyn OwnerVerifier>) -> Self {
+        Self {
+            verifier,
+            in_flight: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    /// Asks the owner, on a thread that may block until they answer, or refuses immediately when
+    /// another prompt is already open.
+    pub(crate) async fn verify(&self, reason: String) -> Outcome<()> {
+        let permit = acquire_prompt_permit(&self.in_flight)?;
+        run_blocking_prompt(Arc::clone(&self.verifier), permit, reason).await
+    }
+}
+
+fn acquire_prompt_permit(in_flight: &Arc<Semaphore>) -> Outcome<tokio::sync::OwnedSemaphorePermit> {
+    Arc::clone(in_flight).try_acquire_owned().map_err(|_| {
+        Refusal::gateway(
+            ErrorCode::OwnerNotVerified,
+            "another owner confirmation is already in progress",
+        )
+    })
+}
+
+async fn run_blocking_prompt(
+    verifier: Arc<dyn OwnerVerifier>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    reason: String,
+) -> Outcome<()> {
+    let answer =
+        tokio::task::spawn_blocking(move || verify_with_permit(&*verifier, permit, &reason))
+            .await
+            .map_err(|_| prompt_stopped())?;
     answer.map_err(|why| Refusal::gateway(ErrorCode::OwnerNotVerified, why.to_string()))
 }
+
+fn verify_with_permit(
+    verifier: &dyn OwnerVerifier,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    reason: &str,
+) -> Result<(), OwnerNotVerified> {
+    verifier.verify(reason)
+}
+
+fn prompt_stopped() -> Refusal {
+    Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
+}
+
+#[cfg(test)]
+#[path = "owner_verification_tests.rs"]
+mod tests;

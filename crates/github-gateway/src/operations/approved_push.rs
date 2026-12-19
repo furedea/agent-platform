@@ -10,7 +10,6 @@ use super::push::{
 use crate::audit::{AuditOutcome, PushStep};
 use crate::error::{Outcome, Refusal};
 use crate::mirror_transfer::push_branch_with;
-use crate::owner_verification::verify_owner;
 use crate::step_up::{StepUpIssuer, report_revoke_failure};
 use crate::workflow_changes::{WorkflowReview, review_push};
 
@@ -34,7 +33,7 @@ pub(super) async fn verify_and_push(
         review.paths(),
     );
     ops.audit.record_push_step(params, PushStep::Requested);
-    if let Err(refusal) = verify_owner(ops.verifier.clone(), reason).await {
+    if let Err(refusal) = ops.owner.verify(reason).await {
         ops.audit
             .record_push_step(params, PushStep::Denied(refusal.cause()));
         return Err(refusal);

@@ -297,13 +297,47 @@ async fn create_refuses_agent_run_before_creating_an_issue_or_prompting() {
 }
 
 #[tokio::test]
-async fn refusing_agent_run_prevents_every_write_in_a_mixed_edit() {
+async fn adding_agent_run_refuses_combined_content_edits_before_prompting() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let requests = [
+        edit_request(&json!({"title": "new", "add_labels": ["agent:run"]})),
+        edit_request(&json!({"body": "private details", "add_labels": [" Agent:RUN "]})),
+        edit_request(&json!({"add_sub_issues": [9], "add_labels": ["agent:run"]})),
+    ];
+    let replies = crate::support::harness::send_all(&harness, &requests).await;
+    crate::support::harness::assert_all_refused(&replies, "invalid_request");
+    assert!(replies.iter().all(|r| r.message().contains("separately")));
+    assert!(harness.github.calls().is_empty());
+    assert!(harness.owner.prompts().is_empty());
+    let audit = harness.audit();
+    let denied = audit
+        .iter()
+        .filter(|r| is_invalid_dispatch_denial(r, 4))
+        .count();
+    assert_eq!(denied, 3);
+    assert!(
+        !serde_json::to_string(&audit)
+            .unwrap()
+            .contains("private details")
+    );
+}
+
+fn is_invalid_dispatch_denial(record: &Value, number: u64) -> bool {
+    record["op"] == "issue.agent_run.denied"
+        && record["repository"] == REPO
+        && record["target"]["number"] == number
+        && record["outcome"] == "invalid_request"
+}
+
+#[tokio::test]
+async fn refusing_agent_run_prevents_every_label_write_in_a_label_edit() {
     let harness = Harness::start().await;
     stub_issue(&harness, 4, 4004);
     harness.owner.refuse();
     let changes = json!({
-        "title": "new", "body": "private details", "add_labels": ["bug", " Agent:RUN "],
-        "remove_labels": ["old"], "add_sub_issues": [9]
+        "add_labels": ["bug", " Agent:RUN "],
+        "remove_labels": ["old"]
     });
     let reply = harness.send(&edit_request(&changes)).await;
     assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
@@ -320,11 +354,6 @@ async fn refusing_agent_run_prevents_every_write_in_a_mixed_edit() {
         && r["repository"] == REPO
         && r["target"]["number"] == 4
         && r["outcome"] == "owner_not_verified"));
-    assert!(
-        !serde_json::to_string(&audit)
-            .unwrap()
-            .contains("private details")
-    );
 }
 
 #[tokio::test]
@@ -378,7 +407,7 @@ async fn a_timed_out_dispatch_is_denied_and_audited_before_any_write() {
     let harness = Harness::start().await;
     stub_issue(&harness, 4, 4004);
     harness.owner.time_out();
-    let changes = json!({"body": "new", "add_labels": ["AGENT:RUN"]});
+    let changes = json!({"add_labels": ["AGENT:RUN"]});
     let reply = harness.send(&edit_request(&changes)).await;
 
     assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);

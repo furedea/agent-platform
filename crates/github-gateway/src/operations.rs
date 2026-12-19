@@ -25,7 +25,7 @@ use crate::config::{AppLogin, AutoMergeConfig, GatewayConfig, StepUpConfig, Trus
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
 use crate::mirror::Mirrors;
-use crate::owner_verification::OwnerVerifier;
+use crate::owner_verification::{OwnerGate, OwnerVerifier};
 use crate::push_ledger::PushLedger;
 use crate::request_summary::RequestSummary;
 use crate::secrets::find_secret;
@@ -69,7 +69,7 @@ pub(crate) struct Operations {
     auto_merge: Option<AutoMergeConfig>,
     /// Repository names with an in-flight `pr.auto_merge` request in this process.
     auto_merge_locks: Arc<Mutex<HashSet<String>>>,
-    verifier: Arc<dyn OwnerVerifier>,
+    owner: OwnerGate,
     audit: Arc<AuditLog>,
 }
 
@@ -96,7 +96,7 @@ impl Operations {
             step_up,
             auto_merge: config.auto_merge.clone(),
             auto_merge_locks: Arc::new(Mutex::new(HashSet::new())),
-            verifier,
+            owner: OwnerGate::new(verifier),
             audit,
             ownership: BranchOwnership::new(ledger, github.clone(), config.app_login.clone()),
             mirrors: Mirrors::new(

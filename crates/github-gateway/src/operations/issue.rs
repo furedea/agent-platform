@@ -13,7 +13,6 @@ use super::{
 use crate::audit::DispatchDecision;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, repo_path};
-use crate::owner_verification::verify_owner;
 
 pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outcome<IssueRef> {
     if includes_agent_run(params.labels.as_ref()) {
@@ -49,15 +48,27 @@ pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outc
 
 pub(super) async fn edit(ops: &Operations, params: &IssueEditParams) -> Outcome<IssueRef> {
     let number = params.number.get();
+    let changes = params.changes.fields();
+    let adding_agent_run = includes_agent_run(changes.add_labels.as_ref());
+    if adding_agent_run && modifies_issue_content(changes) {
+        let refusal = Refusal::gateway(
+            ErrorCode::InvalidRequest,
+            "apply title, body, or sub-issue edits separately before requesting agent:run",
+        );
+        ops.audit.record_dispatch(
+            &params.repository,
+            DispatchDecision::Denied(number.into(), refusal.cause()),
+        );
+        return Err(refusal);
+    }
     let path = repo_path(&params.repository, &format!("/issues/{number}"));
     let issue = ops.github.get(&path).await?;
     refuse_pull_request(&issue, number)?;
-    let changes = params.changes.fields();
     refuse_secret_in("title", changes.title.as_ref().map(Title::as_str))?;
     refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))?;
     refuse_secrets_in_labels(changes.add_labels.as_ref().map(Labels::as_slice))?;
     // An edit can make several writes. Require confirmation before the first one.
-    if includes_agent_run(changes.add_labels.as_ref()) {
+    if adding_agent_run {
         confirm_dispatch(ops, params).await?;
     }
     let edits = issue_edits(changes);
@@ -208,13 +219,17 @@ async fn confirm_dispatch(ops: &Operations, params: &IssueEditParams) -> Outcome
         "approve adding agent:run to {}#{number}",
         params.repository.as_str()
     );
-    let result = verify_owner(ops.verifier.clone(), reason).await;
+    let result = ops.owner.verify(reason).await;
     let decision = match &result {
         Ok(()) => DispatchDecision::Approved(number.into()),
         Err(refusal) => DispatchDecision::Denied(number.into(), refusal.cause()),
     };
     ops.audit.record_dispatch(&params.repository, decision);
     result
+}
+
+fn modifies_issue_content(changes: &IssueChangesFields) -> bool {
+    changes.title.is_some() || changes.body.is_some() || changes.add_sub_issues.is_some()
 }
 
 fn includes_agent_run(labels: Option<&Labels>) -> bool {

@@ -245,7 +245,7 @@ async fn without_owner_verification_the_issue_survives_a_refused_dispatch() {
     assert!(opened.is_success(), "{opened:?}");
     let reply: serde_json::Value = serde_json::from_str(&opened.stdout).unwrap();
     assert_eq!(reply["result"], json!({"number":4,"url":url}));
-    let edit = [
+    let mixed = [
         "issue",
         "edit",
         "--repo",
@@ -257,7 +257,23 @@ async fn without_owner_verification_the_issue_survives_a_refused_dispatch() {
         "--title",
         "changed",
     ];
-    let denied = harness.gh_gw(dir, &edit).await;
+    let mixed_refused = harness.gh_gw(dir, &mixed).await;
+    assert_eq!(mixed_refused.code, 1, "{mixed_refused:?}");
+    assert!(
+        mixed_refused.stderr.contains("invalid_request"),
+        "{mixed_refused:?}"
+    );
+    let label_only = [
+        "issue",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "4",
+        "--add-label",
+        "agent:run",
+    ];
+    let denied = harness.gh_gw(dir, &label_only).await;
     assert_eq!(denied.code, 1, "{denied:?}");
     assert!(denied.stderr.contains("owner_not_verified"), "{denied:?}");
     assert_eq!(harness.github.calls_to(&create).len(), 1);
