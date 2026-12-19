@@ -30,6 +30,14 @@ fn gateway_config_uses_effective_defaults_and_hides_credentials() {
         json!(["docs"])
     );
     assert_eq!(shown["gateway"]["max_payload_bytes"], 33_554_432);
+    let policy_path = dir.path().join("auto_merge.json");
+    std::fs::copy(&path, &policy_path).unwrap();
+    let invalid = Command::new(env!("CARGO_BIN_EXE_gh-gw"))
+        .args(["config", "validate", "--config"])
+        .arg(policy_path)
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
 }
 
 #[test]

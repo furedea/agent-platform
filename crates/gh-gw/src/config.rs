@@ -76,6 +76,12 @@ fn load(dir: &Path, path: Option<PathBuf>) -> Result<Value, Failure> {
     {
         return Ok(json!(policy));
     }
+    if path
+        .file_name()
+        .is_some_and(|name| name == "auto_merge.json")
+    {
+        return Err(Failure::usage("invalid auto-merge policy"));
+    }
     serde_json::from_slice::<ServiceConfig>(&bytes)
         .map(|service| service.redacted())
         .map_err(|_| Failure::usage("invalid policy or Gateway configuration"))
