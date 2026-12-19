@@ -62,6 +62,9 @@ gh-auto-merge merge --repo "$REPO" --number "$PR" --config "$POLICY" --update-ne
 
 Only PR commands need `GITHUB_TOKEN`. Give the gate and evaluator read access.
 Reserve write credentials for the merge job and serialize that job per repository.
+In GitHub Actions, mint a repository-scoped GitHub App installation token (not the
+default Actions `GITHUB_TOKEN`) for the `merge` job so `update-branch` triggers PR CI
+workflows and squash merges trigger base-branch `push` workflows.
 `--api-url` overrides the GitHub API base for trusted endpoints. Output is JSON,
 with `--json` selecting a single line.
 

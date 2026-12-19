@@ -195,6 +195,13 @@ struct MergedBase<'a> {
     sha: &'a str,
 }
 
+enum SiblingAttempt {
+    Updated(Value),
+    WriteError(Refusal),
+    Skipped,
+    ReadError(Refusal),
+}
+
 async fn update_next(
     runner: &Runner<'_>,
     merged: &PrAutoMergeParams,
@@ -211,15 +218,16 @@ async fn update_next(
     let mut first_error = None;
     for params in iter {
         match try_candidate(runner, &params, base).await {
-            Ok(Some(result)) => return Ok(result),
-            Err(error) => record_first_error(&mut first_error, &error, params.number),
-            Ok(None) => (),
+            SiblingAttempt::Updated(result) => return Ok(result),
+            SiblingAttempt::WriteError(e) => return Ok(update_error(&e, params.number)),
+            SiblingAttempt::ReadError(e) => record_error(&mut first_error, &e, params.number),
+            SiblingAttempt::Skipped => (),
         }
     }
     Ok(first_error.unwrap_or_else(|| json!({"outcome":"none"})))
 }
 
-fn record_first_error(slot: &mut Option<Value>, error: &Refusal, number: IssueNumber) {
+fn record_error(slot: &mut Option<Value>, error: &Refusal, number: IssueNumber) {
     slot.get_or_insert_with(|| update_error(error, number));
 }
 
@@ -227,8 +235,11 @@ async fn try_candidate(
     runner: &Runner<'_>,
     params: &PrAutoMergeParams,
     base: MergedBase<'_>,
-) -> Outcome<Option<Value>> {
-    let pull = fetch_pull(runner, params).await?;
+) -> SiblingAttempt {
+    let pull = match fetch_pull(runner, params).await {
+        Ok(pull) => pull,
+        Err(error) => return SiblingAttempt::ReadError(error),
+    };
     let target = MergeTarget {
         runner,
         params,
@@ -253,11 +264,19 @@ fn candidate(pr: &Value, merged: &PrAutoMergeParams, base: &str) -> Option<PrAut
     })
 }
 
-async fn try_sibling(target: &MergeTarget<'_>, base: MergedBase<'_>) -> Outcome<Option<Value>> {
-    if eligible_sibling(target, base).await? {
-        return update_sibling(target).await.map(Some);
+async fn try_sibling(target: &MergeTarget<'_>, base: MergedBase<'_>) -> SiblingAttempt {
+    match eligible_sibling(target, base).await {
+        Ok(true) => attempt_sibling_update(target).await,
+        Ok(false) => SiblingAttempt::Skipped,
+        Err(error) => SiblingAttempt::ReadError(error),
     }
-    Ok(None)
+}
+
+async fn attempt_sibling_update(target: &MergeTarget<'_>) -> SiblingAttempt {
+    match update_sibling(target).await {
+        Ok(result) => SiblingAttempt::Updated(result),
+        Err(error) => SiblingAttempt::WriteError(error),
+    }
 }
 
 fn needs_base_update(pull: &ParsedPull, base: MergedBase<'_>) -> bool {
