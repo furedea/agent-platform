@@ -3,7 +3,7 @@
 //! fail-closed verdict.
 
 use github_gateway_protocol::{
-    AutoMergeCategory, AutoMergeDetail, AutoMergeLevel, AutoMergeReason, PendingState, PrFile,
+    AutoMergeCategory, AutoMergeDetail, AutoMergeKind, AutoMergeReason, PendingState, PrFile,
 };
 
 use super::floors::AllowedCommitType;
@@ -79,8 +79,8 @@ pub(crate) struct PullRequestFacts<'a> {
 pub(crate) struct EvaluationInput<'a> {
     /// Repository policy loaded strictly from the base commit.
     pub(crate) policy: &'a PolicyLoad,
-    /// Gateway configuration's maximum autonomy level.
-    pub(crate) max_level: AutoMergeLevel,
+    /// Kinds allowed by Gateway configuration (intersected with repository policy).
+    pub(crate) gateway_allow: &'a [AutoMergeKind],
     /// Pull request metadata.
     pub(crate) pull: PullRequestFacts<'a>,
     /// Changed files from GitHub's paginated files endpoint.
@@ -112,17 +112,17 @@ pub(crate) enum Verdict {
         /// Suggested delay in seconds before asking again.
         retry_after_seconds: u64,
     },
-    /// All checks passed and the pull request is eligible for auto-merge at `level`.
+    /// All checks passed and the pull request is eligible for auto-merge as `kind`.
     Eligible {
-        /// The effective autonomy level.
-        level: AutoMergeLevel,
+        /// The kind under which it is eligible.
+        kind: AutoMergeKind,
     },
 }
 
 struct Analysis<'i, 'a> {
     input: &'i EvaluationInput<'a>,
     policy: &'i Policy,
-    level: AutoMergeLevel,
+    kind: Option<AutoMergeKind>,
     commit_type: Option<AllowedCommitType>,
     renovate_ok: bool,
     reasons: Reasons,
@@ -138,7 +138,7 @@ pub(crate) fn evaluate(input: &EvaluationInput<'_>) -> Verdict {
     let analysis = Analysis {
         input,
         policy,
-        level: policy.effective_level(input.max_level),
+        kind: None,
         commit_type: None,
         renovate_ok: false,
         reasons: Reasons::default(),
@@ -187,8 +187,12 @@ fn finish_analysis(analysis: Analysis<'_, '_>) -> Verdict {
             state,
             retry_after_seconds: retry_after(state),
         },
-        None => Verdict::Eligible {
-            level: analysis.level,
+        None => match analysis.kind {
+            Some(kind) => Verdict::Eligible { kind },
+            None => blocked_one(
+                AutoMergeCategory::Eligibility,
+                "pull request has no eligible auto-merge kind",
+            ),
         },
     }
 }
@@ -224,11 +228,8 @@ fn retry_after(state: PendingState) -> u64 {
     }
 }
 
-fn level_label(level: AutoMergeLevel) -> &'static str {
-    match level {
-        AutoMergeLevel::L0 => "L0",
-        AutoMergeLevel::L1 => "L1",
-    }
+fn kind_enabled(analysis: &Analysis<'_, '_>, kind: AutoMergeKind) -> bool {
+    analysis.policy.allows(kind) && analysis.input.gateway_allow.contains(&kind)
 }
 
 fn category_label(category: AutoMergeCategory) -> &'static str {

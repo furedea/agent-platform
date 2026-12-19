@@ -38,14 +38,14 @@
         }
       },
       {
-        "description": "a pr.auto_merge request that tries to choose a level",
-        "rejected_at": "/params/level",
+        "description": "a pr.auto_merge request that tries to choose a kind",
+        "rejected_at": "/params/kind",
         "instance": {
           "op": "pr.auto_merge",
           "params": {
             "repository": "furedea/agent-platform",
             "number": 7,
-            "level": "L1"
+            "kind": "docs"
           }
         }
       },
@@ -74,7 +74,7 @@
             "url": "https://github.com/furedea/agent-platform/pull/7",
             "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "merge_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "level": "L1"
+            "kind": "docs"
           }
         }
       },
@@ -201,7 +201,7 @@
             "url": "https://github.com/furedea/agent-platform/pull/7",
             "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "merge_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "level": "L0",
+            "kind": "docs",
             "token": "ghs_secret"
           }
         }

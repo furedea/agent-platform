@@ -2,7 +2,7 @@
 //! fail-closed handling of GitHub refusals.
 
 use github_gateway_protocol::{
-    AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeLevel, AutoMergeMerged,
+    AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeKind, AutoMergeMerged,
     AutoMergeOutcome, AutoMergePending, AutoMergeReason, ErrorCause, ObjectId, PendingState,
     UniqueList,
 };
@@ -20,7 +20,7 @@ const BRANCH_UPDATED_RETRY_SECONDS: u64 = 60;
 #[derive(Clone, Copy)]
 struct AuditDetails<'a> {
     verdict: AutoMergeVerdict,
-    level: Option<AutoMergeLevel>,
+    kind: Option<AutoMergeKind>,
     state: Option<&'static str>,
     reasons: &'a [String],
 }
@@ -28,7 +28,6 @@ struct AuditDetails<'a> {
 /// Carries out `verdict` for the inspected pull request.
 pub(super) async fn finish(
     target: &MergeTarget<'_>,
-    update_branch: bool,
     verdict: Verdict,
 ) -> Outcome<AutoMergeOutcome> {
     match verdict {
@@ -41,9 +40,9 @@ pub(super) async fn finish(
                 state,
                 retry_after_seconds,
             };
-            finish_pending_verdict(target, update_branch, pending).await
+            finish_pending_verdict(target, pending).await
         }
-        Verdict::Eligible { level } => put_merge(target, level).await,
+        Verdict::Eligible { kind } => put_merge(target, kind).await,
     }
 }
 
@@ -54,10 +53,9 @@ struct PendingDecision {
 
 async fn finish_pending_verdict(
     target: &MergeTarget<'_>,
-    update_branch: bool,
     pending: PendingDecision,
 ) -> Outcome<AutoMergeOutcome> {
-    if !needs_branch_update(target, update_branch, pending.state) {
+    if !needs_branch_update(target, pending.state) {
         return Ok(finish_pending(
             target,
             pending.state,
@@ -67,10 +65,8 @@ async fn finish_pending_verdict(
     put_update_branch(target).await
 }
 
-fn needs_branch_update(target: &MergeTarget<'_>, update_branch: bool, state: PendingState) -> bool {
-    update_branch
-        && state == PendingState::BranchUpdated
-        && target.pull.mergeable_state.as_deref() == Some("behind")
+fn needs_branch_update(target: &MergeTarget<'_>, state: PendingState) -> bool {
+    state == PendingState::BranchUpdated && target.pull.mergeable_state.as_deref() == Some("behind")
 }
 
 /// Updates a behind branch with the inspected head pinned as `expected_head_sha`.
@@ -105,7 +101,7 @@ async fn put_update_branch(target: &MergeTarget<'_>) -> Outcome<AutoMergeOutcome
 }
 
 /// Squash-merges the pull request with the inspected head pinned as `sha`.
-async fn put_merge(target: &MergeTarget<'_>, level: AutoMergeLevel) -> Outcome<AutoMergeOutcome> {
+async fn put_merge(target: &MergeTarget<'_>, kind: AutoMergeKind) -> Outcome<AutoMergeOutcome> {
     let number = target.params.number.get();
     let path = repo_path(
         &target.params.repository,
@@ -116,7 +112,7 @@ async fn put_merge(target: &MergeTarget<'_>, level: AutoMergeLevel) -> Outcome<A
         "merge_method": "squash",
     });
     match target.ops.github.put(&path, &body).await {
-        Ok(answer) => finish_merge_answer(target, level, &answer),
+        Ok(answer) => finish_merge_answer(target, kind, &answer),
         Err(refusal) => refuse_or_block(
             target,
             &refusal,
@@ -157,7 +153,7 @@ fn github_status(refusal: &Refusal) -> Option<u16> {
 
 fn finish_merge_answer(
     target: &MergeTarget<'_>,
-    level: AutoMergeLevel,
+    kind: AutoMergeKind,
     answer: &Value,
 ) -> Outcome<AutoMergeOutcome> {
     let Some(merge_sha) = answer
@@ -170,12 +166,12 @@ fn finish_merge_answer(
             "GitHub's merge answer has no valid merge commit SHA; the merge result could not be verified",
         );
     };
-    let audit_reasons = vec![format!("merged at {}", level_label(level))];
+    let audit_reasons = vec![format!("merged as {}", kind.as_str())];
     record_audit(
         target,
         AuditDetails {
             verdict: AutoMergeVerdict::Merged,
-            level: Some(level),
+            kind: Some(kind),
             state: None,
             reasons: &audit_reasons,
         },
@@ -186,7 +182,7 @@ fn finish_merge_answer(
         url: pull_url(target),
         head_sha: target.pull.head_oid.clone(),
         merge_sha,
-        level,
+        kind,
     }))
 }
 
@@ -219,7 +215,7 @@ pub(super) fn finish_blocked(
         target,
         AuditDetails {
             verdict: AutoMergeVerdict::Blocked,
-            level: None,
+            kind: None,
             state: None,
             reasons: &audit_reasons,
         },
@@ -244,7 +240,7 @@ pub(super) fn finish_pending(
         target,
         AuditDetails {
             verdict: AutoMergeVerdict::Pending,
-            level: None,
+            kind: None,
             state: Some(state_name),
             reasons: &audit_reasons,
         },
@@ -271,7 +267,7 @@ fn record_audit(target: &MergeTarget<'_>, details: AuditDetails<'_>) {
         number: target.params.number.get().get(),
         head_sha: target.pull.head_oid.as_str(),
         verdict: details.verdict,
-        level: details.level,
+        kind: details.kind,
         state: details.state,
         reasons: details.reasons,
     });
@@ -294,12 +290,5 @@ fn pending_state_name(state: PendingState) -> &'static str {
         PendingState::MergeabilityUnknown => "mergeability_unknown",
         PendingState::ReviewThreadsUnresolved => "review_threads_unresolved",
         PendingState::Busy => "busy",
-    }
-}
-
-fn level_label(level: AutoMergeLevel) -> &'static str {
-    match level {
-        AutoMergeLevel::L0 => "L0",
-        AutoMergeLevel::L1 => "L1",
     }
 }

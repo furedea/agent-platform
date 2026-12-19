@@ -23,7 +23,7 @@ use crate::github_client::repo_path;
 
 /// The largest pull request diff the Gateway evaluates; larger diffs fail closed.
 const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
-/// The largest `.github/auto-merge.json` the Gateway decodes.
+/// The largest `.github/auto_merge.json` the Gateway decodes.
 const MAX_POLICY_BYTES: usize = 64 * 1024;
 
 #[path = "auto_merge_github.rs"]
@@ -82,7 +82,7 @@ pub(super) async fn auto_merge(
     ops: &Operations,
     params: &PrAutoMergeParams,
 ) -> Outcome<AutoMergeOutcome> {
-    let Some(config) = ops.auto_merge else {
+    let Some(config) = ops.auto_merge.as_ref() else {
         return Err(Refusal::gateway(
             ErrorCode::AutoMergeDisabled,
             "pr.auto_merge is disabled in the Gateway configuration",
@@ -101,7 +101,6 @@ pub(super) async fn auto_merge(
         return Ok(merge::finish_pending(&busy_target, PendingState::Busy, 15));
     };
     let policy = load_policy(ops, &params.repository, &pull.base_sha).await?;
-    let update_branch = matches!(&policy, PolicyLoad::Loaded(loaded) if loaded.update_branch);
     let target = MergeTarget {
         ops,
         params,
@@ -112,7 +111,7 @@ pub(super) async fn auto_merge(
         let required = RequiredChecks::default();
         let verdict = automerge::evaluate(&EvaluationInput {
             policy: &policy,
-            max_level: config.max_level,
+            gateway_allow: &config.allow,
             pull: pull.facts(),
             files: &empty_files,
             diff: "",
@@ -121,7 +120,7 @@ pub(super) async fn auto_merge(
             required_checks: &required,
             unresolved_threads: 0,
         });
-        return merge::finish(&target, update_branch, verdict).await;
+        return merge::finish(&target, verdict).await;
     }
     let files = fetch_files(ops, &path, &pull).await?;
     let diff = ops
@@ -164,7 +163,7 @@ pub(super) async fn auto_merge(
         .collect();
     let verdict = automerge::evaluate(&EvaluationInput {
         policy: &policy,
-        max_level: config.max_level,
+        gateway_allow: &config.allow,
         pull: pull.facts(),
         files: &files,
         diff: &diff,
@@ -173,7 +172,7 @@ pub(super) async fn auto_merge(
         required_checks: &required_checks,
         unresolved_threads,
     });
-    merge::finish(&target, update_branch, verdict).await
+    merge::finish(&target, verdict).await
 }
 
 async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<Option<ParsedPull>> {

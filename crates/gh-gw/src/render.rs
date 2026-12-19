@@ -51,9 +51,9 @@ fn summary(response: &Response) -> Result<String, Failure> {
 fn auto_merge(outcome: &AutoMergeOutcome) -> String {
     match outcome {
         AutoMergeOutcome::Merged(merged) => line(&format!(
-            "merged pull request #{} at {}: {} -> {} ({})",
+            "merged pull request #{} as {}: {} -> {} ({})",
             merged.number.get(),
-            level_label(merged.level),
+            merged.kind.as_str(),
             merged.head_sha.as_str(),
             merged.merge_sha.as_str(),
             merged.url,
@@ -94,13 +94,6 @@ fn pending_summary(pending: &AutoMergePending) -> String {
         state.as_str().unwrap_or("unknown"),
         pending.retry_after_seconds,
     ))
-}
-
-fn level_label(level: github_gateway_protocol::AutoMergeLevel) -> &'static str {
-    match level {
-        github_gateway_protocol::AutoMergeLevel::L0 => "L0",
-        github_gateway_protocol::AutoMergeLevel::L1 => "L1",
-    }
 }
 
 /// The JSON line for standard output of a request the Gateway carried out. It is the response

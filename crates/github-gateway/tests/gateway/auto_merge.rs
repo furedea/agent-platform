@@ -59,7 +59,7 @@ async fn malformed_policy_at_the_base_commit_blocks() {
     stub_scenario(&harness, "docs: update", "", &files, diff, "clean");
     stub_policy(
         &harness,
-        "{\"schema\":\"agent-platform/auto-merge-policy/v1\",\"level\":\"L1\",\"limits\":{\"changed_lines\":9999}}",
+        "{\"schema\":\"agent-platform/auto-merge-policy/v1\",\"allow\":[]}",
     );
 
     let reply = harness.send(&request()).await;
@@ -228,7 +228,7 @@ async fn an_eligible_pull_request_is_squash_merged_with_the_head_pinned() {
     );
     assert_eq!(reply.result()["head_sha"], HEAD_SHA);
     assert_eq!(reply.result()["merge_sha"], MERGE_SHA);
-    assert_eq!(reply.result()["level"], "L1");
+    assert_eq!(reply.result()["kind"], "docs");
     let calls = harness.github.calls_to(&Route::put(&merge_path()));
     assert_eq!(calls.len(), 1);
     assert_eq!(
@@ -240,11 +240,11 @@ async fn an_eligible_pull_request_is_squash_merged_with_the_head_pinned() {
     assert_eq!(audit["number"], 7);
     assert_eq!(audit["head_sha"], HEAD_SHA);
     assert_eq!(audit["verdict"], "merged");
-    assert_eq!(audit["level"], "L1");
+    assert_eq!(audit["kind"], "docs");
 }
 
 #[tokio::test]
-async fn an_eligible_l0_policy_is_capped_by_the_gateway_level() {
+async fn a_legacy_level_policy_is_rejected_as_invalid() {
     let harness = auto_merge_harness().await;
     let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
     let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
@@ -253,14 +253,19 @@ async fn an_eligible_l0_policy_is_capped_by_the_gateway_level() {
         &harness,
         r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L0"}"#,
     );
-    stub_merge_success(&harness, MERGE_SHA);
 
     let reply = harness.send(&request()).await;
 
-    assert_eq!(reply_outcome(&reply), "merged", "{}", reply.json);
-    assert_eq!(reply.result()["level"], "L0");
-    assert_eq!(evaluation_audit(&harness)["level"], "L0");
-    assert_eq!(evaluation_audit(&harness)["verdict"], "merged");
+    assert_eq!(reply_outcome(&reply), "blocked", "{}", reply.json);
+    assert!(
+        reply.result()["reasons"][0]["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("invalid"),
+        "{}",
+        reply.json
+    );
+    assert_no_merge_call(&harness);
 }
 
 #[tokio::test]
@@ -284,7 +289,7 @@ async fn a_github_api_error_fails_closed_without_merging() {
 async fn an_oversized_diff_fails_closed_without_merging() {
     let harness = Harness::start_with(&Options {
         max_payload_bytes: 1024,
-        auto_merge_max_level: Some("L1"),
+        auto_merge_allow: Some(ALL_KINDS),
         ..Options::default()
     })
     .await;
