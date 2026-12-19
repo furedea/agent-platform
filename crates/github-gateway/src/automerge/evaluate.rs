@@ -1,4 +1,4 @@
-//! Pure decision engine for `pr.auto_merge`: combines the hard-coded floors, repository policy,
+//! Pure decision engine for `pr.auto_merge`: combines the hard-coded floors, trusted policy,
 //! diff scan, change limits, required checks, mergeability, and review-thread state into one
 //! fail-closed verdict.
 
@@ -64,7 +64,7 @@ pub(crate) struct PullRequestFacts<'a> {
     pub(crate) author_type: Option<&'a str>,
     /// The base branch name.
     pub(crate) base_ref: &'a str,
-    /// The base commit SHA the policy was read from.
+    /// The base commit SHA at the start of inspection.
     pub(crate) base_sha: &'a str,
     /// The inspected head commit SHA.
     pub(crate) head_sha: &'a str,

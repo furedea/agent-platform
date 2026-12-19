@@ -1,6 +1,4 @@
-//! Pure policy, path-classification, size-limit, suppression-scan, version-bump, and decision
-//! core for `pr.auto_merge` (Phase 2-2 PR 2: read-only evaluation; no merge capability is wired
-//! yet).
+//! Pure eligibility, policy and diff checks shared by the Gateway and standalone CI client.
 
 pub(crate) mod classify;
 pub(crate) mod diff_scan;

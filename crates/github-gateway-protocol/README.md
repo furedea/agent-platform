@@ -26,14 +26,19 @@ branch names of runs) stay strings there.
 | `run.list`, `run.view`, `run.logs`             | Read workflow runs and failed-job logs                         |
 | `run.rerun_failed`                             | Re-run the failed jobs of a run                                |
 | `repo.fetch`                                   | Fetch branches of a repository as a git bundle                 |
-| `pr.auto_merge`                                | Evaluate a pull request for auto-merge (read-only until PR 3)  |
+| `pr.auto_merge`                                | Check eligibility and optionally squash or update a branch     |
 
 Nothing else is representable: `Request` is an enum with one variant per op, tagged by `op` with
 its parameters in `params`, and every object rejects unknown fields, so an unknown op or field fails
-to parse. Merge, auto-merge, review approval or change requests, closing, transfer, deletion of
+to parse. Unconditional merge, GitHub native auto-merge, review approval or change requests, closing, transfer, deletion of
 branches, tags, comments, or Issues, releases, workflow dispatch or cancellation, repository
 settings, gists, deciding a step-up approval, and arbitrary REST or GraphQL relay have no op and no
 field. An optional field is either absent or holds a value; `null` is rejected.
+
+`pr.auto_merge` takes a repository, PR number and optional `dry_run` flag (default false).
+Only the Gateway chooses the policy, merge method and head pin. A dry run returns `eligible`,
+`blocked` or `pending` and suppresses all GitHub writes. A live request can return `merged`,
+`blocked` or `pending`. See the [policy guide](../../docs/auto_merge.md).
 
 A successful `git.push` returns `outcome: "pushed"`, the branch, its new commit and the previous
 commit when present. Workflow changes require inline verification. The Gateway returns

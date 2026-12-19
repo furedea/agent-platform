@@ -14,7 +14,7 @@ of capabilities offered to its users; the Interface is one part of it. The desig
 The first component built here is the GitHub Gateway
 ([furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)): a resident
 process that alone holds the GitHub write credential and exposes a closed list of typed operations,
-so agents never see the token and cannot merge, approve, or relay arbitrary API calls.
+so agents cannot read the token, approve reviews, choose a merge SHA or relay arbitrary API calls.
 
 The Gateway asks for owner confirmation during workflow-file pushes and before adding
 `agent:run` to an existing Issue. Create the Issue first without that label. See
@@ -77,11 +77,14 @@ cargo test
 CI runs clippy, rustfmt, tests (the protocol examples, the Gateway's integration tests, and
 `gh-gw`'s end-to-end tests), cargo-deny, cargo-machete, and `nix flake check`.
 
-The two binaries are Nix packages:
+Nix packages the Gateway, both clients and the T3 workflow. See
+[auto-merge](docs/auto_merge.md) for trusted CI configuration, command exit codes and the
+`homeManagerModules.default` options.
 
 ```sh
 nix build .#github-gateway
 nix build .#gh-gw
+nix build .#gh-auto-merge .#t3-workflows
 ```
 
 ## License
