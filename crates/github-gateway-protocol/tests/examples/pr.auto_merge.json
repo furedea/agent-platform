@@ -126,6 +126,19 @@
         }
       },
       {
+        "description": "a pr.auto_merge response when review threads are still unresolved",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "pending",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "review_threads_unresolved",
+            "retry_after_seconds": 60
+          }
+        }
+      },
+      {
         "description": "a pr.auto_merge response when mergeability is not yet computed",
         "instance": {
           "op": "pr.auto_merge",

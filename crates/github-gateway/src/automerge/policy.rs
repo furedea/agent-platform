@@ -84,6 +84,17 @@ pub(crate) struct Policy {
     pub(crate) renovate: RenovatePolicy,
 }
 
+/// The result of reading `.github/auto-merge.json` from the base commit.
+#[derive(Debug)]
+pub(crate) enum PolicyLoad {
+    /// The policy file does not exist at the base commit.
+    Missing,
+    /// The policy file exists but could not be decoded or failed validation.
+    Invalid(String),
+    /// The validated repository policy.
+    Loaded(Policy),
+}
+
 /// Why `.github/auto-merge.json` failed validation.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PolicyError {

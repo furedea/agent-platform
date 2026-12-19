@@ -78,10 +78,56 @@ struct BumpCollector {
     added: BTreeMap<(String, String), Semver>,
 }
 
+/// The removed and added dependency versions collected from a diff.
+struct CollectedBumps {
+    removed: BTreeMap<(String, String), Semver>,
+    added: BTreeMap<(String, String), Semver>,
+}
+
+impl CollectedBumps {
+    /// Whether both sides name the same dependency identities without duplicates.
+    fn same_dependency_set(&self) -> bool {
+        !self.removed.is_empty()
+            && self.removed.len() == self.added.len()
+            && self.removed.keys().all(|key| self.added.contains_key(key))
+    }
+}
+
 /// Checks that every added/removed line in `diff` is a parseable `(dependency, version)` line,
 /// that the removed and added dependency sets are identical per manifest (no swaps or duplicate
 /// keys), and that every dependency's transition is a non-breaking patch or minor bump.
 pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
+    let Some(bumps) = collect_bumps(diff) else {
+        return false;
+    };
+    bumps.same_dependency_set()
+        && bumps.removed.iter().all(|(key, old)| {
+            bumps
+                .added
+                .get(key)
+                .is_some_and(|new| old.is_patch_or_minor_to(*new))
+        })
+}
+
+/// Checks that `diff` is structurally a set of `(dependency, version)` bumps (same dependencies
+/// on both sides), without accepting a non-breaking version change requirement. This supports the
+/// GHSA exception, where a security update may cross a major boundary, while still failing closed
+/// on any line the simple parser cannot recognise.
+pub(crate) fn all_bumps_are_well_formed(diff: &str) -> bool {
+    collect_bumps(diff).is_some_and(|bumps| bumps.same_dependency_set())
+}
+
+/// Checks the Renovate exception: a GHSA reference allows any parseable well-formed bump, while
+/// the ordinary path requires every transition to be a patch or minor bump.
+pub(crate) fn all_bumps_are_patch_or_minor_or_ghsa(diff: &str, body: &str) -> bool {
+    if references_ghsa(body) {
+        all_bumps_are_well_formed(diff)
+    } else {
+        all_bumps_are_patch_or_minor(diff)
+    }
+}
+
+fn collect_bumps(diff: &str) -> Option<CollectedBumps> {
     let mut state = BumpCollector {
         in_hunk: false,
         current_manifest: None,
@@ -90,17 +136,12 @@ pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
     };
 
     if !diff.lines().all(|line| collect_bump_line(line, &mut state)) {
-        return false;
+        return None;
     }
-
-    !state.removed.is_empty()
-        && state.removed.len() == state.added.len()
-        && state.removed.iter().all(|(key, old)| {
-            state
-                .added
-                .get(key)
-                .is_some_and(|new| old.is_patch_or_minor_to(*new))
-        })
+    Some(CollectedBumps {
+        removed: state.removed,
+        added: state.added,
+    })
 }
 
 fn collect_bump_line(line: &str, state: &mut BumpCollector) -> bool {
@@ -276,6 +317,37 @@ mod tests {
     fn detects_ghsa_references() {
         assert!(references_ghsa("Fixes GHSA-abcd-1234-efgh."));
         assert!(!references_ghsa("Fixes GHSA-short."));
+    }
+
+    #[test]
+    fn ghsa_allows_well_formed_major_bumps_but_rejects_swaps() {
+        let major = "\
+--- a/package.json
++++ b/package.json
+@@ -1 +1 @@
+-\"foo\": \"^1.2.3\"
++\"foo\": \"^2.0.0\"
+";
+        assert!(all_bumps_are_patch_or_minor_or_ghsa(
+            major,
+            "Fixes GHSA-abcd-1234-efgh."
+        ));
+        assert!(!all_bumps_are_patch_or_minor_or_ghsa(
+            major,
+            "chore(deps): bump foo"
+        ));
+
+        let swapped = "\
+--- a/package.json
++++ b/package.json
+@@ -1 +1 @@
+-\"foo\": \"^1.2.3\"
++\"bar\": \"^2.0.0\"
+";
+        assert!(!all_bumps_are_patch_or_minor_or_ghsa(
+            swapped,
+            "Fixes GHSA-abcd-1234-efgh."
+        ));
     }
 
     #[test]

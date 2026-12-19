@@ -110,6 +110,26 @@ unknown op or field is `invalid_request`.
     or `run_id`), `payload_digest` (SHA-256 of the received bytes), `outcome` (`ok` or the error
     code), and `github_status` when GitHub refused. It holds no token, bundle, or request text.
 
+## Auto-merge evaluation (read-only)
+
+`pr.auto_merge` is disabled unless Gateway configuration has an `auto_merge` section; when absent it
+returns `auto_merge_disabled` without calling GitHub. When enabled, the Gateway reads the pull
+request metadata, its paginated files, its bounded unified diff, check runs and combined commit
+status for the inspected head commit, base-branch rulesets, unresolved review threads, and
+`.github/auto-merge.json` strictly from the base commit (`ref=<base_sha>`, never the PR head). A
+missing or invalid policy is `blocked`.
+
+The pure `automerge::evaluate` core combines the A through E floors, policy limits, diff
+suppression scan, Renovate exception, required checks, mergeability, and review-thread state into a
+fail-closed `blocked`, `pending`, or eligible verdict. API errors, malformed answers, an incomplete
+diff, or a diff over the evaluation bound fail closed with a refusal. Every evaluation appends a
+`pr.auto_merge.evaluation` audit record with the repository, pull request number, inspected
+`head_sha`, verdict, and reasons.
+
+This phase is read-only: an eligible pull request returns an `internal` refusal saying no merge was
+performed, and the Gateway never calls `PUT /pulls/{n}/merge`. The head-pinned squash merge lands in
+Phase 2-2 PR 3.
+
 ## Step-up approval
 
 A push whose new commits change a workflow file waits for the owner instead of going to GitHub

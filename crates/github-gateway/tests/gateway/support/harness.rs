@@ -28,6 +28,8 @@ pub(crate) struct Options {
     pub(crate) step_up: bool,
     /// The approval mode when step-up is configured; absent keeps the default, `admin`.
     pub(crate) step_up_mode: Option<&'static str>,
+    /// Enables `pr.auto_merge` with this `max_level` when present.
+    pub(crate) auto_merge_max_level: Option<&'static str>,
 }
 
 pub(crate) struct Harness {
@@ -57,6 +59,7 @@ impl Default for Options {
             max_payload_bytes: 8 * 1024 * 1024,
             step_up: false,
             step_up_mode: None,
+            auto_merge_max_level: None,
         }
     }
 }
@@ -341,6 +344,9 @@ fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
     });
     if options.step_up {
         config["step_up"] = step_up_config(root, options.step_up_mode);
+    }
+    if let Some(max_level) = options.auto_merge_max_level {
+        config["auto_merge"] = json!({ "max_level": max_level });
     }
     serde_json::from_value(config).unwrap()
 }

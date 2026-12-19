@@ -28,6 +28,7 @@ branch names of runs) stay strings there.
 | `run.rerun_failed`                             | Re-run the failed jobs of a run                                |
 | `repo.fetch`                                   | Fetch branches of a repository as a git bundle                 |
 | `approval.status`                              | Read how the owner's step-up approval of a held push stands    |
+| `pr.auto_merge`                                | Evaluate a pull request for auto-merge (read-only until PR 3)  |
 
 Nothing else is representable: `Request` is an enum with one variant per op, tagged by `op` with
 its parameters in `params`, and every object rejects unknown fields, so an unknown op or field fails

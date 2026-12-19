@@ -48,6 +48,11 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Behavior, "**/clippy.toml"),
     (AutoMergeCategory::Behavior, "**/rustfmt.toml"),
     (AutoMergeCategory::Behavior, "**/deny.toml"),
+    (AutoMergeCategory::Behavior, "**/ruff.toml"),
+    (AutoMergeCategory::Behavior, "**/biome.json"),
+    (AutoMergeCategory::Behavior, "**/pyrightconfig.json"),
+    (AutoMergeCategory::Behavior, "**/pytest.ini"),
+    (AutoMergeCategory::Behavior, "**/tox.ini"),
     (AutoMergeCategory::Behavior, "models/quint/**"),
     (AutoMergeCategory::Behavior, "**/eslint.config.*"),
     (AutoMergeCategory::Behavior, "**/.eslintrc*"),
@@ -173,7 +178,7 @@ fn parse_allowed_commit_type(
     body: &str,
     level: AutoMergeLevel,
 ) -> Option<AllowedCommitType> {
-    if body.contains("BREAKING CHANGE") {
+    if body.contains("BREAKING CHANGE") || body.contains("BREAKING-CHANGE") {
         return None;
     }
     let (header, _) = title.split_once(':')?;
@@ -212,6 +217,26 @@ mod tests {
 
     fn assert_blocks(path: &str, expected: AutoMergeCategory) {
         assert_eq!(floor_category(path), Some(expected), "{path}");
+    }
+
+    #[test]
+    fn breaking_change_footers_block_all_allowed_commit_types() {
+        assert_eq!(
+            AllowedCommitType::from_title(
+                "docs: update",
+                "BREAKING-CHANGE: remove old docs",
+                AutoMergeLevel::L1
+            ),
+            None
+        );
+        assert_eq!(
+            AllowedCommitType::from_title(
+                "docs: update",
+                "BREAKING CHANGE: remove old docs",
+                AutoMergeLevel::L1
+            ),
+            None
+        );
     }
 
     #[test]

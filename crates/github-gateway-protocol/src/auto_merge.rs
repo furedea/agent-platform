@@ -129,6 +129,8 @@ pub enum PendingState {
     ChecksRunning,
     /// GitHub has not finished computing mergeability yet.
     MergeabilityUnknown,
+    /// One or more review threads on the pull request are still unresolved.
+    ReviewThreadsUnresolved,
     /// Another `pr.auto_merge` request holds the per-repository serialisation lock.
     Busy,
 }
