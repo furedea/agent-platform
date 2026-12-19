@@ -69,9 +69,12 @@ pub(super) async fn edit(ops: &Operations, params: &IssueEditParams) -> Outcome<
     refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))?;
     refuse_secrets_in_labels(changes.add_labels.as_ref().map(Labels::as_slice))?;
     // An edit can make several writes. Require confirmation before the first one.
-    if adding_agent_run {
+    let issue = if adding_agent_run {
         confirm_dispatch(ops, params).await?;
-    }
+        verify_unchanged_issue(ops, params, &issue).await?
+    } else {
+        issue
+    };
     let edits = issue_edits(changes);
     let current = if has_members(&edits) {
         ops.github.patch(&path, &edits).await?
@@ -212,6 +215,38 @@ fn after_creation(created: &Value, refusal: &Refusal) -> Refusal {
     refusal.with_message(format!(
         "Issue #{number} was created, but linking it failed"
     ))
+}
+
+async fn verify_unchanged_issue(
+    ops: &Operations,
+    params: &IssueEditParams,
+    before: &Value,
+) -> Outcome<Value> {
+    let number = params.number.get();
+    let path = repo_path(&params.repository, &format!("/issues/{number}"));
+    let after = ops.github.get(&path).await?;
+    refuse_pull_request(&after, number)?;
+    if issue_snapshot(before) == issue_snapshot(&after) {
+        return Ok(after);
+    }
+    let refusal = Refusal::gateway(
+        ErrorCode::ApprovalMismatch,
+        "the Issue changed while waiting for owner confirmation",
+    );
+    ops.audit.record_dispatch(
+        &params.repository,
+        DispatchDecision::Denied(number.into(), refusal.cause()),
+    );
+    Err(refusal)
+}
+
+fn issue_snapshot(issue: &Value) -> [Option<&Value>; 4] {
+    [
+        issue.get("title"),
+        issue.get("body"),
+        issue.get("updated_at"),
+        issue.get("state"),
+    ]
 }
 
 async fn confirm_dispatch(ops: &Operations, params: &IssueEditParams) -> Outcome<()> {
