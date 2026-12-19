@@ -2,8 +2,8 @@
 
 Asks the owner at a macOS device to confirm an action with the system authentication prompt,
 `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` of LocalAuthentication: Touch ID where the
-Mac has it, the account password otherwise. The GitHub Gateway uses it before it carries out a
-step-up approval ([furedea/agent-platform#13](https://github.com/furedea/agent-platform/issues/13)).
+Mac has it, the account password otherwise. The GitHub Gateway's device implementation of
+`OwnerVerifier` uses it for workflow pushes and for Issue edits adding `agent:run`.
 
 `confirm(reason, timeout)` blocks until the owner confirms, the prompt fails, or the timeout
 withdraws it. Outside macOS it reports that it cannot ask.

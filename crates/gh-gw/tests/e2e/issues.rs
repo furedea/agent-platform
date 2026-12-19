@@ -210,3 +210,80 @@ async fn an_issue_body_may_have_more_than_forty_visible_lines() {
 
     assert!(run.is_success(), "{run:?}");
 }
+
+#[tokio::test]
+async fn without_owner_verification_the_issue_survives_a_refused_dispatch() {
+    let harness = Harness::start().await;
+    let url = format!("https://github.com/{REPO}/issues/4");
+    let create = Route::post(&format!("/repos/{REPO}/issues"));
+    harness.github.on(
+        create.clone(),
+        Answer::status(201, &json!({"number":4,"html_url":url})),
+    );
+    stub_issue(&harness, 4, 4004);
+    let args = [
+        "issue",
+        "create",
+        "--repo",
+        REPO,
+        "--title",
+        "work",
+        "--body",
+        "詳細です",
+        "--json",
+    ];
+    let dir = harness.dir.path();
+    let mut forbidden = args.to_vec();
+    forbidden.extend(["--label", " Agent:Run "]);
+    let refused = harness.gh_gw(dir, &forbidden).await;
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert!(
+        refused.stdout.contains("agent_run_on_create"),
+        "{refused:?}"
+    );
+    let opened = harness.gh_gw(dir, &args).await;
+    assert!(opened.is_success(), "{opened:?}");
+    let reply: serde_json::Value = serde_json::from_str(&opened.stdout).unwrap();
+    assert_eq!(reply["result"], json!({"number":4,"url":url}));
+    let mixed = [
+        "issue",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "4",
+        "--add-label",
+        "agent:run",
+        "--title",
+        "changed",
+    ];
+    let mixed_refused = harness.gh_gw(dir, &mixed).await;
+    assert_eq!(mixed_refused.code, 1, "{mixed_refused:?}");
+    assert!(
+        mixed_refused.stderr.contains("invalid_request"),
+        "{mixed_refused:?}"
+    );
+    let label_only = [
+        "issue",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "4",
+        "--add-label",
+        "agent:run",
+    ];
+    let denied = harness.gh_gw(dir, &label_only).await;
+    assert_eq!(denied.code, 1, "{denied:?}");
+    assert!(denied.stderr.contains("owner_not_verified"), "{denied:?}");
+    assert_eq!(harness.github.calls_to(&create).len(), 1);
+    assert_eq!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .filter(|call| call.method != "GET")
+            .count(),
+        1
+    );
+}

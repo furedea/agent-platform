@@ -1,8 +1,8 @@
 //! `issue.create` and `issue.edit`.
 
 use github_gateway_protocol::{
-    Body, ErrorCause, IssueChangesFields, IssueCreateParams, IssueEditParams, IssueNumber,
-    IssueRef, Label, Labels, Repository, Title,
+    Body, ErrorCause, ErrorCode, IssueChangesFields, IssueCreateParams, IssueEditParams,
+    IssueNumber, IssueRef, Label, Labels, Repository, Title,
 };
 use serde_json::{Value, json};
 
@@ -10,10 +10,23 @@ use super::{
     Operations, from_github, has_members, number_at, refuse_secret, refuse_secret_in, text_at,
     without_nulls,
 };
+use crate::audit::DispatchDecision;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, repo_path};
+use crate::owner_verification::VerificationFailure;
 
 pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outcome<IssueRef> {
+    if includes_agent_run(params.labels.as_ref()) {
+        let refusal = Refusal::gateway(
+            ErrorCode::AgentRunOnCreate,
+            "create the Issue without agent:run, then request it separately with issue.edit",
+        );
+        ops.audit.record_dispatch(
+            &params.repository,
+            DispatchDecision::RefusedOnCreate(refusal.cause()),
+        );
+        return Err(refusal);
+    }
     refuse_secret("title", params.title.as_str())?;
     refuse_secret("body", params.body.as_str())?;
     refuse_secrets_in_labels(params.labels.as_ref().map(Labels::as_slice))?;
@@ -36,13 +49,32 @@ pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outc
 
 pub(super) async fn edit(ops: &Operations, params: &IssueEditParams) -> Outcome<IssueRef> {
     let number = params.number.get();
+    let changes = params.changes.fields();
+    let adding_agent_run = includes_agent_run(changes.add_labels.as_ref());
+    if adding_agent_run && modifies_issue_content(changes) {
+        let refusal = Refusal::gateway(
+            ErrorCode::InvalidRequest,
+            "apply title, body, or sub-issue edits separately before requesting agent:run",
+        );
+        ops.audit.record_dispatch(
+            &params.repository,
+            DispatchDecision::Denied(number.into(), refusal.cause()),
+        );
+        return Err(refusal);
+    }
     let path = repo_path(&params.repository, &format!("/issues/{number}"));
     let issue = ops.github.get(&path).await?;
     refuse_pull_request(&issue, number)?;
-    let changes = params.changes.fields();
     refuse_secret_in("title", changes.title.as_ref().map(Title::as_str))?;
     refuse_secret_in("body", changes.body.as_ref().map(Body::as_str))?;
     refuse_secrets_in_labels(changes.add_labels.as_ref().map(Labels::as_slice))?;
+    // An edit can make several writes. Require confirmation before the first one.
+    let issue = if adding_agent_run {
+        confirm_dispatch(ops, params).await?;
+        verify_unchanged_issue(ops, params, &issue).await?
+    } else {
+        issue
+    };
     let edits = issue_edits(changes);
     let current = if has_members(&edits) {
         ops.github.patch(&path, &edits).await?
@@ -185,6 +217,73 @@ fn after_creation(created: &Value, refusal: &Refusal) -> Refusal {
     ))
 }
 
+async fn verify_unchanged_issue(
+    ops: &Operations,
+    params: &IssueEditParams,
+    before: &Value,
+) -> Outcome<Value> {
+    let number = params.number.get();
+    let path = repo_path(&params.repository, &format!("/issues/{number}"));
+    let after = ops.github.get(&path).await?;
+    refuse_pull_request(&after, number)?;
+    if issue_snapshot(before) == issue_snapshot(&after) {
+        return Ok(after);
+    }
+    let refusal = Refusal::gateway(
+        ErrorCode::ApprovalMismatch,
+        "the Issue changed while waiting for owner confirmation",
+    );
+    ops.audit.record_dispatch(
+        &params.repository,
+        DispatchDecision::Denied(number.into(), refusal.cause()),
+    );
+    Err(refusal)
+}
+
+fn issue_snapshot(issue: &Value) -> [Option<&Value>; 4] {
+    [
+        issue.get("title"),
+        issue.get("body"),
+        issue.get("updated_at"),
+        issue.get("state"),
+    ]
+}
+
+async fn confirm_dispatch(ops: &Operations, params: &IssueEditParams) -> Outcome<()> {
+    let number = params.number.get();
+    let reason = format!(
+        "approve adding agent:run to {}#{number}",
+        params.repository.as_str()
+    );
+    let result = ops.owner.verify(reason).await;
+    let (decision, outcome) = match result {
+        Ok(()) => (DispatchDecision::Approved(number.into()), Ok(())),
+        Err(VerificationFailure::Busy(refusal)) => (
+            DispatchDecision::Busy(number.into(), refusal.cause()),
+            Err(refusal),
+        ),
+        Err(VerificationFailure::Denied(refusal)) => (
+            DispatchDecision::Denied(number.into(), refusal.cause()),
+            Err(refusal),
+        ),
+    };
+    ops.audit.record_dispatch(&params.repository, decision);
+    outcome
+}
+
+fn modifies_issue_content(changes: &IssueChangesFields) -> bool {
+    changes.title.is_some() || changes.body.is_some() || changes.add_sub_issues.is_some()
+}
+
+fn includes_agent_run(labels: Option<&Labels>) -> bool {
+    labels.is_some_and(|labels| {
+        labels
+            .as_slice()
+            .iter()
+            .any(|label| label.as_str().trim().eq_ignore_ascii_case("agent:run"))
+    })
+}
+
 /// Refuses labels that hold a credential, which would become public as label names.
 fn refuse_secrets_in_labels(labels: Option<&[Label]>) -> Outcome<()> {
     labels
@@ -203,4 +302,30 @@ fn issue_ref(issue: &Value) -> Outcome<IssueRef> {
         "number": number_at(issue, "/number")?,
         "url": text_at(issue, "/html_url")?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn agent_run_is_protected_in_any_position_with_any_case_and_padding(
+            label in "[ \\t\\n　]{0,5}(?i:agent:run)[ \\t\\n　]{0,5}",
+            position in 0..=3usize,
+        ) {
+            let mut names = vec!["bug", "work", "agent:runner"];
+            names.insert(position, &label);
+            let labels: Labels = serde_json::from_value(json!(names)).unwrap();
+            prop_assert!(includes_agent_run(Some(&labels)));
+        }
+
+        #[test]
+        fn a_longer_label_does_not_require_confirmation(suffix in "[a-z0-9:-]{1,30}") {
+            let labels: Labels = serde_json::from_value(json!([format!("agent:run{suffix}")])).unwrap();
+            prop_assert!(!includes_agent_run(Some(&labels)));
+        }
+    }
 }

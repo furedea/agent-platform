@@ -3,13 +3,12 @@
 The protocol between agents (through `gh-gw`) and the GitHub Gateway: `Request` is what an agent
 may send, `Response` a successful result, and `ErrorResponse` a refusal. These Rust types are the
 protocol's source of truth ([ADR-0002](../../docs/adr/0002_repository_layout_and_protocol_types.md)). The
-operation list is the one decided in
-[furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291) (§2 and the
-2026-12-01 decision comment).
+operation list follows
+[furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291) and
+[the inline verification plan](https://github.com/furedea/agent-config/issues/460#issuecomment-7870984322).
 
-The Gateway parses a raw request into `Request` once, at its boundary. Parsing applies every check
-that needs only the request itself, so code past the boundary holds constrained values (`Repository`,
-`BranchName`, `ObjectId`, bounded `Title` and `Body`, …) and never re-validates them. A `Response`
+The Gateway parses a raw request into `Request` once, at its boundary. Parsing enforces structural constraints
+such as repository and branch syntax, object IDs and text lengths. A `Response`
 is built by the Gateway from GitHub's data, so values GitHub reports (URLs, timestamps, logins,
 branch names of runs) stay strings there.
 
@@ -27,7 +26,6 @@ branch names of runs) stay strings there.
 | `run.list`, `run.view`, `run.logs`             | Read workflow runs and failed-job logs                         |
 | `run.rerun_failed`                             | Re-run the failed jobs of a run                                |
 | `repo.fetch`                                   | Fetch branches of a repository as a git bundle                 |
-| `approval.status`                              | Read how the owner's step-up approval of a held push stands    |
 | `pr.auto_merge`                                | Evaluate a pull request for auto-merge (read-only until PR 3)  |
 
 Nothing else is representable: `Request` is an enum with one variant per op, tagged by `op` with
@@ -37,30 +35,15 @@ branches, tags, comments, or Issues, releases, workflow dispatch or cancellation
 settings, gists, deciding a step-up approval, and arbitrary REST or GraphQL relay have no op and no
 field. An optional field is either absent or holds a value; `null` is rejected.
 
-`git.push` answers with an outcome: `pushed`, with the branch's old and new commit, or
-`approval_required`, when the Gateway holds a push whose new commits change workflow files for the
-owner ([#13](https://github.com/furedea/agent-platform/issues/13)).
-
-## The owner's operations
-
-`AdminRequest` and `AdminResponse` are a second closed list, for the owner's admin socket only:
-
-| Op                 | Purpose                                                                   |
-| ------------------ | ------------------------------------------------------------------------- |
-| `approval.list`    | List the approvals the Gateway keeps                                      |
-| `approval.show`    | Show one approval: its record, `record_digest`, state, and workflow diff  |
-| `approval.approve` | Approve the record with the given `record_digest`, and carry out its push |
-| `approval.deny`    | Refuse an approval                                                        |
-
-None of them is a `Request`, and no `Request` op is an `AdminRequest`. `ApprovalRecord` is what an
-approval binds; every value in it is a string, so the Gateway binds the owner's decision to
-`SHA256(RFC8785_JCS(record))` without number formatting.
+A successful `git.push` returns `outcome: "pushed"`, the branch, its new commit and the previous
+commit when present. Workflow changes require inline verification. The Gateway returns
+`step_up_unavailable` without a configured issuer, `owner_not_verified` without confirmation,
+or `approval_mismatch` if the changes differ after rechecking.
 
 ## Which checks live where
 
-Parsing carries every check that needs only the request itself. The Gateway performs the checks
-that need its configuration or GitHub state, after the request has parsed, and reports them with
-the `ErrorCode`s other than `invalid_request`.
+Parsing checks the request shape. The Gateway then enforces policy and checks GitHub state.
+Only parsing failures use `invalid_request`.
 
 | Check                                                                                                      | When parsing | Gateway, against its state |
 | ---------------------------------------------------------------------------------------------------------- | :----------: | :------------------------: |
@@ -88,8 +71,12 @@ the `ErrorCode`s other than `invalid_request`.
 `issue.edit` may target any Issue, and `issue.comment` and `pr.comment` any Issue or pull request,
 in a trusted repository, because lanes update and answer Issues and pull requests the owner opened.
 
-GitHub itself still enforces rulesets, App permissions, and workflow-file protection; the Gateway
-does not repeat those (#291 §1).
+The Gateway refuses `agent:run` in `issue.create.labels` with `agent_run_on_create`. The caller
+must create the Issue first, then add the label in `issue.edit`. A match in `changes.add_labels`
+requires owner confirmation before any write. A refusal returns `owner_not_verified`. Matching
+ignores surrounding whitespace and ASCII case. Other edits, including removals, need no prompt.
+
+GitHub also enforces rulesets, App permissions and workflow-file protection.
 
 ## Examples
 

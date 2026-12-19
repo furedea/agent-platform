@@ -265,3 +265,205 @@ async fn a_label_that_holds_a_credential_is_refused_before_any_call() {
     assert_eq!(on_edit.code(), "secret_detected", "{}", on_edit.json);
     assert!(harness.github.calls_to(&issues()).is_empty());
 }
+
+fn create_with_label(label: &str) -> Value {
+    create_request(&json!({"labels": ["bug", label, "help wanted"], "parent": 3}))
+}
+
+#[tokio::test]
+async fn create_refuses_agent_run_before_creating_an_issue_or_prompting() {
+    let harness = Harness::start().await;
+    let requests = ["agent:run", " Agent:Run ", "\u{3000}AGENT:RUN\t"].map(create_with_label);
+    let replies = crate::support::harness::send_all(&harness, &requests).await;
+    crate::support::harness::assert_all_refused(&replies, "agent_run_on_create");
+    assert!(
+        replies
+            .iter()
+            .all(|reply| reply.message().contains("issue.edit"))
+    );
+    assert!(harness.github.calls().is_empty());
+    assert!(harness.owner.prompts().is_empty());
+    let events = harness
+        .audit()
+        .into_iter()
+        .filter(|r| r["op"] == "issue.agent_run.refused")
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 3);
+    assert!(
+        events
+            .iter()
+            .all(|r| r["repository"] == REPO && r["outcome"] == "agent_run_on_create")
+    );
+}
+
+#[tokio::test]
+async fn adding_agent_run_refuses_combined_content_edits_before_prompting() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let requests = [
+        edit_request(&json!({"title": "new", "add_labels": ["agent:run"]})),
+        edit_request(&json!({"body": "private details", "add_labels": [" Agent:RUN "]})),
+        edit_request(&json!({"add_sub_issues": [9], "add_labels": ["agent:run"]})),
+    ];
+    let replies = crate::support::harness::send_all(&harness, &requests).await;
+    crate::support::harness::assert_all_refused(&replies, "invalid_request");
+    assert!(replies.iter().all(|r| r.message().contains("separately")));
+    assert!(harness.github.calls().is_empty());
+    assert!(harness.owner.prompts().is_empty());
+    let audit = harness.audit();
+    let denied = audit
+        .iter()
+        .filter(|r| is_invalid_dispatch_denial(r, 4))
+        .count();
+    assert_eq!(denied, 3);
+    assert!(
+        !serde_json::to_string(&audit)
+            .unwrap()
+            .contains("private details")
+    );
+}
+
+fn is_invalid_dispatch_denial(record: &Value, number: u64) -> bool {
+    record["op"] == "issue.agent_run.denied"
+        && record["repository"] == REPO
+        && record["target"]["number"] == number
+        && record["outcome"] == "invalid_request"
+}
+
+#[tokio::test]
+async fn refusing_agent_run_prevents_every_label_write_in_a_label_edit() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    harness.owner.refuse();
+    let changes = json!({
+        "add_labels": ["bug", " Agent:RUN "],
+        "remove_labels": ["old"]
+    });
+    let reply = harness.send(&edit_request(&changes)).await;
+    assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
+    assert!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| call.method == "GET")
+    );
+    assert_eq!(harness.owner.prompts().len(), 1);
+    let audit = harness.audit();
+    assert!(audit.iter().any(|r| r["op"] == "issue.agent_run.denied"
+        && r["repository"] == REPO
+        && r["target"]["number"] == 4
+        && r["outcome"] == "owner_not_verified"));
+}
+
+#[tokio::test]
+async fn adding_agent_run_asks_once_for_the_named_issue_before_dispatch() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let route = Route::post(&format!("{}/labels", issue(4)));
+    harness.github.on(route.clone(), Answer::ok(&json!([])));
+    let changes = json!({"add_labels":["agent:run", "bug"]});
+    let reply = harness.send(&edit_request(&changes)).await;
+    assert!(reply.is_ok(), "{}", reply.json);
+    let prompts = harness.owner.prompts();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("agent:run"));
+    assert!(prompts[0].contains(&format!("{REPO}#4")));
+    let calls = harness.github.calls_to(&route);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].body["labels"], changes["add_labels"]);
+    assert!(
+        harness
+            .audit()
+            .iter()
+            .any(|r| r["op"] == "issue.agent_run.approved"
+                && r["repository"] == REPO
+                && r["target"]["number"] == 4
+                && r["outcome"] == "ok")
+    );
+}
+
+#[tokio::test]
+async fn removing_agent_run_and_editing_other_fields_do_not_ask_the_owner() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    harness.owner.refuse();
+    harness.github.on(
+        Route::post(&format!("{}/labels", issue(4))),
+        Answer::ok(&json!([])),
+    );
+    harness.github.on(
+        Route::delete(&format!("{}/labels/agent%3Arun", issue(4))),
+        Answer::ok(&json!({})),
+    );
+    let changes = json!({"title":"agent:run", "body":"agent:run", "add_labels":["agent:runner"], "remove_labels":["agent:run"]});
+    let reply = harness.send(&edit_request(&changes)).await;
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert!(harness.owner.prompts().is_empty());
+}
+
+#[tokio::test]
+async fn a_timed_out_dispatch_is_denied_and_audited_before_any_write() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    harness.owner.time_out();
+    let changes = json!({"add_labels": ["AGENT:RUN"]});
+    let reply = harness.send(&edit_request(&changes)).await;
+
+    assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
+    assert!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| call.method == "GET")
+    );
+    assert!(
+        harness
+            .audit()
+            .iter()
+            .any(|r| r["op"] == "issue.agent_run.denied")
+    );
+}
+
+#[tokio::test]
+async fn an_issue_edited_while_confirmation_is_open_is_not_dispatched() {
+    let harness = Harness::start().await;
+    let url = format!("https://github.com/{REPO}/issues/4");
+    let before = json!({
+        "number": 4, "id": 4004, "html_url": url,
+        "title": "safe", "body": "reviewed", "state": "open", "updated_at": "2026-12-20T00:00:00Z"
+    });
+    let after = json!({
+        "number": 4, "id": 4004, "html_url": url,
+        "title": "safe", "body": "rewritten", "state": "open", "updated_at": "2026-12-20T00:00:05Z"
+    });
+    harness
+        .github
+        .on(Route::get(&issue(4)), Answer::ok(&before));
+    let labels_route = Route::post(&format!("{}/labels", issue(4)));
+    harness
+        .github
+        .on(labels_route.clone(), Answer::ok(&json!([])));
+    let (shown, resume) = harness.owner.pause_next_prompt();
+
+    let request = edit_request(&json!({"add_labels": ["agent:run"]}));
+    let pending = harness.send(&request);
+    tokio::pin!(pending);
+    tokio::select! {
+        reply = &mut pending => panic!("no prompt: {}", reply.json),
+        result = shown => result.unwrap(),
+    }
+    harness.github.on(Route::get(&issue(4)), Answer::ok(&after));
+    resume.send(()).unwrap();
+
+    let reply = pending.await;
+    assert_eq!(reply.code(), "approval_mismatch", "{}", reply.json);
+    assert!(harness.github.calls_to(&labels_route).is_empty());
+    assert!(
+        harness
+            .audit()
+            .iter()
+            .any(|r| r["op"] == "issue.agent_run.denied" && r["outcome"] == "approval_mismatch")
+    );
+}

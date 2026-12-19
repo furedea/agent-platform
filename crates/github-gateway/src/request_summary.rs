@@ -36,8 +36,6 @@ pub(crate) enum Target {
     ThreadId(String),
     /// A workflow run's database ID.
     RunId(u64),
-    /// A step-up approval.
-    ApprovalId(String),
 }
 
 impl RequestSummary {
@@ -89,11 +87,6 @@ fn summarize(request: &Request) -> RequestSummary {
         Request::RunLogs(p) => on("run.logs", &p.repository, run(p.run_id)),
         Request::RunRerunFailed(p) => on("run.rerun_failed", &p.repository, run(p.run_id)),
         Request::RepoFetch(p) => summary("repo.fetch", &p.repository, fetched_branches(p)),
-        Request::ApprovalStatus(p) => on(
-            "approval.status",
-            &p.repository,
-            Target::ApprovalId(p.approval_id.as_str().to_owned()),
-        ),
         Request::PrAutoMerge(p) => on("pr.auto_merge", &p.repository, number(p.number)),
     }
 }

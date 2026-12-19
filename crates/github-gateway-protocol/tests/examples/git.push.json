@@ -397,31 +397,6 @@
             "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
           }
         }
-      },
-      {
-        "description": "a push held for the owner's approval because it changes workflow files",
-        "instance": {
-          "op": "git.push",
-          "result": {
-            "outcome": "approval_required",
-            "approval_id": "0123456789abcdef0123456789abcdef",
-            "branch": "ci/pin-actions",
-            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "expires_at": "2026-12-10T09:15:00Z",
-            "workflow_changes": [
-              {
-                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "path": ".github/workflows/ci.yml",
-                "change": "modified"
-              },
-              {
-                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "path": ".github/workflows/old.yml",
-                "change": "deleted"
-              }
-            ]
-          }
-        }
       }
     ],
     "invalid": [
@@ -465,33 +440,8 @@
         }
       },
       {
-        "description": "an approval without its ID",
-        "rejected_at": "/result",
-        "instance": {
-          "op": "git.push",
-          "result": {
-            "outcome": "approval_required",
-            "branch": "ci/pin-actions",
-            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "expires_at": "2026-12-10T09:15:00Z",
-            "workflow_changes": [
-              {
-                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "path": ".github/workflows/ci.yml",
-                "change": "modified"
-              },
-              {
-                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "path": ".github/workflows/old.yml",
-                "change": "deleted"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "description": "a workflow change of a kind outside the protocol",
-        "rejected_at": "/result",
+        "description": "a retired held-push result",
+        "rejected_at": "/result/outcome",
         "instance": {
           "op": "git.push",
           "result": {
@@ -504,7 +454,7 @@
               {
                 "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "path": ".github/workflows/ci.yml",
-                "change": "renamed"
+                "change": "modified"
               },
               {
                 "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

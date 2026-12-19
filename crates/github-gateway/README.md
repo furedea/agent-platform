@@ -16,14 +16,12 @@ audit log do not depend on the socket or on launchd, so the core moves to the ma
 
 ```sh
 github-gateway --config /path/to/gateway.json
-github-gateway admin --config /path/to/gateway.json (list | show <id> | approve <id> | deny <id>)
 github-gateway check-owner-auth
 ```
 
 ```json
 {
   "socket_path": "/var/run/agent-gh-gateway/sock",
-  "admin_socket_path": "/var/lib/agent-gh-gateway/admin.sock",
   "gateway": {
     "token_path": "/var/lib/agent-gh-gateway/token",
     "state_dir": "/var/lib/agent-gh-gateway/state",
@@ -35,7 +33,6 @@ github-gateway check-owner-auth
     "git_remote_template": "https://github.com/{repository}.git",
     "max_payload_bytes": 33554432,
     "step_up": {
-      "mode": "inline",
       "mint_command": [
         "/path/to/mint",
         "--format",
@@ -54,9 +51,10 @@ github-gateway check-owner-auth
 }
 ```
 
-`admin_socket_path` and `step_up` are optional; with `step_up.mode` omitted or `"admin"`,
-`step_up` needs `admin_socket_path`, and the two sockets must differ. With `"mode": "inline"` no
-admin socket is needed. See [Step-up approval](#step-up-approval).
+When upgrading, remove `admin_socket_path` and `gateway.step_up.mode` before starting the new
+Gateway. Both are now unknown fields. Upgrade `gh-gw` with the Gateway. Old queued pushes are
+never executed or resumed. Resubmit any desired change as a fresh push. The Gateway leaves legacy
+approval files untouched.
 
 `git_remote_template` takes `{repository}` (`owner/name`), `{owner}`, and `{name}`, and
 `github_api_url` is the REST and GraphQL base, so the Gateway runs against a fake GitHub and local
@@ -143,69 +141,58 @@ retrying. When the pull request is `behind`, the Gateway always calls
 
 ## Step-up approval
 
-A push whose new commits change a workflow file waits for the owner instead of going to GitHub
-([#13](https://github.com/furedea/agent-platform/issues/13)). Without `step_up` in the
-configuration, such a push goes out with the write token like any other, and GitHub refuses it
-unless that token has `workflows` write.
+The Gateway asks the owner during the original request through `OwnerVerifier`. The default
+device prompt times out after two minutes. Cancellation, timeout, or no available verifier
+returns `owner_not_verified`. This check runs in the Gateway for all callers.
+
+### Workflow pushes
 
 - **Detection.** Every commit the remote lacks is compared with each of its parents
     (`git diff-tree --stdin -r -m --root --no-renames`), so a merge, a commit a later one reverts, a
-    rename (a deletion and an addition), and a change of mode or type all count. A change to
+    rename (a deletion and an addition), and a change of mode or type all count. For an existing
+    branch the Gateway also compares its old and new tips to catch changes caused by rewriting
+    history or moving to a commit GitHub already has. A change to
     `.github`, `.github/workflows`, or anything under `.github/workflows/` needs approval. Local
     actions under `.github/actions/` and scripts a workflow runs are not covered. A workflow path that
     is not UTF-8 or holds a control or bidirectional formatting character is refused with
     `bundle_invalid`, since the owner could not read it as it is.
-- **Record.** The push becomes an `ApprovalRecord` (schema `github-gateway/approval-record/v1`,
-    every value a string): repository, branch, lease, `new_oid`, the new commits, the SHA-256 of the
-    bundle, the workflow changes, the SHA-256 of their full-index patch, and when it was created and
-    expires (15 minutes later). The owner's decision is bound to
-    `record_digest = SHA256(RFC8785_JCS(record))`. `git.push` answers
-    `{"outcome": "approval_required", "approval_id": ...}`. A newer push of the same branch that also
-    needs approval supersedes the older one; pushing the same commits again returns the pending
-    approval instead, so a repeated push cannot replace what the owner is approving.
-- **State.** `state_dir/approvals/<id>/` holds the record, the bundle, the workflow diff, and
-    `events.jsonl`, an append-only log synced on every line: `pending`, then `consumed`, `dispatched`,
-    and `pushed`, `failed`, or `unknown`; or `denied`, `expired`, or `superseded`. Each state is
-    logged before the step it stands for, so a decision, the single use, an expiry, or a replacement
-    holds across a restart. At start, a `consumed` approval becomes `failed` (it never reached the
-    push) and a `dispatched` one `unknown`. A record whose digest is not the logged one, or a log
-    that breaks the state rules, makes the approval unusable. The bundle is deleted when the approval
-    ends.
-- **Sockets.** Agents may only read an approval with `approval.status`. Decisions are
-    `AdminRequest`s, which only the admin socket parses; it is created readable and writable by the
-    Gateway's user alone, and its directory must be out of the agents' sandboxes.
-- **Approval mode.** `step_up.mode` is `"admin"` by default, keeping the two-step flow for headless
-    VMs: `git.push` answers `approval_required` and the owner approves later with
-    `github-gateway admin approve <id>`. With `"mode": "inline"`, `git.push` holds the same record
-    and asks the owner directly through the device prompt (naming the repository, branch, new
-    commit, and changed workflow files); if they confirm, the Gateway consumes the approval and
-    carries out the same checked push in that request, returning `pushed`. If they cancel or
-    verification fails, nothing is pushed, the approval is denied, and the refusal is audited.
-    `gh-gw` allows five minutes for the Gateway's answer, beyond the device prompt's two-minute
-    limit.
-- **Approval.** `approval.approve` names the approval and the `record_digest` the owner was shown
-    (`github-gateway admin approve <id>` shows the record and the diff, then sends that digest). The
-    diff is shown only when its bytes still have the SHA-256 the record holds, with every control and
-    bidirectional formatting character but line feeds and tabs, and every byte that is not UTF-8,
-    written as an escape, so nothing in it can hide a line on the owner's terminal. The device prompt
-    names the commit and the first digits of the record digest. The
-    Gateway then asks the owner itself, with the device's authentication prompt (Touch ID, or the
-    password), logs `consumed`, and carries the push out from the stored bundle: every check of an
-    agent's push again, and the new commits and the workflow diff must be the ones the record binds.
-    Only then does it run `mint_command`, with `{repository}` (`owner/name`), `{owner}`, `{name}`,
-    and `{token_dir}` filled in, without a shell or environment, and read the token from
-    `{token_dir}/token`, which it deletes at once. It refuses a token that
-    `GET /installation/repositories` shows reaching more than the repository, logs `dispatched`,
-    pushes with the token, and revokes it with `DELETE /installation/token` whatever the push did.
-    A token directory a stopped Gateway left behind is removed when the Gateway starts.
-- **Audit.** Besides the record of each request (on either socket), the audit log has one line per
-    step: `push.approval_requested`, `approval.approved`, `approval.denied`, `approval.expired`,
-    `approval.superseded`, and `approval.executed`, each with the approval ID, repository, branch,
-    `new_oid`, and `record_digest`. No token, bundle, or diff is written to it.
+- **Verification.** Missing `gateway.step_up` returns `step_up_unavailable` for a workflow push.
+    Otherwise the owner sees the repository, branch, commit ID, commit count and workflow paths.
+    The Gateway keeps the request in memory and releases the mirror during the prompt. After
+    confirmation it reopens the mirror, checks the same bundle, lease and branch policy again,
+    and refuses with `approval_mismatch` if the new commits or workflow changes differ.
+- **Token.** The Gateway runs `mint_command` with an empty environment, substituting
+    `{repository}`, `{owner}`, `{name}` and a fresh private `{token_dir}`. The command must mint a
+    short-lived installation token scoped to that repository with `contents` and `workflows`
+    write. The Gateway reads `{token_dir}/token`, removes the directory, and verifies the scope
+    with `GET /installation/repositories`. It calls `DELETE /installation/token` immediately
+    after the push, including on failure, or on a failed scope check. A revocation failure is
+    reported on stderr. Startup removes any leftover token directories.
+- **Audit.** `push.approval_requested`, `approval.approved` or `approval.denied`, and
+    `approval.executed` for confirmed requests record the repository, branch, `new_oid` and
+    outcome. The final `git.push` request record includes the caller and payload digest.
+
+### Issue dispatch
+
+Create an Issue without `agent:run` to get its number and URL without a prompt. The Gateway
+refuses a create containing that label with `agent_run_on_create` before contacting GitHub.
+An `issue.edit` adding the label prompts for the specific repository and Issue number before
+any write, including title, body, other labels or sub-issues in the same request. The match
+ignores surrounding whitespace and ASCII case. Removing the label needs no verification.
+If verification fails the Issue stays intact and the owner can add the label directly on GitHub.
+This policy is independent of the workflow token issuer.
+
+The audit log records `issue.agent_run.refused` for creation attempts and
+`issue.agent_run.approved` or `issue.agent_run.denied` for edit decisions, separately from the
+request outcome. These events include the repository, Issue number when available, and outcome.
+
+### Device prompt
 
 The device prompt needs the owner's logged-in session, so the tests use a fake;
 [ADR-0003](../../docs/adr/0003_owner_verification_with_local_authentication.md) records how it is
 called. `github-gateway check-owner-auth` shows the prompt once, to check it in a session.
+
+## Operational limits
 
 Lists that GitHub serves a page at a time (files, reviews, check runs, jobs, review threads, and
 the comments of a thread) are read in full. A list longer than fifty pages is refused with

@@ -73,11 +73,13 @@ protocol 型，GitHub Gateway，`gh-gw` は実装済みで，偽の GitHub と�
 - 理由：schema を先に置く選択肢を実測すると，2 つ目の validator を動かさない限り，schema が禁じる要求を受理してしまった．規則そのものでもある 1 つの parser のほうが，レビューしやすい．
 - ADR: [0002](adr/0002_repository_layout_and_protocol_types.md)．#181 §6 からは外れており，#181 にその逸脱を記録している．
 
-**8. workflow ファイルを変える push は owner の承認を待ち，そのためだけに mint したトークンで push する．**
+**8. Gateway は workflow の push と Issue からの起動をその場で本人確認する．**
 
-- 決定：Gateway は，新規 commit が `.github/workflows/` に触れる push を，`SHA256(RFC8785_JCS(record))` で束縛した record として保留する．owner はエージェントから届かない socket で承認し，端末で本人確認する．Gateway はその後 push を検査し直し，その repo だけに `contents` と `workflows` の write を持つトークンを mint して push し，トークンを revoke する．エージェントは承認の状態を読むことしかできない．
-- 理由：エージェントのトークンに `workflows` write を与えると，プロンプトインジェクションされたエージェントが CI を変えて人目に触れずに動かせる．一方，そうした push をすべて拒否すると，owner が手で push するまでレーンが止まっていた．
-- 出典：[#13][13] とその計画コメント，端末の本人確認は [ADR-0003][adr3]，[Gateway の README](../crates/github-gateway/README.md#step-up-approval)．
+push で workflow ファイルを変更する場合，Gateway は push の処理中に `OwnerVerifier` で本人確認する．確認後に push を再検査し，対象リポジトリだけで `contents` と `workflows` に書き込める短命トークンを発行して，使用直後に失効させる．発行設定がない場合や本人確認に失敗した場合は push を拒否する．
+
+Gateway は Issue 作成時の `agent:run` を拒否する．作成後の編集でこのラベルを追加する場合は，最初の書き込みの前に対象の Issue を示して本人確認する．これによりワーカーの再帰的な起動を防ぎ，確認できなかった場合も，オーナーが GitHub 上で作成済みの Issue から起動できる．
+
+[#460 の計画](https://github.com/furedea/agent-config/issues/460#issuecomment-7870984322)，[ADR-0003][adr3] と [Gateway の README](../crates/github-gateway/README.md#step-up-approval) を参照．
 
 ## 検討した代替案
 

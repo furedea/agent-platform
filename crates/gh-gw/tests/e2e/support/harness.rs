@@ -149,8 +149,7 @@ fn listen(socket: &Path, gateway: &Arc<Gateway>) -> Mode {
     }
 }
 
-/// Step-up approval with a mint command that never succeeds, since these tests never get as far
-/// as the owner's approval.
+/// Verification must fail before minting when the owner cannot be prompted.
 fn enable_auto_merge(config: &mut Value, allow: Option<&[&str]>) {
     if let Some(allow) = allow {
         config["auto_merge"] = json!({ "allow": allow });

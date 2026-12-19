@@ -1,8 +1,6 @@
 #![doc = include_str!("../README.md")]
 
 mod account;
-mod admin;
-mod approval;
 mod auto_merge;
 mod error_response;
 mod git;
@@ -14,15 +12,6 @@ mod response;
 mod text;
 
 pub use account::{Repository, RepositoryError};
-pub use admin::{
-    AdminRequest, AdminResponse, ApprovalDecision, ApprovalDetail, ApprovalEntry, ApprovalExecuted,
-    ApprovalList, ApprovalSelector, NoParams,
-};
-pub use approval::{
-    ApprovalId, ApprovalIdError, ApprovalPending, ApprovalRecord, ApprovalRecordSchema,
-    ApprovalRef, ApprovalState, ApprovalStatusResult, GitPushOutcome, Sha256Digest,
-    Sha256DigestError, WorkflowChange, WorkflowChangeKind,
-};
 pub use auto_merge::{
     AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeKind, AutoMergeMerged,
     AutoMergeOutcome, AutoMergePending, AutoMergeReason, PendingState, PrAutoMergeParams,
@@ -45,8 +34,8 @@ pub use request::{
 };
 pub use response::{
     Check, CommentRef, FetchedBranch, FetchedBranches, FetchedBranchesError, FileStatus,
-    GitPushResult, IssueRef, Job, JobLog, PrFile, PrReadResult, PullRequestRef, RepoFetchResult,
-    Response, Review, ReviewComment, ReviewState, ReviewThreadResolveResult, Run, RunConclusion,
-    RunListResult, RunLogsResult, RunRerunFailedResult, RunStatus, RunViewResult,
+    GitPushOutcome, GitPushResult, IssueRef, Job, JobLog, PrFile, PrReadResult, PullRequestRef,
+    RepoFetchResult, Response, Review, ReviewComment, ReviewState, ReviewThreadResolveResult, Run,
+    RunConclusion, RunListResult, RunLogsResult, RunRerunFailedResult, RunStatus, RunViewResult,
 };
 pub use text::{Body, BoundedText, ErrorMessage, Label, NonEmptyText, TextLengthError, Title};

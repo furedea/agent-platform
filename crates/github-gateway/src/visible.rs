@@ -16,7 +16,7 @@ const BIDI_CONTROLS: [char; 12] = [
 /// control and bidirectional formatting characters become `\u{...}`, and bytes that are not UTF-8
 /// become `\x..`.
 #[must_use]
-pub fn visible_text(bytes: &[u8]) -> String {
+pub(crate) fn visible_text(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         chunk

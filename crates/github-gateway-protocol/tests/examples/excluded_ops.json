@@ -228,7 +228,7 @@
         }
       },
       {
-        "description": "the owner's op approval.approve, which the agent socket does not parse",
+        "description": "retired approval.approve",
         "rejected_at": "/op",
         "instance": {
           "op": "approval.approve",
@@ -239,7 +239,7 @@
         }
       },
       {
-        "description": "the owner's op approval.deny, which the agent socket does not parse",
+        "description": "retired approval.deny",
         "rejected_at": "/op",
         "instance": {
           "op": "approval.deny",
@@ -249,7 +249,7 @@
         }
       },
       {
-        "description": "the owner's op approval.list, which the agent socket does not parse",
+        "description": "retired approval.list",
         "rejected_at": "/op",
         "instance": {
           "op": "approval.list",
@@ -257,7 +257,7 @@
         }
       },
       {
-        "description": "the owner's op approval.show, which the agent socket does not parse",
+        "description": "retired approval.show",
         "rejected_at": "/op",
         "instance": {
           "op": "approval.show",
@@ -265,25 +265,15 @@
             "approval_id": "0123456789abcdef0123456789abcdef"
           }
         }
-      }
-    ]
-  },
-  "AdminRequest": {
-    "valid": [],
-    "invalid": [
+      },
       {
-        "description": "the agent op git.push, which the admin socket does not parse",
+        "description": "retired approval.status",
         "rejected_at": "/op",
         "instance": {
-          "op": "git.push",
+          "op": "approval.status",
           "params": {
             "repository": "furedea/agent-platform",
-            "branch": "ci/pin-actions",
-            "bundle": "IyB2MiBnaXQgYnVuZGxlCg==",
-            "new_oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "lease": {
-              "expect": "absent"
-            }
+            "approval_id": "0123456789abcdef0123456789abcdef"
           }
         }
       }

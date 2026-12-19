@@ -1,11 +1,14 @@
-//! Confirming that the owner, at the device, approves one push (furedea/agent-platform#13, D2).
-//!
-//! The Gateway asks before it uses an approval, whoever sent the admin request, so a process that
-//! reaches the admin socket still cannot approve without the owner. The prompt itself needs a
-//! user session, so it sits behind [`OwnerVerifier`] and tests use a fake.
+//! Inline owner confirmation for sensitive actions. The Gateway uses a verifier supplied at
+//! startup, so the operation is independent of the owner's device and session.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
+
+use github_gateway_protocol::ErrorCode;
+use tokio::sync::Semaphore;
+
+use crate::error::{Outcome, Refusal};
 
 /// How long the owner has to answer the device prompt before it is withdrawn.
 const PROMPT_TIMEOUT: Duration = Duration::from_mins(2);
@@ -57,3 +60,86 @@ impl OwnerVerifier for NoOwnerVerifier {
         ))
     }
 }
+
+/// Why an owner confirmation did not succeed.
+#[derive(Debug)]
+pub(crate) enum VerificationFailure {
+    /// Another confirmation prompt is already open.
+    Busy(Refusal),
+    /// The owner denied, timed out, or could not be asked.
+    Denied(Refusal),
+}
+
+#[cfg(test)]
+impl VerificationFailure {
+    pub(crate) fn into_refusal(self) -> Refusal {
+        match self {
+            Self::Busy(refusal) | Self::Denied(refusal) => refusal,
+        }
+    }
+}
+
+/// Serializes owner confirmation prompts so at most one prompt is in flight at a time.
+///
+/// Holding the single permit inside the blocking prompt task prevents concurrent or
+/// disconnect-and-retry requests from stacking system dialogs or exhausting connection permits.
+#[derive(Debug)]
+pub(crate) struct OwnerGate {
+    verifier: Arc<dyn OwnerVerifier>,
+    in_flight: Arc<Semaphore>,
+}
+
+impl OwnerGate {
+    pub(crate) fn new(verifier: Arc<dyn OwnerVerifier>) -> Self {
+        Self {
+            verifier,
+            in_flight: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    /// Asks the owner, on a thread that may block until they answer, or refuses immediately when
+    /// another prompt is already open.
+    pub(crate) async fn verify(&self, reason: String) -> Result<(), VerificationFailure> {
+        let permit = acquire_prompt_permit(&self.in_flight).map_err(VerificationFailure::Busy)?;
+        run_blocking_prompt(Arc::clone(&self.verifier), permit, reason)
+            .await
+            .map_err(VerificationFailure::Denied)
+    }
+}
+
+fn acquire_prompt_permit(in_flight: &Arc<Semaphore>) -> Outcome<tokio::sync::OwnedSemaphorePermit> {
+    Arc::clone(in_flight).try_acquire_owned().map_err(|_| {
+        Refusal::gateway(
+            ErrorCode::OwnerNotVerified,
+            "another owner confirmation is already in progress",
+        )
+    })
+}
+
+async fn run_blocking_prompt(
+    verifier: Arc<dyn OwnerVerifier>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    reason: String,
+) -> Outcome<()> {
+    let answer =
+        tokio::task::spawn_blocking(move || verify_with_permit(&*verifier, permit, &reason))
+            .await
+            .map_err(|_| prompt_stopped())?;
+    answer.map_err(|why| Refusal::gateway(ErrorCode::OwnerNotVerified, why.to_string()))
+}
+
+fn verify_with_permit(
+    verifier: &dyn OwnerVerifier,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    reason: &str,
+) -> Result<(), OwnerNotVerified> {
+    verifier.verify(reason)
+}
+
+fn prompt_stopped() -> Refusal {
+    Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
+}
+
+#[cfg(test)]
+#[path = "owner_verification_tests.rs"]
+mod tests;

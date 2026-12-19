@@ -5,15 +5,15 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
-use github_gateway_protocol::{AdminRequest, AdminResponse, ErrorCode, Request, Response};
+use github_gateway_protocol::{ErrorCode, Request, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::audit::{AdminAuditEvent, AuditEvent, AuditLog, AuditOutcome};
+use crate::audit::{AuditEvent, AuditLog, AuditOutcome};
 use crate::caller::Caller;
 use crate::config::GatewayConfig;
 use crate::error::{Outcome, Refusal};
-use crate::operations::{Operations, StartupError, approval};
+use crate::operations::{Operations, StartupError};
 use crate::owner_verification::OwnerVerifier;
 use crate::request_summary::RequestSummary;
 
@@ -52,14 +52,9 @@ fn lock_instance(directory: &Path, name: &str) -> Result<File, StartupError> {
 
 /// A request that has been decided: what it was about, if it parsed, and what became of it.
 type Decided = (Option<RequestSummary>, Outcome<Response>);
-/// An admin request that has been decided: its operation and approval, if it parsed, and what
-/// became of it.
-type AdminDecided = (Option<(&'static str, String)>, Outcome<AdminResponse>);
 
 impl Gateway {
-    /// Starts a Gateway with the given configuration, preparing its state directory, push
-    /// ledger, approvals, and audit log. `verifier` asks the owner before an approval is used.
-    /// Approvals a previous run left under way are ended, and those whose time is up expire.
+    /// Starts a Gateway with its push ledger, audit log and inline owner verifier.
     ///
     /// # Errors
     ///
@@ -75,7 +70,6 @@ impl Gateway {
             lock_instance(&config.mirrors_dir, MIRRORS_LOCK_FILE)?,
         ];
         let operations = Operations::new(config, Arc::clone(&audit), verifier)?;
-        approval::recover(&operations).map_err(|error| approvals_unusable(&error))?;
         Ok(Self {
             _instance: instance,
             operations,
@@ -99,20 +93,6 @@ impl Gateway {
         response
     }
 
-    /// Handles one request from the owner's admin socket, as [`Gateway::handle`] does for an
-    /// agent's. Only an [`AdminRequest`] parses here, and only here.
-    pub async fn handle_admin(&self, raw_request: &[u8], caller: Caller) -> Vec<u8> {
-        let (subject, outcome) = self.decide_admin(raw_request, caller).await;
-        let (audited, response) = encode_within(outcome, self.max_payload_bytes);
-        self.audit.record_admin(&AdminAuditEvent {
-            caller,
-            raw_request,
-            subject,
-            outcome: audited,
-        });
-        response
-    }
-
     /// The largest request the Gateway accepts, in bytes.
     pub(crate) fn max_payload_bytes(&self) -> usize {
         self.max_payload_bytes
@@ -127,58 +107,10 @@ impl Gateway {
     }
 }
 
-impl Gateway {
-    async fn decide_admin(&self, raw_request: &[u8], caller: Caller) -> AdminDecided {
-        match parse::<AdminRequest>(raw_request, self.max_payload_bytes) {
-            Ok(request) => carry_out_admin(&self.operations, request, caller).await,
-            Err(refusal) => (None, Err(refusal)),
-        }
-    }
-}
-
-/// Carries out an admin request that parsed.
-async fn carry_out_admin(ops: &Operations, request: AdminRequest, caller: Caller) -> AdminDecided {
-    let subject = admin_subject(&request);
-    let outcome = match request {
-        AdminRequest::ApprovalList(_) => approval::list(ops).map(AdminResponse::ApprovalList),
-        AdminRequest::ApprovalShow(selector) => approval::show(ops, &selector.approval_id)
-            .map(|detail| AdminResponse::ApprovalShow(Box::new(detail))),
-        AdminRequest::ApprovalApprove(decision) => approval::approve(ops, &decision, caller)
-            .await
-            .map(AdminResponse::ApprovalApprove),
-        AdminRequest::ApprovalDeny(selector) => approval::deny(ops, &selector.approval_id, caller)
-            .map(|()| AdminResponse::ApprovalDeny(selector)),
-    };
-    (Some(subject), outcome)
-}
-
 fn audit_unusable(source: std::io::Error) -> StartupError {
     StartupError::State {
         what: "the audit log",
         source,
-    }
-}
-
-fn approvals_unusable(error: &crate::approval::StoreError) -> StartupError {
-    StartupError::State {
-        what: "the approvals",
-        source: std::io::Error::other(error.to_string()),
-    }
-}
-
-/// The operation of an admin request and the approval it names, for the audit log.
-fn admin_subject(request: &AdminRequest) -> (&'static str, String) {
-    match request {
-        AdminRequest::ApprovalList(_) => ("approval.list", String::new()),
-        AdminRequest::ApprovalShow(selector) => {
-            ("approval.show", selector.approval_id.as_str().to_owned())
-        }
-        AdminRequest::ApprovalApprove(decision) => {
-            ("approval.approve", decision.approval_id.as_str().to_owned())
-        }
-        AdminRequest::ApprovalDeny(selector) => {
-            ("approval.deny", selector.approval_id.as_str().to_owned())
-        }
     }
 }
 

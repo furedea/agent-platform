@@ -1,33 +1,27 @@
-//! What the owner's decision on a held push does (furedea/agent-platform#13, D2 to D4 and plan
-//! points 2 to 5): the push goes out once, with a token scoped to the repository that is revoked
-//! afterwards, only after the owner confirms on the device and every check passes again.
+//! A workflow push is checked again after confirmation. The scoped token is revoked on
+//! both success and failure.
 
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::support::approvals::{
-    approve, approve_with, digest_of, held, ops_in_audit, revocations, state_of,
-};
+use crate::support::approvals::{WORKFLOW, revocations};
 use crate::support::fake_github::{Answer, Route};
-use crate::support::harness::{Harness, REPO, STEP_UP_TOKEN, TOKEN};
-use crate::support::scenario::{BRANCH, BRANCH_IN_URL, absent, push_request};
+use crate::support::harness::{Harness, REPO, STEP_UP_TOKEN};
+use crate::support::scenario::{
+    BRANCH, BRANCH_IN_URL, absent, feature_commit, push_request, with_step_up_repository,
+};
 use github_gateway_test_support::git_fixture::Work;
 
 #[tokio::test]
-async fn an_approved_push_goes_out_with_a_repository_scoped_token_that_is_then_revoked() {
-    let (harness, _work, id, prepared) = held().await;
-
-    let reply = approve(&harness, &id).await;
-
+async fn an_approved_push_checks_the_scoped_token_and_leaves_no_token_on_disk() {
+    let (harness, work) = with_step_up_repository().await;
+    let prepared = feature_commit(&work, WORKFLOW, "on: push\n");
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
     assert!(reply.is_ok(), "{}", reply.json);
-    assert_eq!(reply.result()["push"]["new_oid"], prepared.new_oid);
-    assert_eq!(
-        harness.remotes.tip(REPO, BRANCH),
-        Some(prepared.new_oid.clone())
-    );
+    assert_no_token_on_disk(&harness);
     let runs = harness.mint_runs();
     assert_eq!(runs.len(), 1);
     assert!(
@@ -45,129 +39,23 @@ async fn an_approved_push_goes_out_with_a_repository_scoped_token_that_is_then_r
         revocations(&harness),
         vec![Some(format!("Bearer {STEP_UP_TOKEN}"))]
     );
-    assert_eq!(state_of(&harness, &id).await, "pushed");
 }
 
-#[tokio::test]
-async fn the_owner_is_shown_what_they_approve() {
-    let (harness, _work, id, prepared) = held().await;
-
-    approve(&harness, &id).await;
-
-    let prompts = harness.owner.prompts();
-    assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].contains(REPO), "{prompts:?}");
-    assert!(prompts[0].contains(BRANCH), "{prompts:?}");
-    assert!(prompts[0].contains(&prepared.new_oid[..12]), "{prompts:?}");
-}
-
-#[tokio::test]
-async fn without_the_owner_s_confirmation_on_the_device_nothing_is_pushed() {
-    let (harness, _work, id, _) = held().await;
-    harness.owner.refuse();
-
-    let reply = approve(&harness, &id).await;
-
-    assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
-    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
-    assert!(harness.mint_runs().is_empty());
-    assert_eq!(state_of(&harness, &id).await, "pending");
-}
-
-#[tokio::test]
-async fn an_approval_is_used_once_even_after_a_restart() {
-    let (mut harness, _work, id, _) = held().await;
-    let digest = digest_of(&harness, &id).await;
-    assert!(approve_with(&harness, &id, &digest).await.is_ok());
-
-    harness.restart();
-    let again = approve_with(&harness, &id, &digest).await;
-
-    assert_eq!(again.code(), "approval_not_pending", "{}", again.json);
-    assert_eq!(harness.mint_runs().len(), 1);
-}
-
-#[tokio::test]
-async fn a_digest_of_another_record_is_refused_before_the_owner_is_asked() {
-    let (harness, _work, id, _) = held().await;
-
-    let reply = approve_with(&harness, &id, &"0".repeat(64)).await;
-
-    assert_eq!(reply.code(), "approval_mismatch", "{}", reply.json);
-    assert!(harness.owner.prompts().is_empty());
-    assert_eq!(state_of(&harness, &id).await, "pending");
-}
-
-#[tokio::test]
-async fn a_newer_push_to_the_branch_supersedes_the_older_approval_for_good() {
-    let (mut harness, work, first, _) = held().await;
-    work.commit(".github/workflows/second.yml", "on: push\njobs: {}\n");
-    let second = work.prepare(&format!("main..{BRANCH}"), BRANCH);
-    harness
-        .send(&push_request(&second, BRANCH, &absent()))
-        .await;
-
-    harness.restart();
-    let reply = approve(&harness, &first).await;
-
-    assert_eq!(reply.code(), "approval_not_pending", "{}", reply.json);
-    assert_eq!(state_of(&harness, &first).await, "superseded");
-    assert!(ops_in_audit(&harness).contains(&"approval.superseded".to_owned()));
-}
-
-#[tokio::test]
-async fn a_denied_approval_cannot_be_approved() {
-    let (harness, _work, id, _) = held().await;
-
-    let denied = harness
-        .send_admin(&json!({ "op": "approval.deny", "params": { "approval_id": id } }))
-        .await;
-    let reply = approve(&harness, &id).await;
-
-    assert!(denied.is_ok(), "{}", denied.json);
-    assert_eq!(reply.code(), "approval_not_pending", "{}", reply.json);
-    assert_eq!(state_of(&harness, &id).await, "denied");
-    assert!(ops_in_audit(&harness).contains(&"approval.denied".to_owned()));
-}
-
-#[tokio::test]
-async fn an_agent_cannot_approve_through_its_own_socket() {
-    let (harness, _work, id, _) = held().await;
-    let digest = digest_of(&harness, &id).await;
-
-    let reply = harness
-        .send(&json!({
-            "op": "approval.approve",
-            "params": { "approval_id": id, "record_digest": digest },
-        }))
-        .await;
-
-    assert_eq!(reply.code(), "invalid_request", "{}", reply.json);
-    assert_eq!(state_of(&harness, &id).await, "pending");
-}
-
-#[tokio::test]
-async fn an_agent_cannot_read_an_approval_of_another_repository() {
-    let (harness, _work, id, _) = held().await;
-    harness.stub_repository("furedea/other", "main");
-
-    let reply = harness
-        .send(&json!({
-            "op": "approval.status",
-            "params": { "repository": "furedea/other", "approval_id": id },
-        }))
-        .await;
-
-    assert_eq!(reply.code(), "not_found", "{}", reply.json);
-}
-
-/// Approves a held push after `change` altered the world, and expects `code` with nothing
-/// pushed and no token minted.
+/// Change the remote while the owner is confirming, before a step-up token can be minted.
 async fn assert_rechecked(change: impl FnOnce(&Harness, &Work), code: &str) {
-    let (harness, work, id, _) = held().await;
+    let (harness, work) = with_step_up_repository().await;
+    let prepared = feature_commit(&work, WORKFLOW, "on: push\n");
+    let request = push_request(&prepared, BRANCH, &absent());
+    let (shown, resume) = harness.owner.pause_next_prompt();
+    let push = harness.send(&request);
+    tokio::pin!(push);
+    tokio::select! {
+        reply = &mut push => panic!("no prompt: {}", reply.json),
+        result = shown => result.unwrap(),
+    }
     change(&harness, &work);
-
-    let reply = approve(&harness, &id).await;
+    resume.send(()).unwrap();
+    let reply = push.await;
 
     assert_eq!(reply.code(), code, "{}", reply.json);
     assert_ne!(
@@ -175,7 +63,7 @@ async fn assert_rechecked(change: impl FnOnce(&Harness, &Work), code: &str) {
         Some(work.git(&["rev-parse", BRANCH]).as_str())
     );
     assert!(harness.mint_runs().is_empty());
-    assert_eq!(state_of(&harness, &id).await, "failed");
+    assert_no_token_on_disk(&harness);
 }
 
 /// Creates the agent's branch on the remote from another clone, so the lease no longer holds.
@@ -220,43 +108,27 @@ async fn new_commits_that_are_no_longer_the_approved_ones_are_refused() {
 }
 
 #[tokio::test]
-async fn a_stored_bundle_swapped_for_another_is_refused() {
-    let (harness, work, id, _) = held().await;
-    work.commit(".github/workflows/evil.yml", "on: push\n");
-    let other = work.prepare(&format!("main..{BRANCH}"), BRANCH);
-    let stored = harness
-        .dir
-        .path()
-        .join("state/approvals")
-        .join(&id)
-        .join("bundle");
-    std::fs::write(&stored, STANDARD.decode(&other.bundle).unwrap()).unwrap();
-
-    let reply = approve(&harness, &id).await;
-
-    assert_eq!(reply.code(), "approval_mismatch", "{}", reply.json);
-    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
-    assert!(harness.mint_runs().is_empty());
-}
-
-#[tokio::test]
 async fn the_token_is_revoked_even_when_the_push_fails() {
-    let (harness, _work, id, _) = held().await;
+    let (harness, work) = with_step_up_repository().await;
+    let prepared = feature_commit(&work, WORKFLOW, "on: push\n");
     harness
         .remotes
         .install_pre_receive(REPO, "#!/bin/sh\necho 'declined' >&2\nexit 1\n");
 
-    let reply = approve(&harness, &id).await;
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
 
     assert_eq!(reply.code(), "github_rejected", "{}", reply.json);
     assert_eq!(revocations(&harness).len(), 1);
     assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
-    assert_eq!(state_of(&harness, &id).await, "failed");
+    assert_no_token_on_disk(&harness);
 }
 
 #[tokio::test]
 async fn a_token_that_reaches_more_than_the_repository_is_revoked_and_never_used() {
-    let (harness, _work, id, _) = held().await;
+    let (harness, work) = with_step_up_repository().await;
+    let prepared = feature_commit(&work, WORKFLOW, "on: push\n");
     let wide = json!({ "total_count": 2, "repositories": [
         { "full_name": REPO }, { "full_name": "furedea/other" }
     ]});
@@ -264,58 +136,17 @@ async fn a_token_that_reaches_more_than_the_repository_is_revoked_and_never_used
         .github
         .on(Route::get("/installation/repositories"), Answer::ok(&wide));
 
-    let reply = approve(&harness, &id).await;
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
 
     assert_eq!(reply.code(), "internal", "{}", reply.json);
     assert_eq!(revocations(&harness).len(), 1);
     assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
-    assert_eq!(state_of(&harness, &id).await, "failed");
+    assert_no_token_on_disk(&harness);
 }
 
-#[tokio::test]
-async fn the_audit_log_follows_the_approval_and_holds_no_token_or_bundle() {
-    let (harness, _work, id, prepared) = held().await;
-    let digest = digest_of(&harness, &id).await;
-
-    approve_with(&harness, &id, &digest).await;
-
-    let log = std::fs::read_to_string(harness.audit_path()).unwrap();
-    let leaked: Vec<&str> = [TOKEN, STEP_UP_TOKEN, prepared.bundle.as_str()]
-        .into_iter()
-        .filter(|secret| log.contains(secret))
-        .collect();
-    assert!(leaked.is_empty(), "the audit log holds {leaked:?}");
-    let steps: Vec<Value> = harness
-        .audit()
-        .into_iter()
-        .filter(|record| record["approval_id"] == id.as_str())
-        .collect();
-    let ops: Vec<&str> = steps
-        .iter()
-        .filter_map(|step| step["op"].as_str())
-        .collect();
-    assert_eq!(
-        ops,
-        [
-            "push.approval_requested",
-            "approval.approved",
-            "approval.executed"
-        ]
-    );
-    assert!(
-        steps
-            .iter()
-            .all(|step| step["record_digest"] == digest.as_str())
-    );
-    assert_eq!(steps[2]["outcome"], "ok");
-}
-
-#[tokio::test]
-async fn no_token_is_left_in_the_state_directory() {
-    let (harness, _work, id, _) = held().await;
-
-    approve(&harness, &id).await;
-
+fn assert_no_token_on_disk(harness: &Harness) {
     let state = harness.dir.path().join("state");
     let found: Vec<PathBuf> = files_under(&state)
         .into_iter()
@@ -344,4 +175,33 @@ fn files_at(path: PathBuf) -> Vec<PathBuf> {
     } else {
         vec![path]
     }
+}
+
+#[tokio::test]
+async fn a_workflow_path_that_would_hide_what_the_owner_reads_is_refused() {
+    let (harness, work) = with_step_up_repository().await;
+    let prepared = crate::support::scenario::feature_commit(
+        &work,
+        ".github/workflows/x\u{1b}[2K.yml",
+        "on: push\n",
+    );
+
+    let reply = harness
+        .send(&push_request(&prepared, BRANCH, &absent()))
+        .await;
+
+    assert_eq!(reply.code(), "bundle_invalid", "{}", reply.json);
+    assert!(!reply.message().contains('\u{1b}'), "{}", reply.message());
+}
+
+#[tokio::test]
+async fn a_step_up_token_a_stopped_gateway_left_on_disk_is_removed_at_start() {
+    let (mut harness, _work) = with_step_up_repository().await;
+    let left = harness.dir.path().join("state/step_up/interrupted");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("token"), STEP_UP_TOKEN).unwrap();
+
+    harness.restart();
+
+    assert!(!left.exists());
 }

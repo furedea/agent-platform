@@ -1,18 +1,15 @@
 //! Inline step-up approval during `git.push`: the owner is asked directly in the push request,
 //! and an approval carries the push out once with a revoked token; a refusal pushes nothing.
 
-use serde_json::Value;
-
-use crate::support::approvals::{WORKFLOW, ops_in_audit, revocations, state_of};
+use crate::support::approvals::{WORKFLOW, ops_in_audit, revocations};
 use crate::support::harness::{REPO, STEP_UP_TOKEN};
 use crate::support::scenario::{
-    BRANCH, absent, feature_commit, push_request, with_inline_step_up_repository,
-    with_step_up_repository,
+    BRANCH, absent, feature_commit, push_request, with_step_up_repository,
 };
 
 #[tokio::test]
 async fn an_inline_approved_push_goes_out_once_with_a_revoked_token_and_audit_steps() {
-    let (harness, work) = with_inline_step_up_repository().await;
+    let (harness, work) = with_step_up_repository().await;
     let prepared = feature_commit(&work, WORKFLOW, "on: push\njobs: {}\n");
 
     let reply = harness
@@ -56,8 +53,8 @@ async fn an_inline_approved_push_goes_out_once_with_a_revoked_token_and_audit_st
         .find(|record| record["op"] == "approval.executed")
         .unwrap();
     assert_eq!(executed["outcome"], "ok");
-    let id = executed["approval_id"].as_str().unwrap();
-    assert_eq!(state_of(&harness, id).await, "pushed");
+    assert_eq!(executed["new_oid"], prepared.new_oid);
+    assert!(!harness.dir.path().join("state/approvals").exists());
     let request = audit
         .iter()
         .find(|record| record["op"] == "git.push")
@@ -73,7 +70,7 @@ async fn an_inline_approved_push_goes_out_once_with_a_revoked_token_and_audit_st
 
 #[tokio::test]
 async fn an_inline_owner_cancel_pushes_nothing_and_records_the_refusal() {
-    let (harness, work) = with_inline_step_up_repository().await;
+    let (harness, work) = with_step_up_repository().await;
     harness.owner.refuse();
     let prepared = feature_commit(&work, WORKFLOW, "on: push\njobs: {}\n");
 
@@ -95,23 +92,21 @@ async fn an_inline_owner_cancel_pushes_nothing_and_records_the_refusal() {
         .iter()
         .find(|record| record["op"] == "approval.denied")
         .unwrap();
-    let id = denied["approval_id"].as_str().unwrap();
-    assert_eq!(state_of(&harness, id).await, "denied");
+    assert_eq!(denied["outcome"], "owner_not_verified");
+    assert_eq!(denied["new_oid"], prepared.new_oid);
 }
 
 #[tokio::test]
-async fn admin_mode_keeps_the_two_step_hold_without_asking_inline() {
+async fn a_timed_out_workflow_push_never_mints_a_token_or_moves_the_branch() {
     let (harness, work) = with_step_up_repository().await;
-    let prepared = feature_commit(&work, WORKFLOW, "on: push\njobs: {}\n");
-
+    harness.owner.time_out();
+    let prepared = feature_commit(&work, WORKFLOW, "on: push\n");
     let reply = harness
         .send(&push_request(&prepared, BRANCH, &absent()))
         .await;
 
-    assert!(reply.is_ok(), "{}", reply.json);
-    assert_eq!(reply.result()["outcome"], "approval_required");
-    assert!(harness.owner.prompts().is_empty());
-    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+    assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
     assert!(harness.mint_runs().is_empty());
-    assert!(matches!(reply.result()["approval_id"], Value::String(_)));
+    assert_eq!(harness.remotes.tip(REPO, BRANCH), None);
+    assert!(harness.audit().iter().any(|r| r["op"] == "approval.denied"));
 }

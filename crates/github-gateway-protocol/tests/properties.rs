@@ -2,18 +2,15 @@
 //!
 //! The fixed instances in `protocol_examples.rs` pin named boundary cases. These properties
 //! generate inputs across each documented domain instead: validation accepts exactly the strings
-//! and numbers the type documentation allows, and a generated valid request, response, or
-//! approval record parses from JSON and serializes back to the same value. The expected lengths,
-//! ranges, codes, and states below are stated from those documented values, not from the parsing
-//! code under test.
+//! and numbers the type documentation allows, and generated requests and error responses
+//! round-trip through JSON.
 
 #![cfg(test)]
 
 use std::ops::RangeInclusive;
 
 use github_gateway_protocol::{
-    ApprovalId, ApprovalRecord, AutoMergeKind, ErrorResponse, HttpStatus, Label, ObjectId, Request,
-    Response, RunLimit, Sha256Digest, Title,
+    AutoMergeKind, ErrorResponse, HttpStatus, Label, ObjectId, Request, RunLimit, Title,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -21,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Every `code` an [`ErrorResponse`] may carry on the wire.
-const ERROR_CODES: [&str; 16] = [
+const ERROR_CODES: [&str; 17] = [
     "invalid_request",
     "payload_too_large",
     "repository_not_allowed",
@@ -32,34 +29,13 @@ const ERROR_CODES: [&str; 16] = [
     "not_app_authored",
     "not_found",
     "github_unavailable",
-    "approval_not_pending",
+    "step_up_unavailable",
     "approval_mismatch",
+    "agent_run_on_create",
     "owner_not_verified",
     "auto_merge_disabled",
     "internal",
     "github_rejected",
-];
-
-/// Every `state` an approval status may carry on the wire.
-const APPROVAL_STATES: [&str; 9] = [
-    "pending",
-    "consumed",
-    "dispatched",
-    "pushed",
-    "failed",
-    "unknown",
-    "denied",
-    "expired",
-    "superseded",
-];
-
-/// Every `change` a workflow change may carry on the wire.
-const WORKFLOW_CHANGE_KINDS: [&str; 5] = [
-    "added",
-    "modified",
-    "mode_changed",
-    "type_changed",
-    "deleted",
 ];
 
 /// The characters a hexadecimal candidate is drawn from: valid lowercase hex digits, uppercase
@@ -111,16 +87,8 @@ proptest! {
     #[test]
     fn hex_identifiers_accept_only_lowercase_hex_at_their_lengths(candidate in hex_candidate()) {
         prop_assert_eq!(
-            ApprovalId::try_from(candidate.clone()).is_ok(),
-            is_lowercase_hex(&candidate, &[32])
-        );
-        prop_assert_eq!(
             ObjectId::try_from(candidate.clone()).is_ok(),
             is_lowercase_hex(&candidate, &[40, 64])
-        );
-        prop_assert_eq!(
-            Sha256Digest::try_from(candidate.clone()).is_ok(),
-            is_lowercase_hex(&candidate, &[64])
         );
     }
 
@@ -131,17 +99,8 @@ proptest! {
         let length = hex.len();
 
         prop_assert_eq!(
-            ApprovalId::try_from(hex.clone()).is_ok_and(|id| id.as_str() == hex),
-            length == 32
-        );
-        prop_assert_eq!(
             ObjectId::try_from(hex.clone()).is_ok_and(|id| id.as_str() == hex),
             length == 40 || length == 64
-        );
-        prop_assert_eq!(
-            Sha256Digest::try_from(hex.clone())
-                .is_ok_and(|digest| digest.as_str() == hex.as_str()),
-            length == 64
         );
     }
 
@@ -198,94 +157,6 @@ proptest! {
         });
 
         prop_assert_eq!(json_round_trip::<Request>(&wire), Ok(wire.clone()));
-    }
-
-    #[test]
-    fn approval_status_response_round_trips_through_json(
-        fields in (
-            lowercase_hex(32),
-            agent_branch(),
-            lowercase_hex(40),
-            select_str(&APPROVAL_STATES),
-            arbitrary_text(1..=32),
-        ),
-    ) {
-        let (approval_id, branch, new_oid, state, expires_at) = fields;
-        let wire = json!({
-            "op": "approval.status",
-            "result": {
-                "approval_id": approval_id,
-                "branch": branch,
-                "new_oid": new_oid,
-                "state": state,
-                "expires_at": expires_at,
-            },
-        });
-
-        prop_assert_eq!(json_round_trip::<Response>(&wire), Ok(wire.clone()));
-    }
-
-    #[test]
-    fn approval_record_round_trips_through_json(
-        fields in (
-            lowercase_hex(32),
-            agent_branch(),
-            lowercase_hex(40),
-            any::<bool>(),
-            lowercase_hex(40),
-            proptest::collection::vec(lowercase_hex(40), 0..=3),
-            lowercase_hex(64),
-            proptest::collection::vec(
-                (
-                    lowercase_hex(40),
-                    arbitrary_text(1..=32),
-                    select_str(&WORKFLOW_CHANGE_KINDS),
-                ),
-                0..=3,
-            ),
-            lowercase_hex(64),
-            arbitrary_text(1..=32),
-            arbitrary_text(1..=32),
-        ),
-    ) {
-        let (
-            approval_id,
-            branch,
-            lease_oid,
-            lease_at,
-            new_oid,
-            commits,
-            bundle_sha256,
-            workflow_changes,
-            workflow_diff_sha256,
-            created_at,
-            expires_at,
-        ) = fields;
-        let lease = if lease_at {
-            json!({ "expect": "at", "oid": lease_oid })
-        } else {
-            json!({ "expect": "absent" })
-        };
-        let changes: Vec<Value> = workflow_changes
-            .into_iter()
-            .map(|(commit, path, change)| json!({ "commit": commit, "path": path, "change": change }))
-            .collect();
-        let wire = json!({
-            "schema": "github-gateway/approval-record/v1",
-            "approval_id": approval_id,
-            "repository": "furedea/agent-platform",
-            "branch": branch,
-            "lease": lease,
-            "new_oid": new_oid,
-            "commits": commits,
-            "bundle_sha256": bundle_sha256,
-            "workflow_changes": changes,
-            "workflow_diff_sha256": workflow_diff_sha256,
-            "created_at": created_at,
-            "expires_at": expires_at,
-        });
-
-        prop_assert_eq!(json_round_trip::<ApprovalRecord>(&wire), Ok(wire.clone()));
     }
 
     #[test]
@@ -394,25 +265,16 @@ fn label_equality_folds_unicode_case() {
 #[test]
 fn hex_identifiers_reject_one_invalid_digit_in_otherwise_valid_hex() {
     for invalid in ['g', 'A'] {
-        let at32 = format!("{invalid}{}", "0".repeat(31));
         let at40 = format!("{invalid}{}", "0".repeat(39));
         let at64 = format!("{invalid}{}", "0".repeat(63));
 
-        assert!(
-            ApprovalId::try_from(at32).is_err(),
-            "ApprovalId must reject {invalid:?} in otherwise valid hex"
-        );
         assert!(
             ObjectId::try_from(at40).is_err(),
             "ObjectId must reject {invalid:?} in otherwise valid hex at 40 digits"
         );
         assert!(
-            ObjectId::try_from(at64.clone()).is_err(),
+            ObjectId::try_from(at64).is_err(),
             "ObjectId must reject {invalid:?} in otherwise valid hex at 64 digits"
-        );
-        assert!(
-            Sha256Digest::try_from(at64).is_err(),
-            "Sha256Digest must reject {invalid:?} in otherwise valid hex"
         );
     }
 }
@@ -445,12 +307,6 @@ fn hex_candidate() -> impl Strategy<Value = String> {
 /// The candidate string for digits drawn from [`HEX_CANDIDATE_DIGITS`].
 fn hex_candidate_string(digits: Vec<u8>) -> String {
     digits.into_iter().map(char::from).collect()
-}
-
-/// An agent branch name: a Conventional Commits type and a kebab-case subject.
-fn agent_branch() -> impl Strategy<Value = String> {
-    proptest::collection::vec("[a-z][a-z0-9]{0,7}", 1..=3)
-        .prop_map(|words| format!("feat/{}", words.join("-")))
 }
 
 /// Selects one of the given wire strings.

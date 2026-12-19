@@ -9,6 +9,8 @@ agent-platform は，1 人のオーナーに代わってコーディングエー
 
 ここで最初に作る構成要素は GitHub Gateway（[furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)）である．GitHub の write 認証情報を単独で持つ常駐プロセスで，型付きの操作を閉じた一覧として公開する．そのためエージェントはトークンを見ず，merge，approve，任意の API 呼び出しの中継もできない．
 
+Gateway は workflow ファイルを変更する push と，作成済みの Issue に `agent:run` を追加する編集の際に本人確認する．Issue はまずこのラベルを付けずに作成する．詳しくは [Gateway の本人確認](crates/github-gateway/README.md#step-up-approval) を参照．
+
 このプラットフォームと Gateway がなぜこの形をしているのか，何を作り，何がまだ計画にすぎないのかは [docs/DESIGN_ja.md](docs/DESIGN_ja.md) にある．
 
 ## 構成要素

@@ -13,9 +13,9 @@ Step-up approval ([furedea/agent-platform#13](https://github.com/furedea/agent-p
 decision D2 of the plan comment) lets the Gateway push a commit that changes workflow files once
 the owner approves it. On the Mac, the owner confirms with the system authentication prompt:
 `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` of LocalAuthentication, which uses Touch ID
-where the Mac has it and the account password otherwise, as in a clamshell setup. The prompt is
-shown by the Gateway itself, so a process that reaches the admin socket still cannot approve
-without the owner.
+where the Mac has it and the account password otherwise, as in a clamshell setup. The Gateway shows the
+prompt itself. Since [#460](https://github.com/furedea/agent-config/issues/460), both workflow
+pushes and edits adding `agent:run` use this verifier inline.
 
 LocalAuthentication is an Objective-C framework. The Gateway is a single Rust binary
 ([ADR-0001](0001_per_component_languages.md)), and the workspace forbids unsafe code. How does the

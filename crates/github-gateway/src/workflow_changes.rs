@@ -1,11 +1,13 @@
-//! Which new commits of a push touch workflow files (furedea/agent-platform#13, plan point 1).
+//! Workflow changes in the new commits and in the branch update itself.
 //!
 //! Every commit the remote lacks is compared with each of its parents (`-m`, so a merge counts),
 //! or with nothing for a root commit, without rename detection, so a rename is a deletion and an
 //! addition. A change to `.github` or `.github/workflows` themselves, such as replacing the
 //! directory with a symbolic link, counts too.
 
-use github_gateway_protocol::{ObjectId, WorkflowChange, WorkflowChangeKind};
+use std::collections::BTreeSet;
+
+use github_gateway_protocol::{GitPushParams, ObjectId, PushLease};
 
 use crate::bundle_import::invalid;
 use crate::error::{Outcome, Refusal};
@@ -18,34 +20,106 @@ const WORKFLOWS_DIR: &str = ".github/workflows";
 /// The directory that holds [`WORKFLOWS_DIR`].
 const GITHUB_DIR: &str = ".github";
 
-/// What the new commits of a push do to workflow files.
-#[derive(Debug)]
+/// What the push changes in workflow files, including changes across a history rewrite.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WorkflowReview {
     /// The commits the remote lacks, oldest first.
     pub(crate) commits: Vec<ObjectId>,
-    /// Every change to a workflow path, in commit order.
-    pub(crate) changes: Vec<WorkflowChange>,
+    /// Changes per commit, followed by any additional changes between branch tips.
+    changes: Vec<WorkflowChange>,
 }
 
-/// Reviews the commits `new_oid` brings that the mirror's branches, the remote's, lack.
-pub(crate) async fn review_new_commits(
+/// A change to a workflow file in one new commit of a push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkflowChange {
+    /// The commit that makes the change.
+    commit: ObjectId,
+    /// The path, `.github/workflows/...`, or `.github` or `.github/workflows` itself.
+    path: String,
+    /// What the commit does to it.
+    change: WorkflowChangeKind,
+}
+
+/// What a commit does to a workflow path, compared with each of its parents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkflowChangeKind {
+    /// The path appears.
+    Added,
+    /// Its content changes.
+    Modified,
+    /// Only its file mode changes.
+    ModeChanged,
+    /// It becomes another kind of entry, such as a symbolic link.
+    TypeChanged,
+    /// The path disappears; a rename is a deletion and an addition.
+    Deleted,
+}
+
+/// Maximum unique workflow paths shown verbatim in an owner confirmation prompt.
+const MAX_PROMPT_PATHS: usize = 5;
+/// Maximum byte length of a single workflow path shown in an owner confirmation prompt.
+const MAX_PROMPT_PATH_BYTES: usize = 80;
+
+impl WorkflowReview {
+    pub(crate) fn requires_step_up(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
+    pub(crate) fn paths(&self) -> String {
+        format_prompt_paths(&self.changes)
+    }
+}
+
+fn format_prompt_paths(changes: &[WorkflowChange]) -> String {
+    let unique: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let shown = unique
+        .iter()
+        .take(MAX_PROMPT_PATHS)
+        .map(|path| format_prompt_path(path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let remaining = unique.len().saturating_sub(MAX_PROMPT_PATHS);
+    if remaining == 0 {
+        shown
+    } else {
+        format!("{shown} (+{remaining} more)")
+    }
+}
+
+fn format_prompt_path(path: &str) -> String {
+    if path.len() <= MAX_PROMPT_PATH_BYTES && path.chars().all(is_safe_prompt_char) {
+        return path.to_owned();
+    }
+    let truncated = truncate_utf8(path, MAX_PROMPT_PATH_BYTES);
+    format!("{truncated:?}")
+}
+
+fn is_safe_prompt_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/')
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
+
+/// The lease has already been checked against the mirror, so it gives the old branch tip.
+pub(crate) async fn review_push(
     mirror: &Mirror,
-    new_oid: &ObjectId,
+    params: &GitPushParams,
 ) -> Outcome<WorkflowReview> {
-    let commits = new_commits(mirror, new_oid).await?;
-    let raw = diff_tree(mirror, &commits, &["--raw", "-z", "--", GITHUB_DIR]).await?;
+    let commits = new_commits(mirror, &params.new_oid).await?;
+    let raw = diff_tree(mirror, &commits, params).await?;
     Ok(WorkflowReview {
         changes: parse_raw_changes(&raw)?,
         commits,
     })
-}
-
-/// The full-index patch of what `commits` change under `.github/workflows`, commit by commit, as
-/// the owner reviews it and the record binds it. A change to `.github` itself is in the review's
-/// changes only: a pathspec for it would take in all of `.github`.
-pub(crate) async fn workflow_diff(mirror: &Mirror, commits: &[ObjectId]) -> Outcome<Vec<u8>> {
-    let args = ["-p", "--full-index", "--binary", "--", WORKFLOWS_DIR];
-    diff_tree(mirror, commits, &args).await
 }
 
 /// The commits reachable from `new_oid` and from no branch of the mirror, oldest first.
@@ -70,14 +144,26 @@ async fn new_commits(mirror: &Mirror, new_oid: &ObjectId) -> Outcome<Vec<ObjectI
         .collect()
 }
 
-/// Runs `git diff-tree --stdin` over `commits` with `args` after the common options.
-async fn diff_tree(mirror: &Mirror, commits: &[ObjectId], args: &[&str]) -> Outcome<Vec<u8>> {
+/// Compare every new commit with its parents and the new branch tip with the old tip.
+async fn diff_tree(
+    mirror: &Mirror,
+    commits: &[ObjectId],
+    params: &GitPushParams,
+) -> Outcome<Vec<u8>> {
     let mut input = String::new();
     for commit in commits {
         input.push_str(commit.as_str());
         input.push('\n');
     }
-    let mut command = vec![
+    // Rewriting a branch can drop a workflow without touching it in any new commit.
+    // diff-tree --stdin accepts an explicit parent after the commit to compare.
+    if let PushLease::At { oid } = &params.lease {
+        input.push_str(params.new_oid.as_str());
+        input.push(' ');
+        input.push_str(oid.as_str());
+        input.push('\n');
+    }
+    let command = [
         "diff-tree",
         "--stdin",
         "-r",
@@ -86,8 +172,11 @@ async fn diff_tree(mirror: &Mirror, commits: &[ObjectId], args: &[&str]) -> Outc
         "--no-renames",
         "--no-ext-diff",
         "--no-textconv",
+        "--raw",
+        "-z",
+        "--",
+        GITHUB_DIR,
     ];
-    command.extend_from_slice(args);
     mirror
         .git()
         .run_with_input(&command, input.as_bytes())
@@ -312,6 +401,52 @@ mod tests {
 
         assert!(parse_raw_changes(&raw(&[&entry, ".github/workflows/x.yml"])).is_err());
         assert!(parse_raw_changes(&raw(&[A, &entry])).is_err());
+    }
+
+    fn review_for_paths(paths: &[&str]) -> WorkflowReview {
+        let commit = ObjectId::try_from(A.to_owned()).unwrap();
+        let changes = paths
+            .iter()
+            .map(|path| WorkflowChange {
+                commit: commit.clone(),
+                path: (*path).to_owned(),
+                change: WorkflowChangeKind::Modified,
+            })
+            .collect();
+        WorkflowReview {
+            commits: vec![commit],
+            changes,
+        }
+    }
+
+    #[test]
+    fn prompt_paths_are_deduplicated_sorted_and_capped() {
+        let review = review_for_paths(&[
+            ".github/workflows/z.yml",
+            ".github/workflows/a.yml",
+            ".github/workflows/a.yml",
+            ".github/workflows/b.yml",
+            ".github/workflows/c.yml",
+            ".github/workflows/d.yml",
+            ".github/workflows/e.yml",
+            ".github/workflows/f.yml",
+        ]);
+        let rendered = review.paths();
+        assert_eq!(
+            rendered,
+            ".github/workflows/a.yml, .github/workflows/b.yml, .github/workflows/c.yml, .github/workflows/d.yml, .github/workflows/e.yml (+2 more)"
+        );
+    }
+
+    #[test]
+    fn prompt_paths_quote_prose_characters_and_truncate_long_names() {
+        let crafted = ".github/workflows/ci.yml) and nothing else (x";
+        let long_name = format!(".github/workflows/{}.yml", "a".repeat(120));
+        let review = review_for_paths(&[crafted, &long_name]);
+        let rendered = review.paths();
+        assert!(rendered.contains(&format!("{crafted:?}")), "{rendered}");
+        assert!(rendered.contains("...\""), "{rendered}");
+        assert!(rendered.len() < 200, "{rendered}");
     }
 
     fn arbitrary_path() -> impl Strategy<Value = String> {

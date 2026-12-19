@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use github_gateway_protocol::{AutoMergeKind, Repository};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// The default limit on the size of one request, in bytes.
 const DEFAULT_MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
@@ -33,9 +33,7 @@ pub struct GatewayConfig {
     /// The largest request the Gateway accepts, in bytes.
     #[serde(default = "default_max_payload_bytes")]
     pub max_payload_bytes: usize,
-    /// How a push that changes workflow files is carried out once the owner approves it. Without
-    /// it, such a push goes to GitHub with the write token like any other, and GitHub refuses it
-    /// unless that token has `workflows` write.
+    /// Issuer for workflow pushes. Without it the Gateway refuses such pushes.
     #[serde(default)]
     pub step_up: Option<StepUpConfig>,
     /// Gateway-level allowlist and serialisation timeout for `pr.auto_merge`. Disabled when
@@ -64,27 +62,12 @@ fn default_serialization_wait_seconds() -> u64 {
     120
 }
 
-/// How the owner approves a push that changes workflow files.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StepUpMode {
-    /// Hold the push and wait for the owner's separate `admin approve` command. This is the
-    /// default, for backwards compatibility and headless VMs.
-    #[default]
-    Admin,
-    /// Ask the owner directly during `git.push` and continue to the push when they approve.
-    Inline,
-}
-
 /// Step-up approval of pushes that change workflow files (furedea/agent-platform#13).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepUpConfig {
     /// The command that mints a token for one repository with `contents` and `workflows` write.
     pub mint_command: MintCommand,
-    /// How the owner approves the push; defaults to [`StepUpMode::Admin`].
-    #[serde(default)]
-    pub mode: StepUpMode,
 }
 
 /// A program and its arguments, run without a shell or an environment. `{token_dir}` is replaced
@@ -103,36 +86,12 @@ pub struct MintCommandError;
 
 /// The configuration of the Gateway process: where it listens, and the core's configuration.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields, try_from = "ServiceFields")]
+#[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
     /// The path of the agents' Unix domain socket.
     pub socket_path: PathBuf,
-    /// The path of the owner's Unix domain socket, for decisions on step-up approvals. It must
-    /// be out of the agents' reach; the Gateway makes it readable and writable by its user only.
-    pub admin_socket_path: Option<PathBuf>,
     /// The core's configuration.
     pub gateway: GatewayConfig,
-}
-
-/// The fields of a [`ServiceConfig`] before they are checked together.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServiceFields {
-    socket_path: PathBuf,
-    #[serde(default)]
-    admin_socket_path: Option<PathBuf>,
-    gateway: GatewayConfig,
-}
-
-/// Why the fields do not form a [`ServiceConfig`].
-#[derive(Debug, thiserror::Error)]
-pub enum ServiceConfigError {
-    /// Admin-mode step-up approval is configured, but nothing would let the owner decide.
-    #[error("gateway.step_up with admin mode needs admin_socket_path, where the owner approves")]
-    StepUpWithoutAdminSocket,
-    /// The admin socket is the agents' socket.
-    #[error("admin_socket_path must differ from socket_path")]
-    SharedSocket,
 }
 
 /// Why a configuration file could not be used.
@@ -192,18 +151,6 @@ impl GatewayConfig {
     /// The API base URL without a trailing slash.
     pub(crate) fn api_url(&self) -> &str {
         self.github_api_url.trim_end_matches('/')
-    }
-}
-
-impl TryFrom<ServiceFields> for ServiceConfig {
-    type Error = ServiceConfigError;
-
-    fn try_from(fields: ServiceFields) -> Result<Self, Self::Error> {
-        check_sockets(&fields).map(|()| Self {
-            socket_path: fields.socket_path,
-            admin_socket_path: fields.admin_socket_path,
-            gateway: fields.gateway,
-        })
     }
 }
 
@@ -292,21 +239,6 @@ impl TryFrom<String> for RemoteTemplate {
 
     fn try_from(template: String) -> Result<Self, Self::Error> {
         check_template(&template).map(|()| Self(template))
-    }
-}
-
-/// Checks that the owner has a socket to approve on when step-up is configured, apart from the
-/// agents' socket.
-fn check_sockets(fields: &ServiceFields) -> Result<(), ServiceConfigError> {
-    let needs_admin_socket = fields
-        .gateway
-        .step_up
-        .as_ref()
-        .is_some_and(|step_up| step_up.mode == StepUpMode::Admin);
-    match &fields.admin_socket_path {
-        None if needs_admin_socket => Err(ServiceConfigError::StepUpWithoutAdminSocket),
-        Some(admin) if *admin == fields.socket_path => Err(ServiceConfigError::SharedSocket),
-        None | Some(_) => Ok(()),
     }
 }
 

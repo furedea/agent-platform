@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::process::Stdio;
 use std::time::Duration;
 
-use github_gateway_protocol::{ApprovalId, Repository};
+use github_gateway_protocol::Repository;
 use serde_json::Value;
 
 use crate::config::MintCommand;
@@ -28,14 +28,10 @@ const PRIVATE_DIR_MODE: u32 = 0o700;
 pub(crate) type Pending<'a, T> = Pin<Box<dyn Future<Output = Outcome<T>> + Send + 'a>>;
 
 /// Who issues step-up tokens. Phase 1 mints them on the Mac; another issuer (furedea/agent-config
-/// #181) may replace it without touching the approval core.
+/// #181) may replace it without changing verification.
 pub(crate) trait StepUpIssuer: Send + Sync + fmt::Debug {
-    /// A token for `repository` alone, with `contents` and `workflows` write, for `approval`.
-    fn mint<'a>(
-        &'a self,
-        repository: &'a Repository,
-        approval: &'a ApprovalId,
-    ) -> Pending<'a, Token>;
+    /// A token for `repository` alone, with `contents` and `workflows` write.
+    fn mint<'a>(&'a self, repository: &'a Repository) -> Pending<'a, Token>;
 
     /// Makes `token` unusable.
     fn revoke<'a>(&'a self, token: &'a Token) -> Pending<'a, ()>;
@@ -61,22 +57,21 @@ impl MintCommandIssuer {
 }
 
 impl StepUpIssuer for MintCommandIssuer {
-    fn mint<'a>(
-        &'a self,
-        repository: &'a Repository,
-        approval: &'a ApprovalId,
-    ) -> Pending<'a, Token> {
-        let request = MintRequest {
-            issuer: self,
-            repository,
-            token_dir: self.work_dir.join(approval.as_str()),
-        };
-        Box::pin(mint_checked(request))
+    fn mint<'a>(&'a self, repository: &'a Repository) -> Pending<'a, Token> {
+        Box::pin(mint_checked(self, repository))
     }
 
     fn revoke<'a>(&'a self, token: &'a Token) -> Pending<'a, ()> {
         Box::pin(revoke_now(&self.github, token))
     }
+}
+
+/// Concurrent pushes must never share a token file.
+fn token_directory_name() -> Outcome<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Refusal::internal(format!("cannot name a token directory: {error}")))?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 /// One token to mint: for which repository, and where the command writes it.
@@ -87,12 +82,17 @@ struct MintRequest<'a> {
 }
 
 /// Mints a token, and revokes it unless it reaches the repository alone.
-async fn mint_checked(request: MintRequest<'_>) -> Outcome<Token> {
+async fn mint_checked(issuer: &MintCommandIssuer, repository: &Repository) -> Outcome<Token> {
+    let request = MintRequest {
+        issuer,
+        repository,
+        token_dir: issuer.work_dir.join(token_directory_name()?),
+    };
     let minted = run_mint(&request).await;
     remove_token_dir(&request.token_dir).await;
     let token = minted?;
-    let github = &request.issuer.github;
-    if let Err(refusal) = require_scoped_to(github, request.repository, &token).await {
+    let github = &issuer.github;
+    if let Err(refusal) = require_scoped_to(github, repository, &token).await {
         report_revoke_failure(revoke_now(github, &token).await);
         return Err(refusal);
     }
@@ -155,17 +155,17 @@ async fn revoke_now(github: &GithubClient, token: &Token) -> Outcome<()> {
 
 /// Whether GitHub's list of the repositories a token reaches holds `repository` and nothing else.
 fn reaches_only(reachable: &Value, repository: &Repository) -> bool {
-    let names: Vec<&str> = reachable
-        .get("repositories")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|entry| entry.get("full_name")?.as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(list) = reachable.get("repositories").and_then(Value::as_array) else {
+        return false;
+    };
+    let [entry] = list.as_slice() else {
+        return false;
+    };
     reachable.get("total_count").and_then(Value::as_u64) == Some(1)
-        && matches!(names.as_slice(), [name] if name.eq_ignore_ascii_case(repository.as_str()))
+        && entry
+            .get("full_name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| name.eq_ignore_ascii_case(repository.as_str()))
 }
 
 /// Creates an empty directory only the Gateway can read.
@@ -228,5 +228,9 @@ mod tests {
         assert!(!reaches_only(&two, &repo));
         assert!(!reaches_only(&truncated, &repo));
         assert!(!reaches_only(&json!({}), &repo));
+        let malformed = json!({"total_count": 1, "repositories": [
+            {"full_name":"furedea/platform"}, {}
+        ]});
+        assert!(!reaches_only(&malformed, &repo));
     }
 }

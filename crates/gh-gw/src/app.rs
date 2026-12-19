@@ -54,12 +54,10 @@ pub enum Status {
     /// gh-gw could not build the request, reach the Gateway, read its answer, or finish the
     /// local step after a success.
     Failed,
-    /// The Gateway holds the push for the owner's approval; nothing was pushed yet.
-    Held,
 }
 
 impl Status {
-    /// The process exit code: 0, 1, 2, 3, or 4, in the order of the variants.
+    /// The process exit code: 0, 1, 2, or 3, in the order of the variants.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -67,20 +65,7 @@ impl Status {
             Self::Refused => 1,
             Self::Usage => 2,
             Self::Failed => 3,
-            Self::Held => 4,
         }
-    }
-}
-
-/// How a request the Gateway answered with `response` ended.
-fn status_of(response: &Response) -> Status {
-    if matches!(
-        response,
-        Response::GitPush(GitPushOutcome::ApprovalRequired(_))
-    ) {
-        Status::Held
-    } else {
-        Status::Success
     }
 }
 
@@ -135,7 +120,7 @@ fn carry_out(
         Reply::Done(response) => {
             follow_up(&worktree, &outgoing.follow_up, &response)?;
             Ok(Report {
-                status: status_of(&response),
+                status: Status::Success,
                 stdout: render::success(&response, cli.json)?,
                 stderr: String::new(),
             })
@@ -216,9 +201,6 @@ fn follow_up(
     match (follow_up, response) {
         (FollowUp::RecordPush { remote }, Response::GitPush(GitPushOutcome::Pushed(result))) => {
             record_push(worktree, result, remote)
-        }
-        (FollowUp::RecordPush { .. }, Response::GitPush(GitPushOutcome::ApprovalRequired(_))) => {
-            Ok(())
         }
         (FollowUp::ImportFetch { remote }, Response::RepoFetch(result)) => {
             import_fetch(worktree, result, remote)

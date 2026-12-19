@@ -1,12 +1,9 @@
 //! The socket files the `github-gateway` process listens on.
 
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use tokio::net::UnixListener;
-
-/// Only the Gateway's user may connect to the owner's admin socket.
-const PRIVATE_SOCKET_MODE: u32 = 0o600;
 
 /// A socket this process bound, with the lock that keeps another process off its path.
 #[derive(Debug)]
@@ -28,15 +25,6 @@ impl BoundSocket {
             identity: socket_identity(path),
             _lock: lock,
         };
-        Ok((bound, listener))
-    }
-
-    /// Like [`BoundSocket::bind`], and makes the socket usable by this user alone.
-    pub(crate) fn bind_private(path: &Path) -> Result<(Self, UnixListener), String> {
-        let (bound, listener) = Self::bind(path)?;
-        let private = std::fs::Permissions::from_mode(PRIVATE_SOCKET_MODE);
-        std::fs::set_permissions(path, private)
-            .map_err(|error| format!("cannot restrict {}: {error}", path.display()))?;
         Ok((bound, listener))
     }
 
