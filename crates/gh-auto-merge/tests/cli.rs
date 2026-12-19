@@ -381,3 +381,70 @@ async fn verify_changed_fields() {
         assert!(github.calls().iter().all(|c| c.method != "PUT"));
     }
 }
+
+#[tokio::test]
+async fn a_commented_review_after_approval_keeps_the_gate_green() {
+    let github = FakeGithub::start().await;
+    stub(&github, &pull("feat: change"), "docs/a.md");
+    let approved_then_commented = json!([
+        review("owner", HEAD, "APPROVED"),
+        review("owner", HEAD, "COMMENTED"),
+        review("owner", HEAD, "PENDING"),
+    ]);
+    let (code, out) = gate(&github, approved_then_commented, policy()).await;
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["reason"], "human_approved");
+
+    let changes_requested = json!([
+        review("owner", HEAD, "APPROVED"),
+        review("owner", HEAD, "CHANGES_REQUESTED"),
+        review("owner", HEAD, "COMMENTED"),
+    ]);
+    let (code, out) = gate(&github, changes_requested, policy()).await;
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["passed"], false);
+}
+
+#[tokio::test]
+async fn update_next_behind_handles_unknown_mergeable_state_via_base_sha() {
+    let github = FakeGithub::start().await;
+    stub(&github, &pull("docs: tidy"), "docs/a.md");
+    checks(&github, None);
+    github.on(
+        Route::put(&format!("{PULL}/merge")),
+        Answer::ok(&json!({"merged":true,"sha":OTHER})),
+    );
+    let mut dirty = pull("docs: dirty");
+    dirty["number"] = json!(20);
+    dirty["mergeable_state"] = json!("dirty");
+    dirty["head"]["sha"] = json!(OTHER);
+    let mut up_to_date = pull("docs: current");
+    up_to_date["number"] = json!(21);
+    up_to_date["mergeable_state"] = json!("unknown");
+    up_to_date["base"]["sha"] = json!(OTHER);
+    up_to_date["head"]["sha"] = json!(OTHER);
+    let mut stale_unknown = pull("docs: stale");
+    stale_unknown["number"] = json!(22);
+    stale_unknown["mergeable"] = json!(null);
+    stale_unknown["mergeable_state"] = json!("unknown");
+    stale_unknown["head"]["sha"] = json!(OTHER);
+    stub(&github, &dirty, "docs/b.md");
+    stub(&github, &up_to_date, "docs/b.md");
+    stub(&github, &stale_unknown, "docs/b.md");
+    github.on(
+        Route::get("/repos/org/repo/pulls")
+            .with_param("base", "main")
+            .with_param("state", "open"),
+        Answer::ok(&json!([dirty, up_to_date, stale_unknown])),
+    );
+    github.on(
+        Route::put("/repos/org/repo/pulls/22/update-branch"),
+        Answer::status(202, &json!({})),
+    );
+
+    let (code, out) = invoke(&github, policy(), &["merge", "--update-next-behind"]).await;
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["outcome"], "merged");
+    assert_eq!(out["updated_pr"], 22);
+    assert_eq!(out["next_update"]["outcome"], "updated");
+}

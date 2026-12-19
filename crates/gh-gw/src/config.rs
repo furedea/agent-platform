@@ -49,10 +49,19 @@ pub(crate) fn report(command: ConfigCommand, dir: &Path, compact: bool) -> Resul
     })
 }
 
+fn config_home() -> Result<PathBuf, Failure> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+        && xdg.is_absolute()
+    {
+        return Ok(xdg);
+    }
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| Failure::usage("set XDG_CONFIG_HOME, HOME, or pass --config"))?;
+    Ok(PathBuf::from(home).join(".config"))
+}
+
 fn default_path() -> Result<PathBuf, Failure> {
-    let home =
-        std::env::var_os("HOME").ok_or_else(|| Failure::usage("set HOME or pass --config"))?;
-    let root = PathBuf::from(home).join(".config/agent-platform");
+    let root = config_home()?.join("agent-platform");
     let policy = root.join("auto_merge.json");
     if policy.exists() {
         Ok(policy)

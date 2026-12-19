@@ -97,13 +97,15 @@ async fn run(request: &AutoMergeRequest, action: AutoMergeAction) -> Outcome<Val
         AutoMergeAction::Merge {
             update_next_behind: true
         }
-    ) && matches!(outcome, AutoMergeOutcome::Merged(_))
+    ) && let AutoMergeOutcome::Merged(ref merged) = outcome
     {
-        let next = update_next(&runner, params, &pull.base_ref)
-            .await
-            .unwrap_or_else(
-                |error| json!({"outcome":"error","cause":format!("{:?}",error.cause())}),
-            );
+        let base = MergedBase {
+            branch: &pull.base_ref,
+            sha: merged.merge_sha.as_str(),
+        };
+        let next = update_next(&runner, params, base).await.unwrap_or_else(
+            |error| json!({"outcome":"error","cause":format!("{:?}",error.cause())}),
+        );
         add_update(&mut report, next);
     }
     Ok(report)
@@ -165,6 +167,11 @@ async fn static_gate(target: &MergeTarget<'_>) -> Outcome<Value> {
 }
 
 // GitHub returns reviews in chronological order, including across pages.
+// Plain COMMENTED and PENDING reviews never withdraw an earlier APPROVED review.
+fn is_review_decision(state: &str) -> bool {
+    matches!(state, "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED")
+}
+
 fn live_approval(reviews: &[Value], approver: &str, head: &str) -> bool {
     let latest = reviews.iter().rev().find(|review| {
         review
@@ -172,6 +179,10 @@ fn live_approval(reviews: &[Value], approver: &str, head: &str) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|login| login.eq_ignore_ascii_case(approver))
             && review.get("commit_id").and_then(Value::as_str) == Some(head)
+            && review
+                .get("state")
+                .and_then(Value::as_str)
+                .is_some_and(is_review_decision)
     });
     latest
         .and_then(|review| review.get("state"))
@@ -179,19 +190,25 @@ fn live_approval(reviews: &[Value], approver: &str, head: &str) -> bool {
         == Some("APPROVED")
 }
 
+#[derive(Clone, Copy)]
+struct MergedBase<'a> {
+    branch: &'a str,
+    sha: &'a str,
+}
+
 async fn update_next(
     runner: &Runner<'_>,
     merged: &PrAutoMergeParams,
-    base: &str,
+    base: MergedBase<'_>,
 ) -> Outcome<Value> {
     let path = repo_path(
         &merged.repository,
-        &format!("/pulls?state=open&base={}", encode_segment(base)),
+        &format!("/pulls?state=open&base={}", encode_segment(base.branch)),
     );
     let candidates = get_pages(runner.github, &path, None).await?;
     let iter = candidates
         .iter()
-        .filter_map(|pr| candidate(pr, merged, base));
+        .filter_map(|pr| candidate(pr, merged, base.branch));
     for params in iter {
         let pull = fetch_pull(runner, &params).await?;
         let target = MergeTarget {
@@ -224,18 +241,26 @@ fn candidate(pr: &Value, merged: &PrAutoMergeParams, base: &str) -> Option<PrAut
     })
 }
 
-async fn try_sibling(target: &MergeTarget<'_>, base: &str) -> Outcome<Option<Value>> {
+async fn try_sibling(target: &MergeTarget<'_>, base: MergedBase<'_>) -> Outcome<Option<Value>> {
     if eligible_sibling(target, base).await? {
         return update_sibling(target).await.map(Some);
     }
     Ok(None)
 }
 
-async fn eligible_sibling(target: &MergeTarget<'_>, base: &str) -> Outcome<bool> {
+fn needs_base_update(pull: &ParsedPull, base: MergedBase<'_>) -> bool {
+    match pull.mergeable_state.as_deref() {
+        Some("behind") => true,
+        Some("dirty" | "draft") => false,
+        // Immediately after a merge, GitHub computes mergeable_state asynchronously ("unknown"/null).
+        // Comparing base_sha against the merge commit we just landed detects stale siblings without lag.
+        _ => pull.base_sha != base.sha,
+    }
+}
+
+async fn eligible_sibling(target: &MergeTarget<'_>, base: MergedBase<'_>) -> Outcome<bool> {
     let pull = target.pull;
-    if pull.base_ref != base
-        || pull.mergeable_state.as_deref() != Some("behind")
-        || pull.facts().is_renovate()
+    if pull.base_ref != base.branch || !needs_base_update(pull, base) || pull.facts().is_renovate()
     {
         return Ok(false);
     }
@@ -244,9 +269,7 @@ async fn eligible_sibling(target: &MergeTarget<'_>, base: &str) -> Outcome<bool>
         Verdict::Eligible { kind } if kind != AutoMergeKind::Renovate
     );
     let refreshed = fetch_pull(target.runner, target.params).await?;
-    Ok(eligible
-        && !moved(target, &refreshed)
-        && refreshed.mergeable_state.as_deref() == Some("behind"))
+    Ok(eligible && !moved(target, &refreshed) && needs_base_update(&refreshed, base))
 }
 
 async fn update_sibling(target: &MergeTarget<'_>) -> Outcome<Value> {
@@ -270,11 +293,22 @@ mod tests {
 
     proptest! {
         #[test]
-        fn only_the_last_review_by_the_approver_on_this_commit_matters(states in prop::collection::vec(any::<bool>(),1..32)) {
-            let mut reviews:Vec<_>=states.iter().map(|approved|json!({"user":{"login":"Owner"},"commit_id":"current","state":if *approved {"APPROVED"} else {"DISMISSED"}})).collect();
+        fn only_the_last_deciding_review_by_the_approver_on_this_commit_matters(
+            states in prop::collection::vec(0u8..5, 1..32),
+        ) {
+            let names = ["APPROVED", "DISMISSED", "CHANGES_REQUESTED", "COMMENTED", "PENDING"];
+            let mut reviews: Vec<_> = states
+                .iter()
+                .map(|i| json!({"user":{"login":"Owner"},"commit_id":"current","state":names[*i as usize]}))
+                .collect();
             reviews.push(json!({"user":{"login":"owner"},"commit_id":"stale","state":"APPROVED"}));
             reviews.push(json!({"user":{"login":"other"},"commit_id":"current","state":"APPROVED"}));
-            prop_assert_eq!(live_approval(&reviews,"owner","current"),*states.last().unwrap());
+            let expected = states
+                .iter()
+                .rev()
+                .find(|i| **i <= 2)
+                .is_some_and(|i| *i == 0);
+            prop_assert_eq!(live_approval(&reviews, "owner", "current"), expected);
         }
     }
 }
