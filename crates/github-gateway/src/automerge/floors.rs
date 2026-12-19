@@ -1,13 +1,15 @@
 //! Hard-coded safety floors for auto-merge: repository policy can only narrow these rules, never
 //! widen or remove them.
 
-use github_gateway_protocol::{AutoMergeCategory, AutoMergeLevel};
+use github_gateway_protocol::{AutoMergeCategory, AutoMergeKind};
 
 use super::glob::matches_glob;
 
 /// Hard-blocked path patterns in categories A, B, and C.
 pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     // Category A: permissions, security boundaries, `.github/**`, CODEOWNERS, build hooks, and Gateway crates.
+    (AutoMergeCategory::Permission, ".github/auto_merge.json"),
+    (AutoMergeCategory::Permission, ".github/auto-merge.json"),
     (AutoMergeCategory::Permission, ".github/**"),
     (AutoMergeCategory::Permission, ".github"),
     (AutoMergeCategory::Permission, "CODEOWNERS"),
@@ -120,12 +122,12 @@ pub(crate) const LOCKFILE_PATTERNS: &[&str] = &[
     "**/go.sum",
 ];
 
-/// Allowed paths for `docs:` pull requests (L0 and L1): documentation extensions only so scripts
-/// such as `docs/conf.py` cannot ride a `docs:` PR.
+/// Allowed paths for `docs:` pull requests: documentation extensions only so scripts such as
+/// `docs/conf.py` cannot ride a `docs:` PR.
 pub(crate) const DOCS_PATHS: &[&str] =
     &["**/*.md", "**/*.mdx", "**/*.txt", "**/*.rst", "**/*.adoc"];
 
-/// Allowed paths for `test:` pull requests (L1).
+/// Allowed paths for `test:` pull requests.
 pub(crate) const TEST_PATHS: &[&str] = &[
     "tests/**",
     "crates/**/tests/**",
@@ -139,21 +141,31 @@ pub(crate) const TEST_PATHS: &[&str] = &[
 /// Conventional Commit types allowed for auto-merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AllowedCommitType {
-    /// `docs:` (allowed at L0 and L1).
+    /// `docs:` documentation changes.
     Docs,
-    /// `test:` (allowed at L1).
+    /// `test:` test changes.
     Test,
-    /// `chore:` (allowed at L1).
+    /// `chore:` Renovate dependency updates only.
     Chore,
-    /// `refactor:` (allowed at L1).
+    /// `refactor:` small non-breaking refactors.
     Refactor,
 }
 
 impl AllowedCommitType {
-    /// Parses a Conventional Commits PR title and returns the allowed type if eligible at `level`.
-    /// Rejects breaking changes (`!` or `BREAKING CHANGE`), unknown types, and types above `level`.
-    pub(crate) fn from_title(title: &str, body: &str, level: AutoMergeLevel) -> Option<Self> {
-        parse_allowed_commit_type(title, body, level)
+    /// Parses a Conventional Commits PR title and returns the allowed type.
+    /// Rejects breaking changes (`!` or `BREAKING CHANGE`) and unknown types.
+    pub(crate) fn from_title(title: &str, body: &str) -> Option<Self> {
+        parse_allowed_commit_type(title, body)
+    }
+
+    /// The protocol auto-merge kind corresponding to this commit type.
+    pub(crate) fn kind(self) -> AutoMergeKind {
+        match self {
+            Self::Docs => AutoMergeKind::Docs,
+            Self::Test => AutoMergeKind::Test,
+            Self::Chore => AutoMergeKind::Renovate,
+            Self::Refactor => AutoMergeKind::Refactor,
+        }
     }
 
     /// Whether `path` is within this commit type's hard-coded path allowlist.
@@ -178,11 +190,7 @@ pub(crate) fn is_renovate_eligible(path: &str) -> bool {
         .any(|pat| matches_glob(pat, path))
 }
 
-fn parse_allowed_commit_type(
-    title: &str,
-    body: &str,
-    level: AutoMergeLevel,
-) -> Option<AllowedCommitType> {
+fn parse_allowed_commit_type(title: &str, body: &str) -> Option<AllowedCommitType> {
     if body.contains("BREAKING CHANGE") || body.contains("BREAKING-CHANGE") {
         return None;
     }
@@ -195,16 +203,12 @@ fn parse_allowed_commit_type(
         Some(_) => return None,
         None => header,
     };
-    let parsed = match kind {
-        "docs" => AllowedCommitType::Docs,
-        "test" => AllowedCommitType::Test,
-        "chore" => AllowedCommitType::Chore,
-        "refactor" => AllowedCommitType::Refactor,
-        _ => return None,
-    };
-    match (level, parsed) {
-        (AutoMergeLevel::L0, AllowedCommitType::Docs) | (AutoMergeLevel::L1, _) => Some(parsed),
-        (AutoMergeLevel::L0, _) => None,
+    match kind {
+        "docs" => Some(AllowedCommitType::Docs),
+        "test" => Some(AllowedCommitType::Test),
+        "chore" => Some(AllowedCommitType::Chore),
+        "refactor" => Some(AllowedCommitType::Refactor),
+        _ => None,
     }
 }
 
@@ -227,19 +231,11 @@ mod tests {
     #[test]
     fn breaking_change_footers_block_all_allowed_commit_types() {
         assert_eq!(
-            AllowedCommitType::from_title(
-                "docs: update",
-                "BREAKING-CHANGE: remove old docs",
-                AutoMergeLevel::L1
-            ),
+            AllowedCommitType::from_title("docs: update", "BREAKING-CHANGE: remove old docs"),
             None
         );
         assert_eq!(
-            AllowedCommitType::from_title(
-                "docs: update",
-                "BREAKING CHANGE: remove old docs",
-                AutoMergeLevel::L1
-            ),
+            AllowedCommitType::from_title("docs: update", "BREAKING CHANGE: remove old docs"),
             None
         );
     }

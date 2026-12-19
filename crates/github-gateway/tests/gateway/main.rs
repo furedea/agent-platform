@@ -14,6 +14,7 @@ mod approval_review;
 mod audit;
 mod auto_merge;
 mod auto_merge_merge;
+mod auto_merge_policy;
 mod boundary;
 mod comments;
 mod fetch;

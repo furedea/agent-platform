@@ -1,33 +1,35 @@
-//! Repository auto-merge policy (`.github/auto-merge.json`), read from the base commit.
+//! Repository auto-merge policy (`.github/auto_merge.json`), read from the base commit.
 //!
-//! Policy may only narrow the hard-coded floors: limits above the floor fail parsing (fail-closed)
-//! instead of silently clamping, and `extra_blocked_paths` can only add blocks.
+//! Policy may only narrow the hard-coded floors by listing the kinds it allows and adding
+//! `extra_blocked_paths`; an empty or duplicate `allow` list fails parsing (fail-closed).
 
-use github_gateway_protocol::AutoMergeLevel;
+use std::collections::BTreeSet;
+
+use github_gateway_protocol::AutoMergeKind;
 use serde::Deserialize;
 
 use super::glob::{Glob, GlobError};
 
 /// The repository-relative path where a repository declares its auto-merge policy.
-pub(crate) const POLICY_PATH: &str = ".github/auto-merge.json";
+pub(crate) const POLICY_PATH: &str = ".github/auto_merge.json";
 /// Maximum number of `extra_blocked_paths` entries a policy may declare.
 pub(crate) const MAX_EXTRA_BLOCKED_PATHS: usize = 64;
 
-/// Hard floor for Category D change-size limits.
+/// Hard-coded size limits for every kind except `docs`.
 pub(crate) const FLOOR_LIMITS: Limits = Limits {
     changed_lines: 300,
     changed_files: 15,
     deleted_files: 3,
 };
 
-/// Stricter hard floor applied to L0 (`docs:` typo/formatting) pull requests.
-pub(crate) const L0_LIMITS: Limits = Limits {
+/// Stricter hard-coded size limits for `docs` pull requests.
+pub(crate) const DOCS_LIMITS: Limits = Limits {
     changed_lines: 100,
     changed_files: 5,
     deleted_files: 0,
 };
 
-/// Supported schema identifiers for `.github/auto-merge.json`.
+/// Supported schema identifiers for `.github/auto_merge.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub(crate) enum PolicySchema {
     /// Version 1 of the auto-merge policy schema.
@@ -35,7 +37,7 @@ pub(crate) enum PolicySchema {
     V1,
 }
 
-/// Validated change-size limits (always at or below [`FLOOR_LIMITS`]).
+/// Hard-coded change-size limits for one auto-merge kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
     /// Maximum added + deleted lines excluding lockfiles.
@@ -47,44 +49,25 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// Tightens `self` with the stricter L0 ceiling when `level` is [`AutoMergeLevel::L0`].
-    pub(crate) fn effective(self, level: AutoMergeLevel) -> Self {
-        match level {
-            AutoMergeLevel::L0 => Self {
-                changed_lines: self.changed_lines.min(L0_LIMITS.changed_lines),
-                changed_files: self.changed_files.min(L0_LIMITS.changed_files),
-                deleted_files: L0_LIMITS.deleted_files,
-            },
-            AutoMergeLevel::L1 => self,
+    /// The fixed limits for `kind`.
+    pub(crate) const fn for_kind(kind: AutoMergeKind) -> Self {
+        match kind {
+            AutoMergeKind::Docs => DOCS_LIMITS,
+            AutoMergeKind::Test | AutoMergeKind::Refactor | AutoMergeKind::Renovate => FLOOR_LIMITS,
         }
     }
-}
-
-/// Renovate-specific opt-in flags in `.github/auto-merge.json`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RenovatePolicy {
-    /// Whether Renovate patch/minor (or GHSA) lockfile updates may bypass Category C.
-    #[serde(default)]
-    pub(crate) allow_lockfile_updates: bool,
 }
 
 /// Validated repository auto-merge policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Policy {
-    /// Requested autonomy level (capped by Gateway config's `max_level`).
-    pub(crate) level: AutoMergeLevel,
+    /// Kinds the repository explicitly allows (empty is invalid).
+    pub(crate) allow: Vec<AutoMergeKind>,
     /// Additional repository-specific glob patterns that always block auto-merge.
     pub(crate) extra_blocked_paths: Vec<Glob>,
-    /// Validated size limits (at or below [`FLOOR_LIMITS`]).
-    pub(crate) limits: Limits,
-    /// Whether the Gateway may call `update-branch` when the PR is behind base.
-    pub(crate) update_branch: bool,
-    /// Renovate exception settings.
-    pub(crate) renovate: RenovatePolicy,
 }
 
-/// The result of reading `.github/auto-merge.json` from the base commit.
+/// The result of reading `.github/auto_merge.json` from the base commit.
 #[derive(Debug)]
 pub(crate) enum PolicyLoad {
     /// The policy file does not exist at the base commit.
@@ -95,22 +78,18 @@ pub(crate) enum PolicyLoad {
     Loaded(Policy),
 }
 
-/// Why `.github/auto-merge.json` failed validation.
+/// Why `.github/auto_merge.json` failed validation.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PolicyError {
     /// The JSON failed to parse or contained an unknown field or schema version.
     #[error("invalid auto-merge policy JSON: {0}")]
     Json(#[from] serde_json::Error),
-    /// A declared size limit exceeded the hard-coded floor.
-    #[error("policy limit `{field}` ({value}) exceeds hard floor ({floor})")]
-    LimitExceedsFloor {
-        /// The offending field name.
-        field: &'static str,
-        /// The requested value.
-        value: u32,
-        /// The hard-coded floor.
-        floor: u32,
-    },
+    /// The `allow` list declared no kinds.
+    #[error("auto-merge policy allow list must not be empty")]
+    EmptyAllow,
+    /// The `allow` list repeated a kind.
+    #[error("auto-merge policy allow list repeats `{0}`")]
+    DuplicateAllow(&'static str),
     /// Too many entries in `extra_blocked_paths`.
     #[error("policy declares {count} extra_blocked_paths; maximum is {MAX_EXTRA_BLOCKED_PATHS}")]
     TooManyBlockedPaths {
@@ -130,68 +109,26 @@ struct RawPolicy {
         reason = "deserialization enforces the exact schema identifier"
     )]
     schema: PolicySchema,
-    level: AutoMergeLevel,
+    allow: Vec<AutoMergeKind>,
     #[serde(default)]
     extra_blocked_paths: Vec<String>,
-    #[serde(default)]
-    limits: RawLimits,
-    #[serde(default = "default_true")]
-    update_branch: bool,
-    #[serde(default)]
-    renovate: RenovatePolicy,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawLimits {
-    #[serde(default = "default_changed_lines")]
-    changed_lines: u32,
-    #[serde(default = "default_changed_files")]
-    changed_files: u32,
-    #[serde(default = "default_deleted_files")]
-    deleted_files: u32,
-}
-
-impl Default for RawLimits {
-    fn default() -> Self {
-        Self {
-            changed_lines: FLOOR_LIMITS.changed_lines,
-            changed_files: FLOOR_LIMITS.changed_files,
-            deleted_files: FLOOR_LIMITS.deleted_files,
-        }
-    }
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_changed_lines() -> u32 {
-    FLOOR_LIMITS.changed_lines
-}
-
-fn default_changed_files() -> u32 {
-    FLOOR_LIMITS.changed_files
-}
-
-fn default_deleted_files() -> u32 {
-    FLOOR_LIMITS.deleted_files
 }
 
 impl Policy {
-    /// Parses and validates `.github/auto-merge.json` bytes.
+    /// Parses and validates `.github/auto_merge.json` bytes.
     pub(crate) fn parse_json(bytes: &[u8]) -> Result<Self, PolicyError> {
         parse_policy_json(bytes)
     }
 
-    /// Effective level capped by the Gateway's `max_level`.
-    pub(crate) fn effective_level(&self, max_level: AutoMergeLevel) -> AutoMergeLevel {
-        self.level.min(max_level)
+    /// Whether the repository policy includes `kind`.
+    pub(crate) fn allows(&self, kind: AutoMergeKind) -> bool {
+        self.allow.contains(&kind)
     }
 }
 
 fn parse_policy_json(bytes: &[u8]) -> Result<Policy, PolicyError> {
     let raw: RawPolicy = serde_json::from_slice(bytes)?;
+    validate_allow(&raw.allow)?;
     if raw.extra_blocked_paths.len() > MAX_EXTRA_BLOCKED_PATHS {
         return Err(PolicyError::TooManyBlockedPaths {
             count: raw.extra_blocked_paths.len(),
@@ -202,115 +139,105 @@ fn parse_policy_json(bytes: &[u8]) -> Result<Policy, PolicyError> {
         .into_iter()
         .map(Glob::parse)
         .collect::<Result<Vec<_>, _>>()?;
-
-    let limits = validate_limits(&raw.limits)?;
     Ok(Policy {
-        level: raw.level,
+        allow: raw.allow,
         extra_blocked_paths,
-        limits,
-        update_branch: raw.update_branch,
-        renovate: raw.renovate,
     })
 }
 
-fn validate_limits(raw: &RawLimits) -> Result<Limits, PolicyError> {
-    check_floor(
-        "changed_lines",
-        raw.changed_lines,
-        FLOOR_LIMITS.changed_lines,
-    )?;
-    check_floor(
-        "changed_files",
-        raw.changed_files,
-        FLOOR_LIMITS.changed_files,
-    )?;
-    check_floor(
-        "deleted_files",
-        raw.deleted_files,
-        FLOOR_LIMITS.deleted_files,
-    )?;
-    Ok(Limits {
-        changed_lines: raw.changed_lines,
-        changed_files: raw.changed_files,
-        deleted_files: raw.deleted_files,
-    })
-}
-
-fn check_floor(field: &'static str, value: u32, floor: u32) -> Result<(), PolicyError> {
-    if value > floor {
-        Err(PolicyError::LimitExceedsFloor {
-            field,
-            value,
-            floor,
-        })
-    } else {
-        Ok(())
+fn validate_allow(allow: &[AutoMergeKind]) -> Result<(), PolicyError> {
+    if allow.is_empty() {
+        return Err(PolicyError::EmptyAllow);
     }
+    let mut seen = BTreeSet::new();
+    if let Some(kind) = allow.iter().copied().find(|kind| !seen.insert(*kind)) {
+        return Err(PolicyError::DuplicateAllow(kind.as_str()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn policy(json: &str) -> Result<Policy, PolicyError> {
+        Policy::parse_json(json.as_bytes())
+    }
+
+    fn assert_old_field_rejected(old_field: &str) {
+        let json = format!(
+            r#"{{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],{old_field}}}"#
+        );
+        assert!(
+            matches!(policy(&json), Err(PolicyError::Json(_))),
+            "{old_field}"
+        );
+    }
+
     #[test]
-    fn parses_minimal_valid_policy_with_floor_defaults() -> Result<(), PolicyError> {
-        let json = br#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#;
-        let policy = Policy::parse_json(json)?;
-        assert_eq!(policy.level, AutoMergeLevel::L1);
-        assert_eq!(policy.limits, FLOOR_LIMITS);
-        assert!(policy.update_branch);
-        assert!(!policy.renovate.allow_lockfile_updates);
+    fn parses_explicit_allow_list_and_defaults_extra_blocked_paths() -> Result<(), PolicyError> {
+        let policy = policy(
+            r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"]}"#,
+        )?;
+        assert_eq!(
+            policy.allow,
+            vec![
+                AutoMergeKind::Docs,
+                AutoMergeKind::Test,
+                AutoMergeKind::Refactor,
+                AutoMergeKind::Renovate,
+            ]
+        );
+        assert!(policy.allows(AutoMergeKind::Docs));
+        assert!(policy.allows(AutoMergeKind::Test));
+        assert!(policy.extra_blocked_paths.is_empty());
         Ok(())
     }
 
     #[test]
-    fn rejects_limits_above_floor_and_unknown_fields() {
-        let over_lines = br#"{
-            "schema":"agent-platform/auto-merge-policy/v1",
-            "level":"L1",
-            "limits":{"changed_lines":301}
-        }"#;
+    fn rejects_empty_duplicate_or_unknown_allow_entries_and_old_fields() {
         assert!(matches!(
-            Policy::parse_json(over_lines),
-            Err(PolicyError::LimitExceedsFloor {
-                field: "changed_lines",
-                value: 301,
-                floor: 300
-            })
+            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":[]}"#),
+            Err(PolicyError::EmptyAllow)
         ));
-
-        let unknown = br#"{
-            "schema":"agent-platform/auto-merge-policy/v1",
-            "level":"L0",
-            "allow_paths":["src/**"]
-        }"#;
         assert!(matches!(
-            Policy::parse_json(unknown),
+            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","docs"]}"#),
+            Err(PolicyError::DuplicateAllow("docs"))
+        ));
+        assert!(matches!(
+            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["release"]}"#),
             Err(PolicyError::Json(_))
         ));
 
-        let bad_schema = br#"{
-            "schema":"agent-platform/auto-merge-policy/v2",
-            "level":"L0"
-        }"#;
-        assert!(matches!(
-            Policy::parse_json(bad_schema),
-            Err(PolicyError::Json(_))
-        ));
+        [
+            r#""level":"L1""#,
+            r#""limits":{"changed_lines":300}"#,
+            r#""renovate":{"allow_lockfile_updates":true}"#,
+            r#""update_branch":false"#,
+            r#""allow_paths":["src/**"]"#,
+        ]
+        .into_iter()
+        .for_each(assert_old_field_rejected);
+
+        let bad_schema = r#"{"schema":"agent-platform/auto-merge-policy/v2","allow":["docs"]}"#;
+        assert!(matches!(policy(bad_schema), Err(PolicyError::Json(_))));
     }
 
     #[test]
-    fn effective_level_never_exceeds_gateway_cap() -> Result<(), PolicyError> {
-        let json = br#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#;
-        let policy = Policy::parse_json(json)?;
-        assert_eq!(
-            policy.effective_level(AutoMergeLevel::L0),
-            AutoMergeLevel::L0
+    fn extra_blocked_paths_are_capped_and_validated() {
+        let too_many: Vec<String> = (0..=MAX_EXTRA_BLOCKED_PATHS)
+            .map(|n| format!("\"path-{n}.md\""))
+            .collect();
+        let json = format!(
+            r#"{{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],"extra_blocked_paths":[{}]}}"#,
+            too_many.join(",")
         );
-        assert_eq!(
-            policy.effective_level(AutoMergeLevel::L1),
-            AutoMergeLevel::L1
-        );
-        Ok(())
+        assert!(matches!(
+            policy(&json),
+            Err(PolicyError::TooManyBlockedPaths { .. })
+        ));
+
+        let bad_glob = r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],"extra_blocked_paths":["/absolute"]}"#;
+        assert!(matches!(policy(bad_glob), Err(PolicyError::InvalidGlob(_))));
     }
 }

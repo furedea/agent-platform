@@ -9,8 +9,8 @@ use crate::support::harness::{Harness, Options, REPO};
 
 pub(crate) const BASE_SHA: &str = "1111111111111111111111111111111111111111";
 pub(crate) const HEAD_SHA: &str = "2222222222222222222222222222222222222222";
-pub(crate) const DEFAULT_POLICY: &str =
-    r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#;
+pub(crate) const DEFAULT_POLICY: &str = r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"]}"#;
+pub(crate) const ALL_KINDS: &[&str] = &["docs", "test", "refactor", "renovate"];
 
 pub(crate) fn pull_path() -> String {
     format!("/repos/{REPO}/pulls/7")
@@ -29,7 +29,7 @@ pub(crate) fn update_branch_path() -> String {
 }
 
 pub(crate) fn contents_path() -> String {
-    format!("/repos/{REPO}/contents/.github/auto-merge.json")
+    format!("/repos/{REPO}/contents/.github/auto_merge.json")
 }
 
 pub(crate) fn check_runs_path() -> String {
@@ -59,7 +59,7 @@ pub(crate) fn request() -> Value {
 
 pub(crate) async fn auto_merge_harness() -> Harness {
     Harness::start_with(&Options {
-        auto_merge_max_level: Some("L1"),
+        auto_merge_allow: Some(ALL_KINDS),
         ..Options::default()
     })
     .await

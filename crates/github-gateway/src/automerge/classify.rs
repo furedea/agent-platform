@@ -84,6 +84,10 @@ mod tests {
             Some(AutoMergeCategory::Permission)
         );
         assert_eq!(
+            classify_floor(".github/auto_merge.json"),
+            Some(AutoMergeCategory::Permission)
+        );
+        assert_eq!(
             classify_floor(".github/auto-merge.json"),
             Some(AutoMergeCategory::Permission)
         );

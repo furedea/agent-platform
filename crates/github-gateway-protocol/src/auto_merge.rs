@@ -28,15 +28,31 @@ pub struct PrAutoMergeParams {
     pub number: IssueNumber,
 }
 
-/// The auto-merge autonomy level selected by repository policy and capped by Gateway config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-pub enum AutoMergeLevel {
-    /// Documentation typo and formatting changes only.
-    #[serde(rename = "L0")]
-    L0,
-    /// `docs:`, `test:`, non-breaking `chore:` (Renovate patch/minor or GHSA), and small `refactor:`.
-    #[serde(rename = "L1")]
-    L1,
+/// The kind of pull request an auto-merge policy may allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoMergeKind {
+    /// `docs:` documentation-only changes with the stricter size limits.
+    Docs,
+    /// `test:` test-only changes.
+    Test,
+    /// `refactor:` small non-breaking refactors.
+    Refactor,
+    /// Renovate `chore:` patch/minor or GHSA dependency updates.
+    Renovate,
+}
+
+impl AutoMergeKind {
+    /// The lowercase wire name of this kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Docs => "docs",
+            Self::Test => "test",
+            Self::Refactor => "refactor",
+            Self::Renovate => "renovate",
+        }
+    }
 }
 
 /// The five hard-block categories (A through E) that force manual review.
@@ -89,8 +105,8 @@ pub struct AutoMergeMerged {
     pub head_sha: ObjectId,
     /// The resulting squash commit SHA returned by GitHub.
     pub merge_sha: ObjectId,
-    /// The effective auto-merge level under which it was merged.
-    pub level: AutoMergeLevel,
+    /// The kind under which it was eligible and merged.
+    pub kind: AutoMergeKind,
 }
 
 /// Details of a pull request that `pr.auto_merge` refused to merge.

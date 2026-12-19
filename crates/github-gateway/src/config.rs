@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use github_gateway_protocol::{AutoMergeLevel, Repository};
+use github_gateway_protocol::{AutoMergeKind, Repository};
 use serde::{Deserialize, Serialize};
 
 /// The default limit on the size of one request, in bytes.
@@ -38,25 +38,26 @@ pub struct GatewayConfig {
     /// unless that token has `workflows` write.
     #[serde(default)]
     pub step_up: Option<StepUpConfig>,
-    /// Gateway-level cap and serialisation timeout for `pr.auto_merge`. Disabled when absent.
+    /// Gateway-level allowlist and serialisation timeout for `pr.auto_merge`. Disabled when
+    /// absent.
     #[serde(default)]
     pub auto_merge: Option<AutoMergeConfig>,
 }
 
 /// Gateway-level configuration for `pr.auto_merge`.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutoMergeConfig {
-    /// Maximum autonomy level across all repositories (repository policy cannot exceed this).
-    #[serde(default = "default_auto_merge_level")]
-    pub max_level: AutoMergeLevel,
+    /// Kinds the Gateway may auto-merge (intersected with each repository's policy).
+    #[serde(default = "default_auto_merge_allow")]
+    pub allow: Vec<AutoMergeKind>,
     /// Maximum time in seconds to wait for a repository's serialisation slot.
     #[serde(default = "default_serialization_wait_seconds")]
     pub serialization_wait_seconds: u64,
 }
 
-fn default_auto_merge_level() -> AutoMergeLevel {
-    AutoMergeLevel::L0
+fn default_auto_merge_allow() -> Vec<AutoMergeKind> {
+    vec![AutoMergeKind::Docs]
 }
 
 fn default_serialization_wait_seconds() -> u64 {

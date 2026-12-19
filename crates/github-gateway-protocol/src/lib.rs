@@ -24,7 +24,7 @@ pub use approval::{
     Sha256DigestError, WorkflowChange, WorkflowChangeKind,
 };
 pub use auto_merge::{
-    AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeLevel, AutoMergeMerged,
+    AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeKind, AutoMergeMerged,
     AutoMergeOutcome, AutoMergePending, AutoMergeReason, PendingState, PrAutoMergeParams,
 };
 pub use error_response::{

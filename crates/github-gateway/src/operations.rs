@@ -107,7 +107,7 @@ impl Operations {
         Ok(Self {
             approvals,
             step_up,
-            auto_merge: config.auto_merge,
+            auto_merge: config.auto_merge.clone(),
             auto_merge_locks: Arc::new(Mutex::new(HashSet::new())),
             step_up_mode,
             verifier,

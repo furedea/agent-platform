@@ -116,22 +116,28 @@ unknown op or field is `invalid_request`.
 returns `auto_merge_disabled` without calling GitHub. When enabled, the Gateway reads the pull
 request metadata, its paginated files, its bounded unified diff, check runs and combined commit
 status for the inspected head commit, base-branch rulesets, unresolved review threads, and
-`.github/auto-merge.json` strictly from the base commit (`ref=<base_sha>`, never the PR head). A
+`.github/auto_merge.json` strictly from the base commit (`ref=<base_sha>`, never the PR head). A
 missing or invalid policy is `blocked`.
 
-The pure `automerge::evaluate` core combines the A through E floors, policy limits, diff
+The repository policy lists the allowed kinds (`docs`, `test`, `refactor`, `renovate`) in a
+non-empty, duplicate-free `allow` list plus optional `extra_blocked_paths`; the Gateway
+configuration's `allow` list (default `["docs"]`) and repository list are intersected. Size limits
+are fixed: `docs` allows 100 lines, 5 files, and 0 deletions, while other kinds allow 300 lines, 15
+files, and 3 deletions.
+
+The pure `automerge::evaluate` core combines the A through E floors, the allow intersection, diff
 suppression scan, Renovate exception, required checks, mergeability, and review-thread state into a
 fail-closed `blocked`, `pending`, or eligible verdict. API errors, malformed answers, an incomplete
 diff, or a diff over the evaluation bound fail closed with a refusal. Every evaluation appends a
 `pr.auto_merge.evaluation` audit record with the repository, pull request number, inspected
-`head_sha`, verdict, and reasons.
+`head_sha`, verdict, reasons, and—when merged—the `kind`.
 
 Requests are serialized per repository in-process: a second request for the same repository while
 one is in flight returns `pending` with state `busy` and a 15-second retry delay immediately, while
 requests for different repositories do not block each other. An eligible pull request is
 squash-merged with `PUT /pulls/{n}/merge`, `merge_method: "squash"`, and `sha` pinned to the
 inspected head commit; a 409 (head moved concurrently) or 405 (no longer mergeable) blocks without
-retrying. When the pull request is `behind` and policy allows `update_branch`, the Gateway calls
+retrying. When the pull request is `behind`, the Gateway always calls
 `PUT /pulls/{n}/update-branch` with `expected_head_sha` pinned to the inspected head and returns
 `pending` (`branch_updated`) on success; a 409 or 422 blocks without merging.
 

@@ -1,13 +1,14 @@
-use github_gateway_protocol::{AutoMergeCategory, AutoMergeLevel, BoundedText};
+use github_gateway_protocol::{AutoMergeCategory, AutoMergeKind, BoundedText};
 
 use super::{
-    Analysis, LimitViolation, Policy, PrFile, category_label, commit_label, level_label,
+    Analysis, LimitViolation, Policy, PrFile, category_label, commit_label, kind_enabled,
     push_reason,
 };
 use crate::automerge::classify::classify_change;
 use crate::automerge::diff_scan::scan_added_suppressions;
 use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible};
 use crate::automerge::limits::{FileChurn, check_limits};
+use crate::automerge::policy::{FLOOR_LIMITS, Limits};
 use crate::automerge::version_bump::all_bumps_are_patch_or_minor_or_ghsa;
 
 pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
@@ -37,18 +38,32 @@ pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
 
 pub(super) fn analyze_commit_type(analysis: &mut Analysis<'_, '_>) {
     let pull = analysis.input.pull;
-    let commit_type = AllowedCommitType::from_title(pull.title, pull.body, analysis.level);
-    if commit_type.is_none() {
-        push_reason(
+    let commit_type = AllowedCommitType::from_title(pull.title, pull.body);
+    match commit_type {
+        Some(commit_type) => analyze_allowed_commit_type(analysis, commit_type),
+        None => push_reason(
             &mut analysis.reasons,
             AutoMergeCategory::Eligibility,
-            format!(
-                "pull request title is not an allowed {} commit without a breaking-change footer",
-                level_label(analysis.level)
-            ),
-        );
+            "pull request title is not an allowed docs, test, refactor, or chore commit without a breaking-change footer",
+        ),
     }
     analysis.commit_type = commit_type;
+}
+
+fn analyze_allowed_commit_type(analysis: &mut Analysis<'_, '_>, commit_type: AllowedCommitType) {
+    let kind = commit_type.kind();
+    analysis.kind = Some(kind);
+    if kind_enabled(analysis, kind) {
+        return;
+    }
+    push_reason(
+        &mut analysis.reasons,
+        AutoMergeCategory::Eligibility,
+        format!(
+            "{}: pull requests are not allowed by both repository and Gateway auto-merge policy",
+            commit_label(commit_type)
+        ),
+    );
 }
 
 pub(super) fn analyze_renovate(analysis: &mut Analysis<'_, '_>) {
@@ -70,10 +85,9 @@ fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
             .author_login
             .is_some_and(|login| login.eq_ignore_ascii_case("renovate[bot]"));
     let c_paths_eligible = analysis.input.files.iter().all(renovate_path_eligible);
-    analysis.level == AutoMergeLevel::L1
+    kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)
         && author_ok
-        && analysis.policy.renovate.allow_lockfile_updates
         && all_bumps_are_patch_or_minor_or_ghsa(analysis.input.diff, pull.body)
         && c_paths_eligible
 }
@@ -212,7 +226,7 @@ pub(super) fn analyze_diff_and_limits(analysis: &mut Analysis<'_, '_>) {
             deletions: file.deletions,
         })
         .collect();
-    let limits = analysis.policy.limits.effective(analysis.level);
+    let limits = analysis.kind.map_or(FLOOR_LIMITS, Limits::for_kind);
     for violation in check_limits(&churn, limits) {
         let detail = limit_detail(&violation);
         push_reason(

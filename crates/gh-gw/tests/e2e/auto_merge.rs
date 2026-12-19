@@ -8,8 +8,7 @@ use crate::support::harness::{Harness, REPO};
 const BASE_SHA: &str = "1111111111111111111111111111111111111111";
 const HEAD_SHA: &str = "2222222222222222222222222222222222222222";
 const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
-const POLICY_BASE64: &str =
-    "eyJzY2hlbWEiOiJhZ2VudC1wbGF0Zm9ybS9hdXRvLW1lcmdlLXBvbGljeS92MSIsImxldmVsIjoiTDEifQ==";
+const POLICY_BASE64: &str = "eyJzY2hlbWEiOiJhZ2VudC1wbGF0Zm9ybS9hdXRvLW1lcmdlLXBvbGljeS92MSIsImFsbG93IjpbImRvY3MiLCJ0ZXN0IiwicmVmYWN0b3IiLCJyZW5vdmF0ZSJdfQ==";
 
 fn pull_path() -> String {
     format!("/repos/{REPO}/pulls/7")
@@ -35,14 +34,18 @@ fn pull_metadata(title: &str) -> Value {
 }
 
 fn stub_policy(harness: &Harness) {
+    stub_policy_with(harness, POLICY_BASE64);
+}
+
+fn stub_policy_with(harness: &Harness, content: &str) {
     harness.github.on(
-        Route::get(&format!("/repos/{REPO}/contents/.github/auto-merge.json"))
+        Route::get(&format!("/repos/{REPO}/contents/.github/auto_merge.json"))
             .with_param("ref", BASE_SHA),
         Answer::ok(&json!({
             "type": "file",
             "encoding": "base64",
-            "content": POLICY_BASE64,
-            "size": 60,
+            "content": content,
+            "size": 94,
         })),
     );
 }
@@ -139,6 +142,7 @@ async fn an_eligible_pull_request_is_merged_and_its_merge_commit_reported() {
 
     assert!(run.is_success(), "{run:?}");
     assert!(run.stdout.contains("merged"), "{run:?}");
+    assert!(run.stdout.contains("as docs"), "{run:?}");
     assert!(run.stdout.contains(MERGE_SHA), "{run:?}");
     assert!(run.stdout.contains(HEAD_SHA), "{run:?}");
     assert!(run.stderr.is_empty(), "{run:?}");
@@ -185,7 +189,13 @@ async fn with_json_the_auto_merge_outcome_is_printed_as_the_protocol_response() 
     assert_eq!(printed["result"]["outcome"], "merged");
     assert_eq!(printed["result"]["head_sha"], HEAD_SHA);
     assert_eq!(printed["result"]["merge_sha"], MERGE_SHA);
-    assert_eq!(printed["result"]["level"], "L1");
+    assert_eq!(printed["result"]["kind"], "docs");
+    let audit = harness
+        .audit()
+        .into_iter()
+        .find(|record| record["op"] == "pr.auto_merge.evaluation")
+        .unwrap();
+    assert_eq!(audit["kind"], "docs");
 }
 
 #[tokio::test]
@@ -221,5 +231,32 @@ async fn a_pending_checks_running_pull_request_is_summarised_and_not_merged() {
     assert!(run.stdout.contains("pending"), "{run:?}");
     assert!(run.stdout.contains("checks_running"), "{run:?}");
     assert!(run.stdout.contains("retry after 30s"), "{run:?}");
+    assert!(harness.github.calls_to(&merge_route()).is_empty());
+}
+
+#[tokio::test]
+async fn a_docs_only_repository_policy_blocks_a_refactor_pr() {
+    let harness = Harness::start_auto_merge().await;
+    harness.github.on(
+        Route::get(&pull_path()),
+        Answer::ok(&pull_metadata("refactor: tidy helper")),
+    );
+    stub_policy_with(
+        &harness,
+        "eyJzY2hlbWEiOiJhZ2VudC1wbGF0Zm9ybS9hdXRvLW1lcmdlLXBvbGljeS92MSIsImFsbG93IjpbImRvY3MiXX0=",
+    );
+    stub_files_and_diff(&harness);
+    stub_checks_and_rules(&harness, "completed", Some("success"));
+
+    let run = harness
+        .gh_gw(
+            harness.dir.path(),
+            &["pr", "auto-merge", "--repo", REPO, "--number", "7"],
+        )
+        .await;
+
+    assert!(run.is_success(), "{run:?}");
+    assert!(run.stdout.contains("blocked"), "{run:?}");
+    assert!(run.stdout.contains("eligibility"), "{run:?}");
     assert!(harness.github.calls_to(&merge_route()).is_empty());
 }

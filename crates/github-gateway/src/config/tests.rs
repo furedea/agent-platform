@@ -96,6 +96,28 @@ fn step_up_mode_defaults_to_admin_and_accepts_inline_and_admin() {
 }
 
 #[test]
+fn auto_merge_allow_defaults_to_docs_and_accepts_explicit_kinds() {
+    let default: AutoMergeConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(default.allow, vec![AutoMergeKind::Docs]);
+    assert_eq!(default.serialization_wait_seconds, 120);
+
+    let explicit: AutoMergeConfig = serde_json::from_value(serde_json::json!({
+        "allow": ["docs", "refactor"],
+        "serialization_wait_seconds": 5,
+    }))
+    .unwrap();
+    assert_eq!(
+        explicit.allow,
+        vec![AutoMergeKind::Docs, AutoMergeKind::Refactor]
+    );
+    assert_eq!(explicit.serialization_wait_seconds, 5);
+    assert!(
+        serde_json::from_value::<AutoMergeConfig>(serde_json::json!({ "max_level": "L1" }))
+            .is_err()
+    );
+}
+
+#[test]
 fn inline_step_up_does_not_need_an_admin_socket() {
     let mut gateway = serde_json::json!({
         "token_path": "/t", "state_dir": "/s", "mirrors_dir": "/m", "audit_log_path": "/a",

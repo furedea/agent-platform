@@ -51,19 +51,19 @@ impl Harness {
         Self::start_inner(step_up, None).await
     }
 
-    /// Starts a Gateway with `pr.auto_merge` enabled at `L1`.
+    /// Starts a Gateway with `pr.auto_merge` enabled for every kind.
     pub(crate) async fn start_auto_merge() -> Self {
-        Self::start_inner(false, Some("L1")).await
+        Self::start_inner(false, Some(&["docs", "test", "refactor", "renovate"])).await
     }
 
-    async fn start_inner(step_up: bool, auto_merge_level: Option<&str>) -> Self {
+    async fn start_inner(step_up: bool, auto_merge_allow: Option<&[&str]>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let github = FakeGithub::start().await;
         let remotes = Remotes::new(dir.path().join("remotes"));
         std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
         let mut config = config(dir.path(), &github.url(), &remotes.template());
         config["step_up"] = json!(step_up.then(failing_mint));
-        enable_auto_merge(&mut config, auto_merge_level);
+        enable_auto_merge(&mut config, auto_merge_allow);
         let config: GatewayConfig = serde_json::from_value(config).unwrap();
         let gateway = Arc::new(Gateway::new(&config, Arc::new(NoOwnerVerifier)).unwrap());
         let socket = dir.path().join("gateway.sock");
@@ -151,9 +151,9 @@ fn listen(socket: &Path, gateway: &Arc<Gateway>) -> Mode {
 
 /// Step-up approval with a mint command that never succeeds, since these tests never get as far
 /// as the owner's approval.
-fn enable_auto_merge(config: &mut Value, level: Option<&str>) {
-    if let Some(level) = level {
-        config["auto_merge"] = json!({ "max_level": level });
+fn enable_auto_merge(config: &mut Value, allow: Option<&[&str]>) {
+    if let Some(allow) = allow {
+        config["auto_merge"] = json!({ "allow": allow });
     }
 }
 

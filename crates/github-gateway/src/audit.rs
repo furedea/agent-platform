@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use github_gateway_protocol::{AutoMergeLevel, ErrorCause};
+use github_gateway_protocol::{AutoMergeKind, ErrorCause};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -132,8 +132,8 @@ pub(crate) struct AutoMergeAudit<'a> {
     pub(crate) head_sha: &'a str,
     /// What the read-only evaluation decided.
     pub(crate) verdict: AutoMergeVerdict,
-    /// The effective autonomy level, when policy loaded.
-    pub(crate) level: Option<AutoMergeLevel>,
+    /// The kind under which the pull request was eligible and merged.
+    pub(crate) kind: Option<AutoMergeKind>,
     /// The pending state's wire name, when the verdict is pending.
     pub(crate) state: Option<&'static str>,
     /// One line per blocking or pending reason.
@@ -150,7 +150,7 @@ struct AutoMergeAuditRecord<'a> {
     head_sha: &'a str,
     verdict: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    level: Option<AutoMergeLevel>,
+    kind: Option<AutoMergeKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<&'static str>,
     reasons: &'a [String],
@@ -222,7 +222,7 @@ impl AuditLog {
             number: evaluation.number,
             head_sha: evaluation.head_sha,
             verdict: evaluation.verdict.as_str(),
-            level: evaluation.level,
+            kind: evaluation.kind,
             state: evaluation.state,
             reasons: evaluation.reasons,
         };

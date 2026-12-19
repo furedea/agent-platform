@@ -122,7 +122,6 @@ fn mergeability_pending(analysis: &mut Analysis<'_, '_>) -> bool {
     let pull = analysis.input.pull;
     let state = pull.mergeable_state;
     if state == Some("behind") {
-        check_behind_policy(analysis);
         return false;
     }
     if state == Some("clean") {
@@ -140,17 +139,6 @@ fn mergeability_pending(analysis: &mut Analysis<'_, '_>) -> bool {
         return check_unknown_mergeable(analysis);
     }
     false
-}
-
-fn check_behind_policy(analysis: &mut Analysis<'_, '_>) {
-    if analysis.policy.update_branch {
-        return;
-    }
-    push_reason(
-        &mut analysis.reasons,
-        AutoMergeCategory::Eligibility,
-        "pull request branch is behind the base branch and policy disallows updating it",
-    );
 }
 
 fn check_clean_mergeable(analysis: &mut Analysis<'_, '_>) -> bool {
@@ -207,7 +195,7 @@ pub(super) fn analyze_waiting(analysis: &mut Analysis<'_, '_>) {
         analysis.pending.push(PendingState::ReviewThreadsUnresolved);
     }
     let behind = analysis.input.pull.mergeable_state == Some("behind");
-    if behind && analysis.policy.update_branch {
+    if behind {
         analysis.pending.push(PendingState::BranchUpdated);
     }
 }

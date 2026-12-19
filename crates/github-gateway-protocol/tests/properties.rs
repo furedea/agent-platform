@@ -12,8 +12,8 @@
 use std::ops::RangeInclusive;
 
 use github_gateway_protocol::{
-    ApprovalId, ApprovalRecord, ErrorResponse, HttpStatus, Label, ObjectId, Request, Response,
-    RunLimit, Sha256Digest, Title,
+    ApprovalId, ApprovalRecord, AutoMergeKind, ErrorResponse, HttpStatus, Label, ObjectId, Request,
+    Response, RunLimit, Sha256Digest, Title,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -286,6 +286,20 @@ proptest! {
         });
 
         prop_assert_eq!(json_round_trip::<ApprovalRecord>(&wire), Ok(wire.clone()));
+    }
+
+    #[test]
+    fn auto_merge_kind_round_trips_only_its_lowercase_names(
+        kind in prop::sample::select(vec![
+            AutoMergeKind::Docs,
+            AutoMergeKind::Test,
+            AutoMergeKind::Refactor,
+            AutoMergeKind::Renovate,
+        ]),
+    ) {
+        let name = kind.as_str();
+        prop_assert!(matches!(name, "docs" | "test" | "refactor" | "renovate"));
+        prop_assert_eq!(json_round_trip::<AutoMergeKind>(&json!(name)), Ok(json!(name)));
     }
 
     #[test]

@@ -2,8 +2,24 @@ use super::*;
 use crate::automerge::policy::Policy;
 use github_gateway_protocol::{FileStatus, NonEmptyText};
 
+mod policy;
+
+const ALL_KINDS: [AutoMergeKind; 4] = [
+    AutoMergeKind::Docs,
+    AutoMergeKind::Test,
+    AutoMergeKind::Refactor,
+    AutoMergeKind::Renovate,
+];
+const ALL_ALLOW_POLICY: &str = r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"]}"#;
+const DOCS_ONLY_POLICY: &str =
+    r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"]}"#;
+
 fn loaded_policy(json: &str) -> PolicyLoad {
     PolicyLoad::Loaded(Policy::parse_json(json.as_bytes()).unwrap_or_else(|_| panic!("policy")))
+}
+
+fn allowed_policy() -> PolicyLoad {
+    loaded_policy(ALL_ALLOW_POLICY)
 }
 
 fn facts<'a>(title: &'a str, body: &'a str) -> PullRequestFacts<'a> {
@@ -48,7 +64,7 @@ fn input<'a>(
 ) -> EvaluationInput<'a> {
     EvaluationInput {
         policy,
-        max_level: AutoMergeLevel::L1,
+        gateway_allow: &ALL_KINDS,
         pull,
         files,
         diff,
@@ -89,7 +105,7 @@ fn missing_policy_is_blocked() {
 
 #[test]
 fn allowed_docs_change_is_eligible() {
-    let policy = loaded_policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#);
+    let policy = allowed_policy();
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
         name: "ci",
@@ -109,14 +125,14 @@ fn allowed_docs_change_is_eligible() {
     assert_eq!(
         evaluate(&input),
         Verdict::Eligible {
-            level: AutoMergeLevel::L1
+            kind: AutoMergeKind::Docs
         }
     );
 }
 
 #[test]
 fn blocked_mergeable_state_with_running_required_check_is_pending() {
-    let policy = loaded_policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#);
+    let policy = allowed_policy();
     let mut pull = facts("docs: edit", "");
     pull.mergeable = Some(true);
     pull.mergeable_state = Some("blocked");
@@ -147,7 +163,7 @@ fn blocked_mergeable_state_with_running_required_check_is_pending() {
 
 #[test]
 fn blocked_mergeable_state_with_unresolved_thread_is_pending() {
-    let policy = loaded_policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#);
+    let policy = allowed_policy();
     let mut pull = facts("docs: edit", "");
     pull.mergeable = Some(true);
     pull.mergeable_state = Some("blocked");
@@ -179,7 +195,7 @@ fn blocked_mergeable_state_with_unresolved_thread_is_pending() {
 
 #[test]
 fn blocked_mergeable_state_with_all_checks_green_stays_blocked() {
-    let policy = loaded_policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#);
+    let policy = allowed_policy();
     let mut pull = facts("docs: edit", "");
     pull.mergeable = Some(true);
     pull.mergeable_state = Some("blocked");
@@ -204,7 +220,7 @@ fn blocked_mergeable_state_with_all_checks_green_stays_blocked() {
 
 #[test]
 fn blocked_mergeable_state_with_mergeable_false_stays_blocked_while_checks_run() {
-    let policy = loaded_policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1"}"#);
+    let policy = allowed_policy();
     let mut pull = facts("docs: edit", "");
     pull.mergeable = Some(false);
     pull.mergeable_state = Some("blocked");
@@ -229,11 +245,9 @@ fn blocked_mergeable_state_with_mergeable_false_stays_blocked_while_checks_run()
 
 #[test]
 fn extra_blocked_paths_blocks_renovate_package_json_update() {
-    let allowed_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1","renovate":{"allow_lockfile_updates":true}}"#,
-    );
+    let allowed_policy = allowed_policy();
     let blocked_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1","renovate":{"allow_lockfile_updates":true},"extra_blocked_paths":["package.json"]}"#,
+        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"],"extra_blocked_paths":["package.json"]}"#,
     );
     let mut pull = facts("chore(deps): update dependency foo to v1.2.3", "");
     pull.author_login = Some("renovate[bot]");
@@ -264,7 +278,7 @@ fn extra_blocked_paths_blocks_renovate_package_json_update() {
             &required
         )),
         Verdict::Eligible {
-            level: AutoMergeLevel::L1
+            kind: AutoMergeKind::Renovate
         }
     );
     let reasons = match evaluate(&input(
@@ -290,11 +304,9 @@ fn extra_blocked_paths_blocks_renovate_package_json_update() {
 
 #[test]
 fn extra_blocked_paths_blocks_renovate_previous_path_on_rename() {
-    let allowed_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1","renovate":{"allow_lockfile_updates":true}}"#,
-    );
+    let allowed_policy = allowed_policy();
     let blocked_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L1","renovate":{"allow_lockfile_updates":true},"extra_blocked_paths":["package.json"]}"#,
+        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"],"extra_blocked_paths":["package.json"]}"#,
     );
     let mut pull = facts("chore(deps): update dependency foo to v1.2.3", "");
     pull.author_login = Some("renovate[bot]");
@@ -328,7 +340,7 @@ fn extra_blocked_paths_blocks_renovate_previous_path_on_rename() {
             &required
         )),
         Verdict::Eligible {
-            level: AutoMergeLevel::L1
+            kind: AutoMergeKind::Renovate
         }
     );
     assert!(matches!(
