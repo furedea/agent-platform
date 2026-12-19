@@ -53,6 +53,7 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
     (AutoMergeCategory::Behavior, "**/ruff.toml"),
     (AutoMergeCategory::Behavior, "**/biome.json"),
     (AutoMergeCategory::Behavior, "**/pyrightconfig.json"),
+    (AutoMergeCategory::Behavior, "**/conftest.py"),
     (AutoMergeCategory::Behavior, "**/pytest.ini"),
     (AutoMergeCategory::Behavior, "**/tox.ini"),
     (AutoMergeCategory::Behavior, "**/mypy.ini"),
@@ -127,15 +128,22 @@ pub(crate) const LOCKFILE_PATTERNS: &[&str] = &[
 pub(crate) const DOCS_PATHS: &[&str] =
     &["**/*.md", "**/*.mdx", "**/*.txt", "**/*.rst", "**/*.adoc"];
 
-/// Allowed paths for `test:` pull requests.
+/// Allowed paths for `test:` pull requests and static test-integrity checks.
 pub(crate) const TEST_PATHS: &[&str] = &[
     "tests/**",
     "crates/**/tests/**",
+    "**/__tests__/**",
     "**/*_test.rs",
     "**/test_*.py",
     "**/*_test.py",
+    "**/*_test.go",
+    "**/*.bats",
     "**/*.test.ts",
     "**/*.spec.ts",
+    "**/*.test.tsx",
+    "**/*.spec.tsx",
+    "**/*.test.js",
+    "**/*.spec.js",
 ];
 
 /// Conventional Commit types allowed for auto-merge.
@@ -172,10 +180,15 @@ impl AllowedCommitType {
     pub(crate) fn allows_path(self, path: &str) -> bool {
         match self {
             Self::Docs => DOCS_PATHS.iter().any(|pat| matches_glob(pat, path)),
-            Self::Test => TEST_PATHS.iter().any(|pat| matches_glob(pat, path)),
+            Self::Test => is_test_path(path),
             Self::Chore | Self::Refactor => true,
         }
     }
+}
+
+/// Whether `path` is a test path eligible for `test:` pull requests.
+pub(crate) fn is_test_path(path: &str) -> bool {
+    TEST_PATHS.iter().any(|pat| matches_glob(pat, path))
 }
 
 /// Whether `path` is a lockfile whose line churn is excluded from Category D size limits.
@@ -253,6 +266,67 @@ mod tests {
         assert_blocks(
             "apps/web/.devcontainer/devcontainer.json",
             AutoMergeCategory::Permission,
+        );
+    }
+
+    #[test]
+    fn python_conftest_is_blocked_as_behavior() {
+        assert_blocks("conftest.py", AutoMergeCategory::Behavior);
+        assert_blocks("tests/conftest.py", AutoMergeCategory::Behavior);
+        assert_blocks(
+            "packages/api/tests/conftest.py",
+            AutoMergeCategory::Behavior,
+        );
+    }
+
+    #[test]
+    fn test_paths_cover_each_supported_language() {
+        let test_paths = [
+            "tests/flow.rs",
+            "crates/app/tests/integration.rs",
+            "src/parser_test.rs",
+            "tests/test_parser.py",
+            "pkg/parser_test.py",
+            "pkg/parser_test.go",
+            "tests/install.bats",
+            "web/__tests__/button.tsx",
+            "src/button.test.ts",
+            "src/button.spec.ts",
+            "src/button.test.tsx",
+            "src/button.spec.tsx",
+            "src/button.test.js",
+            "src/button.spec.js",
+        ];
+        assert!(
+            test_paths.iter().all(|path| is_test_path(path)),
+            "{test_paths:?}"
+        );
+        assert!(
+            test_paths
+                .iter()
+                .all(|path| AllowedCommitType::Test.allows_path(path)),
+            "{test_paths:?}"
+        );
+    }
+
+    #[test]
+    fn non_test_paths_are_not_matched() {
+        let implementation_paths = [
+            "src/lib.rs",
+            "crates/app/src/main.rs",
+            "src/parser.py",
+            "cmd/server/main.go",
+            "web/src/button.ts",
+        ];
+        assert!(
+            implementation_paths.iter().all(|path| !is_test_path(path)),
+            "{implementation_paths:?}"
+        );
+        assert!(
+            implementation_paths
+                .iter()
+                .all(|path| !AllowedCommitType::Test.allows_path(path)),
+            "{implementation_paths:?}"
         );
     }
 }

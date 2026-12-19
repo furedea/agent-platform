@@ -52,6 +52,11 @@ caller from smuggling a relaxed policy, unchecked commit, or unsafe merge method
     allows 100 changed lines, 5 files, and 0 deletions; the other kinds allow 300 changed lines, 15
     files, and 3 deletions. `extra_blocked_paths` always wins, including over the Renovate
     exception.
+- Category D static test protection blocks `refactor:` pull requests that touch a test file
+    (including `previous_path` after a rename) and blocks `test:` pull requests that remove a
+    test file, rename or copy it, or delete any line from an existing one; a `test:` pull request
+    may only add test files or add lines to modified test files. `**/conftest.py` is hard-blocked
+    in Category B so pytest fixture overrides require human review.
 - Merging is serialised per repository and executes `PUT /pulls/{n}/merge` with `merge_method:
     "squash"` and `sha` pinned to the inspected head commit (CAS: a concurrent push returns 409 and
     blocks rather than merging an uninspected commit).

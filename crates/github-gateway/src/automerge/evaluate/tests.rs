@@ -3,6 +3,7 @@ use crate::automerge::policy::Policy;
 use github_gateway_protocol::{FileStatus, NonEmptyText};
 
 mod policy;
+mod test_integrity;
 
 const ALL_KINDS: [AutoMergeKind; 4] = [
     AutoMergeKind::Docs,
