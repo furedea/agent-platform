@@ -38,6 +38,12 @@ distinct lists, a change set that changes something) is parsed into its protocol
 anything is sent, so input the Gateway would refuse as `invalid_request` is refused locally, with
 exit code 2, and never reaches the Gateway.
 
+## Dispatching work from an Issue
+
+Create the Issue without `agent:run`. Use `--json` for its number and URL. Then run
+`gh-gw issue edit --repo R --number N --add-label agent:run` to request owner confirmation.
+A refusal leaves the Issue in place. The owner can add the label directly on GitHub.
+
 ## The socket
 
 `--socket <path>`, else the `GITHUB_GATEWAY_SOCKET` environment variable, else

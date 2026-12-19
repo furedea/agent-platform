@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use github_gateway_protocol::{AutoMergeKind, ErrorCause};
+use github_gateway_protocol::{AutoMergeKind, ErrorCause, Repository};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -97,6 +97,23 @@ struct ApprovalAuditRecord {
     outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     github_status: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DispatchDecision {
+    RefusedOnCreate(ErrorCause),
+    Approved(u64),
+    Denied(u64, ErrorCause),
+}
+
+/// A decision about dispatching work from an Issue. No user-provided text is logged.
+#[derive(Debug, Serialize)]
+struct DispatchRecord {
+    timestamp: String,
+    op: &'static str,
+    repository: String,
+    target: Option<Target>,
+    outcome: String,
 }
 
 /// The verdict an auto-merge evaluation reached.
@@ -211,6 +228,34 @@ impl AuditLog {
     /// Appends the record of a step an approval took.
     pub(crate) fn record_approval(&self, step: &ApprovalStep<'_>) {
         report_failure(append(&self.file, &ApprovalAuditRecord::of(step)));
+    }
+
+    pub(crate) fn record_dispatch(&self, repository: &Repository, decision: DispatchDecision) {
+        let (op, target, outcome) = match decision {
+            DispatchDecision::RefusedOnCreate(cause) => (
+                "issue.agent_run.refused",
+                None,
+                AuditOutcome::Refused(cause),
+            ),
+            DispatchDecision::Approved(number) => (
+                "issue.agent_run.approved",
+                Some(Target::Number(number)),
+                AuditOutcome::Done,
+            ),
+            DispatchDecision::Denied(number, cause) => (
+                "issue.agent_run.denied",
+                Some(Target::Number(number)),
+                AuditOutcome::Refused(cause),
+            ),
+        };
+        let record = DispatchRecord {
+            timestamp: now_rfc3339(),
+            op,
+            repository: recorded(repository.as_str()),
+            target,
+            outcome: outcome_name(outcome),
+        };
+        report_failure(append(&self.file, &record));
     }
 
     /// Appends the record of one read-only auto-merge evaluation.

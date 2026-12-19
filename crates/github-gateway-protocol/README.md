@@ -58,9 +58,8 @@ approval binds; every value in it is a string, so the Gateway binds the owner's 
 
 ## Which checks live where
 
-Parsing carries every check that needs only the request itself. The Gateway performs the checks
-that need its configuration or GitHub state, after the request has parsed, and reports them with
-the `ErrorCode`s other than `invalid_request`.
+Parsing checks the request shape. The Gateway then enforces policy and checks GitHub state.
+Only parsing failures use `invalid_request`.
 
 | Check                                                                                                      | When parsing | Gateway, against its state |
 | ---------------------------------------------------------------------------------------------------------- | :----------: | :------------------------: |
@@ -87,6 +86,11 @@ the `ErrorCode`s other than `invalid_request`.
 
 `issue.edit` may target any Issue, and `issue.comment` and `pr.comment` any Issue or pull request,
 in a trusted repository, because lanes update and answer Issues and pull requests the owner opened.
+
+The Gateway refuses `agent:run` in `issue.create.labels` with `agent_run_on_create`. The caller
+must create the Issue first, then add the label in `issue.edit`. A match in `changes.add_labels`
+requires owner confirmation before any write. A refusal returns `owner_not_verified`. Matching
+ignores surrounding whitespace and ASCII case. Other edits, including removals, need no prompt.
 
 GitHub itself still enforces rulesets, App permissions, and workflow-file protection; the Gateway
 does not repeat those (#291 §1).

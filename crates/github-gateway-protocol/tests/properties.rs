@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Every `code` an [`ErrorResponse`] may carry on the wire.
-const ERROR_CODES: [&str; 16] = [
+const ERROR_CODES: [&str; 17] = [
     "invalid_request",
     "payload_too_large",
     "repository_not_allowed",
@@ -34,6 +34,7 @@ const ERROR_CODES: [&str; 16] = [
     "github_unavailable",
     "approval_not_pending",
     "approval_mismatch",
+    "agent_run_on_create",
     "owner_not_verified",
     "auto_merge_disabled",
     "internal",

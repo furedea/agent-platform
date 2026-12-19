@@ -60,7 +60,9 @@ pub enum ErrorCode {
     /// The approval does not match what it binds: the record the owner was shown, the stored
     /// bundle, or the workflow changes the push makes now.
     ApprovalMismatch,
-    /// The owner did not confirm the approval on the device.
+    /// An Issue must exist before the owner can authorize the agent:run label.
+    AgentRunOnCreate,
+    /// The owner did not confirm the requested action.
     OwnerNotVerified,
     /// `pr.auto_merge` is disabled in the Gateway's configuration.
     AutoMergeDisabled,

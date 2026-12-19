@@ -20,7 +20,7 @@ use crate::approval::{ApprovalContent, StoreError, StoredApproval, rfc3339, sha2
 use crate::audit::{ApprovalEvent, ApprovalStep, AuditOutcome};
 use crate::caller::Caller;
 use crate::error::{Outcome, Refusal};
-use crate::owner_verification::OwnerVerifier;
+use crate::owner_verification::verify_owner;
 use crate::step_up::StepUpIssuer;
 use crate::visible::visible_text;
 use crate::workflow_changes::{WorkflowReview, workflow_diff};
@@ -258,16 +258,6 @@ fn require_decidable(approval: &StoredApproval, decision: &ApprovalDecision) -> 
         return Err(store_refusal(StoreError::Mismatch));
     }
     Ok(())
-}
-
-/// Asks the owner, on a thread that may block until they answer.
-async fn verify_owner(verifier: Arc<dyn OwnerVerifier>, reason: String) -> Outcome<()> {
-    let answer = tokio::task::spawn_blocking(move || verifier.verify(&reason))
-        .await
-        .map_err(|_| {
-            Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
-        })?;
-    answer.map_err(|why| Refusal::gateway(ErrorCode::OwnerNotVerified, why.to_string()))
 }
 
 /// What the owner's prompt says they approve.

@@ -309,7 +309,7 @@ pub(crate) struct IssueCreateArgs {
     pub(crate) title: Title,
     #[command(flatten)]
     pub(crate) body: BodyArg,
-    /// A label to apply; repeat for more.
+    /// A label to apply. Add agent:run separately with issue edit.
     #[arg(long = "label", value_parser = parsed::<Label>)]
     pub(crate) labels: Vec<Label>,
     /// An Issue to add the new Issue to as a sub-issue.
@@ -330,7 +330,7 @@ pub(crate) struct IssueEditArgs {
     pub(crate) title: Option<Title>,
     #[command(flatten)]
     pub(crate) body: BodyArg,
-    /// A label to add; repeat for more.
+    /// A label to add. Adding agent:run requires owner confirmation.
     #[arg(long = "add-label", value_parser = parsed::<Label>)]
     pub(crate) add_labels: Vec<Label>,
     /// A label to remove; repeat for more.

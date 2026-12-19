@@ -1,11 +1,13 @@
-//! Confirming that the owner, at the device, approves one push (furedea/agent-platform#13, D2).
-//!
-//! The Gateway asks before it uses an approval, whoever sent the admin request, so a process that
-//! reaches the admin socket still cannot approve without the owner. The prompt itself needs a
-//! user session, so it sits behind [`OwnerVerifier`] and tests use a fake.
+//! Inline owner confirmation for sensitive actions. The Gateway uses a verifier supplied at
+//! startup, so the operation is independent of the owner's device and session.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
+
+use github_gateway_protocol::ErrorCode;
+
+use crate::error::{Outcome, Refusal};
 
 /// How long the owner has to answer the device prompt before it is withdrawn.
 const PROMPT_TIMEOUT: Duration = Duration::from_mins(2);
@@ -56,4 +58,14 @@ impl OwnerVerifier for NoOwnerVerifier {
             "this Gateway has no way to ask the owner",
         ))
     }
+}
+
+/// Asks the owner, on a thread that may block until they answer.
+pub(crate) async fn verify_owner(verifier: Arc<dyn OwnerVerifier>, reason: String) -> Outcome<()> {
+    let answer = tokio::task::spawn_blocking(move || verifier.verify(&reason))
+        .await
+        .map_err(|_| {
+            Refusal::internal("cannot ask the owner: the prompt stopped without an answer")
+        })?;
+    answer.map_err(|why| Refusal::gateway(ErrorCode::OwnerNotVerified, why.to_string()))
 }
