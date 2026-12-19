@@ -27,7 +27,19 @@ function failure(error: unknown) {
   if (/permission|denied|HTTP (401|403)|forbidden|not accessible|unauthorized/i.test(message))
     return "permission";
   if (/ineligible|repository_mismatch/.test(message)) return "ineligible";
+  if (
+    (error instanceof Error && "killed" in error && error.killed === true) ||
+    /transient|HTTP (502|503|504)\b|ETIMEDOUT|ECONNRESET|timed out|timeout/i.test(message)
+  )
+    return "transient";
   return "unknown";
+}
+
+// Retry only transient read failures inside the journaled step. Writes never use this path.
+function read<A>(load: () => Promise<A>) {
+  return Effect.tryPromise({ try: load, catch: failure }).pipe(
+    Effect.retry({ times: 1, while: (reason) => reason === "transient" }),
+  );
 }
 
 function claim(key: string, id: string, replay: boolean) {
@@ -62,7 +74,7 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
       T3.step.try(
         name,
         { returns: Prepared, retry },
-        Effect.tryPromise({ try: () => host.prepare(policy, target, number), catch: failure }),
+        read(() => host.prepare(policy, target, number)),
       );
     const fresh = yield* prepare("authorize");
     if (fresh.outcome === "failed") return yield* stop(failure(fresh.reason));
@@ -112,11 +124,9 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
       const result = yield* T3.step.try(
         `checks-${poll}`,
         { returns: Decision, retry },
-        Effect.tryPromise({
-          try: async () =>
-            decide(target, await host.inspect(target, pr), { branch, head }, repairs, rerunJob),
-          catch: failure,
-        }),
+        read(async () =>
+          decide(target, await host.inspect(target, pr), { branch, head }, repairs, rerunJob),
+        ),
       );
       if (result.outcome === "failed") return yield* stop(failure(result.reason), details());
       const action = result.value;
@@ -204,7 +214,7 @@ export function register(policy: Policy, host: Host) {
           const scan = yield* T3.step.try(
             `scan-${repository}`,
             { returns: Schema.Array(Schema.Int), retry },
-            Effect.tryPromise({ try: () => host.scan(policy, target), catch: failure }),
+            read(() => host.scan(policy, target)),
           );
           if (scan.outcome === "failed") {
             failures.push(`${repository}/${failure(scan.reason)}`);

@@ -168,3 +168,44 @@ it("stops on revoked authorization before starting an agent", async () => {
   expect(await h.execute()).toMatchObject({ reason: "ineligible" });
   expect(h.calls).toEqual([]);
 });
+
+it.each(["HTTP 502", "ETIMEDOUT", "HTTP 503"])(
+  "recovers one transient read failure (%s) without spending a worker attempt",
+  async (error) => {
+    const h = harness([pass]);
+    const prepare = h.host.prepare;
+    let tries = 0;
+    h.host.prepare = (...args) => {
+      if (++tries === 1) return Promise.reject(new Error(error));
+      return prepare(...args);
+    };
+    expect(await h.execute()).toMatchObject({ status: "passed" });
+    expect(tries).toBe(2);
+    expect(h.calls).toHaveLength(1);
+  },
+);
+it.each([
+  ["HTTP 503", 2, "transient"],
+  ["HTTP 403", 1, "permission"],
+  ["unknown", 1, "unknown"],
+] as const)("bounds read retries for %s", async (message, expected, reason) => {
+  const h = harness([]);
+  let tries = 0;
+  h.host.inspect = async () => {
+    tries++;
+    throw new Error(message);
+  };
+  expect(await h.execute()).toMatchObject({ reason });
+  expect(tries).toBe(expected);
+  expect(h.calls).toHaveLength(1);
+});
+it("does not retry a transient failure sending a rerun", async () => {
+  const h = harness([rerun]);
+  let sends = 0;
+  h.host.rerun = async () => {
+    sends++;
+    throw new Error("HTTP 502");
+  };
+  expect(await h.execute()).toMatchObject({ reason: "transient" });
+  expect(sends).toBe(1);
+});
