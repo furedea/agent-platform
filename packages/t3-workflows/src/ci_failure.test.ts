@@ -131,3 +131,15 @@ it("rejects multiple transient jobs or missing identifiers", () => {
 it("recognizes a failed Vitest file", () => {
   expect(classify(target, "test", "FAIL   widget.test.ts")).toBe("implementation");
 });
+
+it("waits for the rerun when the old job has already lost its failure logs", () => {
+  const obsolete = { ...infra, state: "unknown" } as const;
+  expect(inspect([obsolete], [], 5)).toEqual({ kind: "wait" });
+  expect(inspect([obsolete], [], 6)).toMatchObject({ kind: "handoff", reason: "unknown" });
+  expect(inspect([obsolete, { name: "other", state: "permission" }], [], 5)).toMatchObject({
+    reason: "permission",
+  });
+  expect(inspect([obsolete, { name: "other", state: "unknown" }], [], 5)).toMatchObject({
+    reason: "unknown",
+  });
+});

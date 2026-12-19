@@ -125,7 +125,13 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
         `checks-${poll}`,
         { returns: Decision, retry },
         read(async () =>
-          decide(target, await host.inspect(target, pr), { branch, head }, repairs, rerunJob),
+          decide(
+            target,
+            await host.inspect(target, pr, rerunJob),
+            { branch, head },
+            repairs,
+            rerunJob,
+          ),
         ),
       );
       if (result.outcome === "failed") return yield* stop(failure(result.reason), details());
@@ -150,6 +156,7 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
         if (sent.outcome === "failed") return yield* stop(failure(sent.reason), details());
         if (!sent.value) return yield* stop("rerun_limit", details());
         rerunJob = action.job;
+        yield* T3.sleep("wait-rerun", "1 minute");
         continue;
       }
       repairs.push(...action.checks);

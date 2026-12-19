@@ -209,3 +209,17 @@ it("does not retry a transient failure sending a rerun", async () => {
   expect(await h.execute()).toMatchObject({ reason: "transient" });
   expect(sends).toBe(1);
 });
+
+it("forwards the superseded job and handles a delayed rollup without extra AI calls", async () => {
+  const h = harness([rerun, { ...rerun, state: "unknown" }, pass]);
+  const inspect = h.host.inspect;
+  const previous: (number | undefined)[] = [];
+  h.host.inspect = (...args) => {
+    previous.push(args[2]);
+    return inspect(...args);
+  };
+  expect(await h.execute()).toMatchObject({ status: "passed" });
+  expect(previous).toEqual([undefined, 7, 7]);
+  expect(h.reruns).toEqual([123]);
+  expect(h.calls).toHaveLength(1);
+});

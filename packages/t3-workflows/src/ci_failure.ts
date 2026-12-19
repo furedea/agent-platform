@@ -79,14 +79,15 @@ export function decide(
   const { checks } = pull;
   const names = new Set(checks.map((check) => check.name));
   if (names.size !== checks.length) return handoff("unknown");
-  for (const reason of ["permission", "review", "unknown"] as const) {
+  for (const reason of ["permission", "review"] as const) {
     if (checks.some((check) => check.state === reason)) return handoff(reason);
   }
+  const obsolete = (check: Check) => rerunJob !== undefined && check.job === rerunJob;
+  if (checks.some((check) => check.state === "unknown" && !obsolete(check)))
+    return handoff("unknown");
   if (
     target.required_checks.some((name) => !names.has(name)) ||
-    checks.some(
-      (check) => check.state === "pending" || (rerunJob !== undefined && check.job === rerunJob),
-    )
+    checks.some((check) => check.state === "pending" || obsolete(check))
   ) {
     return { kind: "wait" } as const;
   }

@@ -124,3 +124,13 @@ it("only uses evidence for the exact failed job and reruns via the gateway", asy
     "321",
   ]);
 });
+
+it("does not request vanished logs for the superseded job after a rerun", async () => {
+  const api = github(async (tool) => {
+    if (tool !== "gh") throw new Error("job has no logs left");
+    return JSON.stringify(response([{ ...check, conclusion: "FAILURE" }]));
+  });
+  expect(decide(target, await api.inspect(target, 42, 123), revision, [], 123)).toEqual({
+    kind: "wait",
+  });
+});

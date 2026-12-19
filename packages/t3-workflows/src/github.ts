@@ -50,7 +50,7 @@ export function github(run: Command = command) {
     return { base, issue };
   }
 
-  async function inspect(target: Target, number: number): Promise<Pull> {
+  async function inspect(target: Target, number: number, rerunJob?: number): Promise<Pull> {
     const data = await read(run, target, queries.inspect, number);
     const pr = Schema.decodeUnknownSync(PullRequest)(data.pullRequest);
     const { commit } = pr.commits.nodes[0];
@@ -73,6 +73,8 @@ export function github(run: Command = command) {
       if (conclusion === "SUCCESS") return { name, state: "success" };
       if (conclusion === "ACTION_REQUIRED") return { name, state: "permission" };
       if (conclusion !== "FAILURE") return { name, state: "unknown" };
+      // During a rerun the rollup may still show a failed job whose logs have disappeared.
+      if (job === rerunJob) return { name, state: "unknown", job };
       const id = context.checkSuite?.workflowRun?.databaseId;
       const category = classify(target, name, "");
       if (category !== "unknown" || !id || !job) return { name, state: category };
