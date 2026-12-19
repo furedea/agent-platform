@@ -1,8 +1,6 @@
 //! Transports: the Gateway over any byte stream, and over a Unix domain socket.
 //!
-//! A connection carries one request line and one response line, as newline-delimited JSON. The
-//! agent socket and the owner's admin socket share the framing, and each parses only its own
-//! requests.
+//! A connection carries one request line and one response line as newline-delimited JSON.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -25,28 +23,6 @@ const WRITE_TIMEOUT: Duration = Duration::from_mins(1);
 /// How long a client may take to send its request.
 const READ_TIMEOUT: Duration = Duration::from_mins(1);
 
-/// The Gateway as one of its sockets serves it.
-#[derive(Debug, Clone)]
-struct Endpoint {
-    gateway: Arc<Gateway>,
-    socket: Socket,
-}
-
-/// A connection and who is on its other end.
-struct Connection<S> {
-    stream: S,
-    caller: Caller,
-}
-
-/// Which socket a connection came in on, and so which requests it may carry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Socket {
-    /// The agents' socket: [`github_gateway_protocol::Request`].
-    Agent,
-    /// The owner's socket: [`github_gateway_protocol::AdminRequest`].
-    Admin,
-}
-
 /// Accepts connections on `listener` and serves each on its own task, at most
 /// [`MAX_CONNECTIONS`] at a time so that no client can use up the Gateway's memory or file
 /// descriptors, until the listener is gone for good.
@@ -56,27 +32,6 @@ enum Socket {
 /// Returns the error that stopped the listener from accepting, if it is not one that passes.
 pub async fn serve(listener: UnixListener, gateway: Arc<Gateway>) -> std::io::Result<()> {
     serve_until(listener, gateway, std::future::pending()).await
-}
-
-/// Like [`serve_until`], for the owner's admin socket, whose connections carry only admin
-/// requests.
-///
-/// # Errors
-///
-/// Returns the error that stopped the listener from accepting, if it is not one that passes.
-pub async fn serve_admin_until<S>(
-    listener: UnixListener,
-    gateway: Arc<Gateway>,
-    shutdown: S,
-) -> std::io::Result<()>
-where
-    S: Future<Output = ()>,
-{
-    let endpoint = Endpoint {
-        gateway,
-        socket: Socket::Admin,
-    };
-    serve_socket(listener, endpoint, shutdown).await
 }
 
 /// Like [`serve`], and when `shutdown` completes stops accepting and waits for the requests under
@@ -94,25 +49,10 @@ pub async fn serve_until<S>(
 where
     S: Future<Output = ()>,
 {
-    let endpoint = Endpoint {
-        gateway,
-        socket: Socket::Agent,
-    };
-    serve_socket(listener, endpoint, shutdown).await
-}
-
-async fn serve_socket<S>(
-    listener: UnixListener,
-    endpoint: Endpoint,
-    shutdown: S,
-) -> std::io::Result<()>
-where
-    S: Future<Output = ()>,
-{
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let accepting = Accepting {
         listener: &listener,
-        endpoint: &endpoint,
+        gateway: &gateway,
         permits: &permits,
     };
     let result = tokio::select! {
@@ -126,7 +66,7 @@ where
 /// What the accept loop of one socket works with.
 struct Accepting<'a> {
     listener: &'a UnixListener,
-    endpoint: &'a Endpoint,
+    gateway: &'a Arc<Gateway>,
     permits: &'a Arc<Semaphore>,
 }
 
@@ -152,7 +92,11 @@ async fn accept_one(accepting: &Accepting<'_>) -> std::io::Result<()> {
         .map_err(std::io::Error::other)?;
     match accepting.listener.accept().await {
         Ok((stream, _address)) => {
-            tokio::spawn(serve_and_report(stream, accepting.endpoint.clone(), permit));
+            tokio::spawn(serve_and_report(
+                stream,
+                Arc::clone(accepting.gateway),
+                permit,
+            ));
             Ok(())
         }
         Err(error) if passes(&error) => pause_after(&error).await,
@@ -195,44 +139,12 @@ pub async fn serve_stream<S>(stream: S, caller: Caller, gateway: &Gateway) -> st
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    serve_one(Connection { stream, caller }, gateway, Socket::Agent).await
-}
-
-/// Like [`serve_stream`], for a connection to the owner's admin socket.
-///
-/// # Errors
-///
-/// Returns the error of reading the request or writing the response, including a request that
-/// did not arrive within a minute.
-pub async fn serve_admin_stream<S>(
-    stream: S,
-    caller: Caller,
-    gateway: &Gateway,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    serve_one(Connection { stream, caller }, gateway, Socket::Admin).await
-}
-
-async fn serve_one<S>(
-    connection: Connection<S>,
-    gateway: &Gateway,
-    socket: Socket,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let caller = connection.caller;
-    let (reader, writer) = tokio::io::split(connection.stream);
+    let (reader, writer) = tokio::io::split(stream);
     let reading = read_request_line(BufReader::new(reader), gateway.max_payload_bytes());
     let request = tokio::time::timeout(READ_TIMEOUT, reading)
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no request arrived"))??;
-    let response = match socket {
-        Socket::Agent => gateway.handle(&request, caller).await,
-        Socket::Admin => gateway.handle_admin(&request, caller).await,
-    };
+    let response = gateway.handle(&request, caller).await;
     tokio::time::timeout(WRITE_TIMEOUT, write_response_line(writer, &response))
         .await
         .map_err(|_| {
@@ -242,10 +154,13 @@ where
 
 /// Serves one connection, and reports why it failed if it did. The permit is returned when the
 /// connection is done.
-async fn serve_and_report(stream: UnixStream, endpoint: Endpoint, _permit: OwnedSemaphorePermit) {
+async fn serve_and_report(
+    stream: UnixStream,
+    gateway: Arc<Gateway>,
+    _permit: OwnedSemaphorePermit,
+) {
     let caller = stream.peer_cred().map(Caller::from).unwrap_or_default();
-    let connection = Connection { stream, caller };
-    if let Err(error) = serve_one(connection, &endpoint.gateway, endpoint.socket).await {
+    if let Err(error) = serve_stream(stream, caller, &gateway).await {
         eprintln!("github-gateway: connection failed: {error}");
     }
 }

@@ -26,8 +26,6 @@ pub(crate) struct Options {
     pub(crate) max_payload_bytes: usize,
     /// Whether pushes that change workflow files wait for the owner's approval.
     pub(crate) step_up: bool,
-    /// The approval mode when step-up is configured; absent keeps the default, `admin`.
-    pub(crate) step_up_mode: Option<&'static str>,
     /// Enables `pr.auto_merge` with this Gateway allowlist when present.
     pub(crate) auto_merge_allow: Option<&'static [&'static str]>,
 }
@@ -44,8 +42,16 @@ pub(crate) struct Harness {
 /// The owner at the device: confirms or refuses each prompt, and remembers what it was shown.
 #[derive(Debug, Default)]
 pub(crate) struct FakeOwner {
-    refuses: Mutex<bool>,
+    refusal: Mutex<Option<&'static str>>,
+    pause: Mutex<Option<PromptPause>>,
     prompts: Mutex<Vec<String>>,
+}
+
+/// Allows a test to move the remote while a prompt is open.
+#[derive(Debug)]
+struct PromptPause {
+    shown: tokio::sync::oneshot::Sender<()>,
+    resume: tokio::sync::oneshot::Receiver<()>,
 }
 
 /// The Gateway's answer, as JSON.
@@ -58,7 +64,6 @@ impl Default for Options {
         Self {
             max_payload_bytes: 8 * 1024 * 1024,
             step_up: false,
-            step_up_mode: None,
             auto_merge_allow: None,
         }
     }
@@ -104,24 +109,6 @@ impl Harness {
         );
         drop(stopped);
         self.gateway = restart_gateway(&self.config, &self.owner);
-    }
-
-    /// Restarts the Gateway trusting only `owners`, as after a change of its configuration.
-    pub(crate) fn restart_trusting(&mut self, owners: &[&str]) {
-        let owners: Vec<String> = owners.iter().map(|owner| (*owner).to_owned()).collect();
-        self.config.trusted_owners = github_gateway::TrustedOwners::try_from(owners).unwrap();
-        self.restart();
-    }
-
-    /// Sends a request on the admin socket's handler as the owner.
-    pub(crate) async fn send_admin(&self, request: &Value) -> Reply {
-        let response = self
-            .gateway
-            .handle_admin(request.to_string().as_bytes(), Caller::unknown())
-            .await;
-        Reply {
-            json: serde_json::from_slice(&response).unwrap(),
-        }
     }
 
     /// The arguments each run of the step-up mint command got, one run per line.
@@ -225,9 +212,25 @@ impl Reply {
 }
 
 impl FakeOwner {
+    pub(crate) fn pause_next_prompt(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (shown, shown_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume) = tokio::sync::oneshot::channel();
+        *self.pause.lock().unwrap() = Some(PromptPause { shown, resume });
+        (shown_rx, resume_tx)
+    }
+
     /// Makes the owner refuse every prompt from now on.
     pub(crate) fn refuse(&self) {
-        *self.refuses.lock().unwrap() = true;
+        *self.refusal.lock().unwrap() = Some("the owner cancelled");
+    }
+
+    pub(crate) fn time_out(&self) {
+        *self.refusal.lock().unwrap() = Some("owner confirmation timed out");
     }
 
     /// What each prompt said, oldest first.
@@ -236,13 +239,21 @@ impl FakeOwner {
     }
 }
 
+fn wait_for_test(pause: Option<PromptPause>) {
+    if let Some(pause) = pause {
+        pause.shown.send(()).unwrap();
+        pause.resume.blocking_recv().unwrap();
+    }
+}
+
 impl OwnerVerifier for FakeOwner {
     fn verify(&self, reason: &str) -> Result<(), OwnerNotVerified> {
         self.prompts.lock().unwrap().push(reason.to_owned());
-        let refuses = *self.refuses.lock().unwrap();
-        refuses
-            .then(|| OwnerNotVerified::new("the owner cancelled"))
-            .map_or(Ok(()), Err)
+        wait_for_test(self.pause.lock().unwrap().take());
+        self.refusal
+            .lock()
+            .unwrap()
+            .map_or(Ok(()), |why| Err(OwnerNotVerified::new(why)))
     }
 }
 
@@ -343,21 +354,12 @@ fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
         "max_payload_bytes": options.max_payload_bytes,
     });
     if options.step_up {
-        config["step_up"] = step_up_config(root, options.step_up_mode);
+        config["step_up"] = json!({ "mint_command": mint_command(root) });
     }
     if let Some(allow) = options.auto_merge_allow {
         config["auto_merge"] = json!({ "allow": allow });
     }
     serde_json::from_value(config).unwrap()
-}
-
-/// The `step_up` configuration, with `mode` when it is named.
-fn step_up_config(root: &std::path::Path, mode: Option<&str>) -> Value {
-    let mut step_up = json!({ "mint_command": mint_command(root) });
-    if let Some(mode) = mode {
-        step_up["mode"] = json!(mode);
-    }
-    step_up
 }
 
 /// A mint command that logs its arguments and writes [`STEP_UP_TOKEN`] where it is told to, as

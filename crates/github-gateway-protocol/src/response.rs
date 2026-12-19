@@ -8,7 +8,6 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 
-use crate::approval::{ApprovalStatusResult, GitPushOutcome};
 use crate::auto_merge::AutoMergeOutcome;
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
 use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
@@ -19,7 +18,7 @@ use crate::text::NonEmptyText;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "op", content = "result", deny_unknown_fields)]
 pub enum Response {
-    /// The branch `git.push` updated, or the approval it waits for.
+    /// The branch `git.push` updated.
     #[serde(rename = "git.push")]
     GitPush(GitPushOutcome),
     /// The pull request `pr.create` opened.
@@ -67,12 +66,17 @@ pub enum Response {
     /// The bundle and branch tips `repo.fetch` fetched.
     #[serde(rename = "repo.fetch")]
     RepoFetch(RepoFetchResult),
-    /// How the approval `approval.status` asked about stands.
-    #[serde(rename = "approval.status")]
-    ApprovalStatus(ApprovalStatusResult),
     /// The outcome of `pr.auto_merge`: merged, blocked, or pending.
     #[serde(rename = "pr.auto_merge")]
     PrAutoMerge(AutoMergeOutcome),
+}
+
+/// The successful wire result of `git.push`. A refusal is an error response.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum GitPushOutcome {
+    /// The branch was updated.
+    Pushed(GitPushResult),
 }
 
 /// A branch `git.push` updated.

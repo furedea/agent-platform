@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use github_gateway::{Caller, serve, serve_admin_stream, serve_stream};
+use github_gateway::{Caller, serve, serve_stream};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -17,14 +17,6 @@ async fn exchange_in_memory(harness: &Harness, caller: Caller, bytes: &[u8]) -> 
     let (client, server) = tokio::io::duplex(64 * 1024);
     let gateway = Arc::clone(&harness.gateway);
     tokio::spawn(async move { serve_stream(server, caller, &gateway).await });
-    converse(client, bytes).await
-}
-
-/// Sends `bytes` on an in-memory stream that the Gateway serves as its admin socket.
-async fn exchange_admin_in_memory(harness: &Harness, bytes: &[u8]) -> String {
-    let (client, server) = tokio::io::duplex(64 * 1024);
-    let gateway = Arc::clone(&harness.gateway);
-    tokio::spawn(async move { serve_admin_stream(server, Caller::unknown(), &gateway).await });
     converse(client, bytes).await
 }
 
@@ -151,29 +143,7 @@ async fn over_a_unix_socket(harness: &Harness) {
 }
 
 #[tokio::test]
-async fn the_admin_socket_answers_the_owner_s_requests() {
-    let harness = Harness::start().await;
-
-    let answer =
-        exchange_admin_in_memory(&harness, b"{\"op\":\"approval.list\",\"params\":{}}\n").await;
-
-    let reply: Value = serde_json::from_str(&answer).unwrap();
-    assert_eq!(reply["op"], "approval.list", "{answer}");
-    assert_eq!(harness.audit()[0]["op"], "approval.list");
-}
-
-#[tokio::test]
-async fn the_admin_socket_does_not_parse_an_agent_s_request() {
-    let harness = Harness::start().await;
-    let request = json!({ "op": "run.list", "params": { "repository": "furedea/platform" } });
-
-    let answer = exchange_admin_in_memory(&harness, format!("{request}\n").as_bytes()).await;
-
-    assert_eq!(code_of(&answer), "invalid_request");
-}
-
-#[tokio::test]
-async fn the_agent_socket_does_not_parse_an_owner_s_request() {
+async fn the_socket_rejects_retired_approval_requests() {
     let harness = Harness::start().await;
 
     let answer = exchange_in_memory(

@@ -372,3 +372,27 @@ async fn removing_agent_run_and_editing_other_fields_do_not_ask_the_owner() {
     assert!(reply.is_ok(), "{}", reply.json);
     assert!(harness.owner.prompts().is_empty());
 }
+
+#[tokio::test]
+async fn a_timed_out_dispatch_is_denied_and_audited_before_any_write() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    harness.owner.time_out();
+    let changes = json!({"body": "new", "add_labels": ["AGENT:RUN"]});
+    let reply = harness.send(&edit_request(&changes)).await;
+
+    assert_eq!(reply.code(), "owner_not_verified", "{}", reply.json);
+    assert!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| call.method == "GET")
+    );
+    assert!(
+        harness
+            .audit()
+            .iter()
+            .any(|r| r["op"] == "issue.agent_run.denied")
+    );
+}

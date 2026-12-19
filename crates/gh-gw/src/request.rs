@@ -6,7 +6,7 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{
-    AgentBranchName, ApprovalRef, Body, Bundle, CommentEditParams, GitPushParams, IssueChanges,
+    AgentBranchName, Body, Bundle, CommentEditParams, GitPushParams, IssueChanges,
     IssueChangesFields, IssueCreateParams, IssueEditParams, NumberedComment, PrAutoMergeParams,
     PrChanges, PrChangesFields, PrCreateParams, PrEditParams, PrReadParams, PrReadPart, PushLease,
     RepoFetchParams, Request, ReviewThreadRef, ReviewThreadReplyParams, RunListParams, RunRef,
@@ -14,10 +14,10 @@ use github_gateway_protocol::{
 };
 
 use crate::cli::{
-    ApprovalCommand, BodyArg, Command, CommentCommand, CommentEditArgs, GitCommand, GitPushArgs,
-    IssueCommand, IssueCreateArgs, IssueEditArgs, LeaseArg, NumberedCommentArgs, PartArg,
-    PrAutoMergeArgs, PrCommand, PrCreateArgs, PrEditArgs, PrReadArgs, RepoCommand, RepoFetchArgs,
-    ReviewThreadArgs, ReviewThreadCommand, RunArgs, RunCommand, RunListArgs,
+    BodyArg, Command, CommentCommand, CommentEditArgs, GitCommand, GitPushArgs, IssueCommand,
+    IssueCreateArgs, IssueEditArgs, LeaseArg, NumberedCommentArgs, PartArg, PrAutoMergeArgs,
+    PrCommand, PrCreateArgs, PrEditArgs, PrReadArgs, RepoCommand, RepoFetchArgs, ReviewThreadArgs,
+    ReviewThreadCommand, RunArgs, RunCommand, RunListArgs,
 };
 use crate::failure::Failure;
 use crate::git::{Remote, Worktree};
@@ -66,12 +66,6 @@ pub(crate) fn outgoing(command: Command, sources: &mut Sources<'_>) -> Result<Ou
         }
         Command::ReviewThread(command) => without_follow_up(review_thread(command, sources)),
         Command::Run(command) => without_follow_up(Ok(run(command))),
-        Command::Approval(ApprovalCommand::Status(args)) => {
-            without_follow_up(Ok(Request::ApprovalStatus(ApprovalRef {
-                repository: args.repository.repository,
-                approval_id: args.approval_id,
-            })))
-        }
     }
 }
 

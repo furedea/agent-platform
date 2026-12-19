@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::account::Repository;
-use crate::approval::ApprovalRef;
 use crate::auto_merge::PrAutoMergeParams;
 use crate::git::{AgentBranchName, BranchName, Bundle, ObjectId};
 use crate::github::{DatabaseId, IssueNumber, ReviewThreadId};
@@ -20,10 +19,7 @@ pub type Labels = UniqueList<Label, LIST_MAX>;
 
 /// A request: the operation in `op` and its parameters in `params`.
 ///
-/// Only the operations decided in furedea/agent-config#291 exist, and the read-only status of a
-/// step-up approval (furedea/agent-platform#13), so merge, approval, closing, deletion, deciding a
-/// step-up approval, and arbitrary API relay cannot be expressed. Unknown operations and unknown fields
-/// at any level fail to parse.
+/// Only the listed operations are available. Unknown operations and fields fail to parse.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "op", content = "params", deny_unknown_fields)]
 pub enum Request {
@@ -75,9 +71,6 @@ pub enum Request {
     /// Fetch branches of a repository as a git bundle.
     #[serde(rename = "repo.fetch")]
     RepoFetch(RepoFetchParams),
-    /// Read how a step-up approval of a push stands; deciding one is not an agent's operation.
-    #[serde(rename = "approval.status")]
-    ApprovalStatus(ApprovalRef),
     /// Ask the Gateway to independently check and, if eligible, head-pinned squash-merge a PR.
     #[serde(rename = "pr.auto_merge")]
     PrAutoMerge(PrAutoMergeParams),

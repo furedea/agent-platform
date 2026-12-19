@@ -10,7 +10,6 @@
 mod approval_detection;
 mod approval_flow;
 mod approval_inline;
-mod approval_review;
 mod audit;
 mod auto_merge;
 mod auto_merge_merge;

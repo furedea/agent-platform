@@ -31,20 +31,6 @@ pub(crate) async fn with_step_up_repository() -> (Harness, Work) {
     (harness, work)
 }
 
-/// Like [`with_step_up_repository`], with inline step-up approval during `git.push`.
-pub(crate) async fn with_inline_step_up_repository() -> (Harness, Work) {
-    let harness = Harness::start_with(&Options {
-        step_up: true,
-        step_up_mode: Some("inline"),
-        ..Options::default()
-    })
-    .await;
-    let work = harness.remotes.create(REPO);
-    harness.stub_repository(REPO, "main");
-    harness.stub_rules(BRANCH_IN_URL, &json!([]));
-    (harness, work)
-}
-
 /// Commits a file on [`BRANCH`] and bundles what the remote lacks.
 pub(crate) fn feature_commit(work: &Work, file: &str, content: &str) -> Prepared {
     work.branch_from(BRANCH, "main");

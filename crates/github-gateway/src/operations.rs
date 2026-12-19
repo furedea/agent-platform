@@ -1,7 +1,6 @@
 //! The operations of the protocol: each checks its request against the Gateway's configuration
 //! and GitHub's state, then carries it out.
 
-pub(crate) mod approval;
 mod approved_push;
 mod auto_merge;
 mod comment;
@@ -20,12 +19,9 @@ use github_gateway_protocol::{ErrorCode, Repository, Request, Response};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::approval::{ApprovalStore, Clock};
-use crate::audit::{ApprovalStep, AuditLog, AutoMergeAudit};
+use crate::audit::{AuditLog, AutoMergeAudit};
 use crate::branch_ownership::BranchOwnership;
-use crate::config::{
-    AppLogin, AutoMergeConfig, GatewayConfig, StepUpConfig, StepUpMode, TrustedOwners,
-};
+use crate::config::{AppLogin, AutoMergeConfig, GatewayConfig, StepUpConfig, TrustedOwners};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
 use crate::mirror::Mirrors;
@@ -68,16 +64,11 @@ pub(crate) struct Operations {
     mirrors: Mirrors,
     max_bundle_bytes: usize,
     max_payload_bytes: usize,
-    approvals: ApprovalStore,
-    /// Present when pushes that change workflow files wait for the owner's approval.
     step_up: Option<Box<dyn StepUpIssuer>>,
     /// Present when `pr.auto_merge` is enabled in Gateway configuration.
     auto_merge: Option<AutoMergeConfig>,
     /// Repository names with an in-flight `pr.auto_merge` request in this process.
     auto_merge_locks: Arc<Mutex<HashSet<String>>>,
-    /// How the owner approves a held push when step-up is configured.
-    step_up_mode: Option<StepUpMode>,
-    /// Asks the owner before an approval is used.
     verifier: Arc<dyn OwnerVerifier>,
     audit: Arc<AuditLog>,
 }
@@ -96,20 +87,15 @@ impl Operations {
             what: "the push ledger",
             source,
         })?;
-        let approvals =
-            ApprovalStore::open(&config.state_dir, Clock::system()).map_err(approvals_unusable)?;
         remove_step_up_tokens(&config.state_dir.join(STEP_UP_DIR))?;
         let step_up = config
             .step_up
             .as_ref()
             .map(|step_up| issuer_for(step_up, config, &github));
-        let step_up_mode = config.step_up.as_ref().map(|step_up| step_up.mode);
         Ok(Self {
-            approvals,
             step_up,
             auto_merge: config.auto_merge.clone(),
             auto_merge_locks: Arc::new(Mutex::new(HashSet::new())),
-            step_up_mode,
             verifier,
             audit,
             ownership: BranchOwnership::new(ledger, github.clone(), config.app_login.clone()),
@@ -133,11 +119,6 @@ impl Operations {
     ) -> Outcome<Response> {
         require_trusted(&self.trusted_owners, summary.repository())?;
         dispatch(self, request).await
-    }
-
-    /// Records a step an approval took in the audit log.
-    pub(crate) fn audit_step(&self, step: &ApprovalStep<'_>) {
-        self.audit.record_approval(step);
     }
 
     /// Records one auto-merge evaluation in the audit log.
@@ -183,13 +164,6 @@ fn remove_step_up_tokens(dir: &std::path::Path) -> Result<(), StartupError> {
             source,
         }),
         Err(_) | Ok(()) => Ok(()),
-    }
-}
-
-fn approvals_unusable(source: std::io::Error) -> StartupError {
-    StartupError::State {
-        what: "the approval store",
-        source,
     }
 }
 
@@ -250,7 +224,6 @@ async fn dispatch(ops: &Operations, request: &Request) -> Outcome<Response> {
             .await
             .map(Response::RunRerunFailed),
         Request::RepoFetch(p) => fetch::repo_fetch(ops, p).await.map(Response::RepoFetch),
-        Request::ApprovalStatus(p) => approval::status(ops, p).map(Response::ApprovalStatus),
         Request::PrAutoMerge(p) => auto_merge::auto_merge(ops, p)
             .await
             .map(Response::PrAutoMerge),

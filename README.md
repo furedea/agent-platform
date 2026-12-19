@@ -16,6 +16,10 @@ The first component built here is the GitHub Gateway
 process that alone holds the GitHub write credential and exposes a closed list of typed operations,
 so agents never see the token and cannot merge, approve, or relay arbitrary API calls.
 
+The Gateway asks for owner confirmation during workflow-file pushes and before adding
+`agent:run` to an existing Issue. Create the Issue first without that label. See
+[inline verification](crates/github-gateway/README.md#step-up-approval).
+
 Why the platform and the Gateway are shaped this way, what is built, and what is only planned are
 in [docs/DESIGN.md](docs/DESIGN.md).
 

@@ -117,17 +117,20 @@ the GitHub Gateway is the first Capability / Effect Gateway.
 - ADR: [0002](adr/0002_repository_layout_and_protocol_types.md). It deviates from #181 §6, and
     #181 records the deviation.
 
-**8. A push that changes workflow files waits for the owner, and then goes out with a token minted for it.**
+**8. The Gateway verifies workflow pushes and Issue dispatch inline.**
 
-- Decision: the Gateway holds a push whose new commits touch `.github/workflows/` as a record
-    bound by `SHA256(RFC8785_JCS(record))`. The owner approves it on a socket agents cannot reach,
-    and confirms on the device; the Gateway then checks the push again, mints a token for that
-    repository with `contents` and `workflows` write, pushes, and revokes the token. Agents can only
-    read how an approval stands.
-- Reason: giving the agents' tokens `workflows` write would let a prompt-injected agent change CI
-    and run it unseen; refusing every such push stopped lanes until the owner pushed by hand.
-- Sources: [#13][13] and its plan comment; [ADR-0003][adr3] for the device prompt; the
-    [Gateway README](../crates/github-gateway/README.md#step-up-approval).
+The Gateway asks through `OwnerVerifier` when a push changes workflow files.
+It rechecks the push after confirmation, mints a short-lived token scoped to the repository with
+`contents` and `workflows` write, and revokes the token immediately after use. Missing issuer
+configuration or failed verification prevents the push.
+
+The Gateway rejects `agent:run` at Issue creation. A separate edit adding this label requires
+confirmation for that Issue before the first write. This keeps a worker from launching another
+worker on its own. If confirmation fails, the owner can still dispatch from the existing Issue
+on GitHub.
+
+See [the plan for #460](https://github.com/furedea/agent-config/issues/460#issuecomment-7870984322),
+[ADR-0003][adr3] and the [Gateway README](../crates/github-gateway/README.md#step-up-approval).
 
 ## Alternatives considered
 

@@ -54,11 +54,9 @@ pub enum ErrorCode {
     NotFound,
     /// GitHub could not be reached or rate-limited the Gateway.
     GithubUnavailable,
-    /// The step-up approval is no longer waiting for a decision: it was used, refused, expired,
-    /// or replaced.
-    ApprovalNotPending,
-    /// The approval does not match what it binds: the record the owner was shown, the stored
-    /// bundle, or the workflow changes the push makes now.
+    /// Workflow changes require a step-up issuer, but none is configured.
+    StepUpUnavailable,
+    /// The new commits or workflow changes differ from what the owner confirmed.
     ApprovalMismatch,
     /// An Issue must exist before the owner can authorize the agent:run label.
     AgentRunOnCreate,

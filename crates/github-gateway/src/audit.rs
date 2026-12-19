@@ -5,13 +5,12 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use github_gateway_protocol::{AutoMergeKind, ErrorCause, Repository};
+use github_gateway_protocol::{AutoMergeKind, ErrorCause, GitPushParams, Repository};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::approval::StoredApproval;
 use crate::caller::Caller;
 use crate::request_summary::{RequestSummary, Target, recorded};
 
@@ -44,56 +43,22 @@ pub(crate) struct AuditEvent<'a> {
     pub(crate) outcome: AuditOutcome,
 }
 
-/// A request on the admin socket, as the audit log sees it.
-#[derive(Debug)]
-pub(crate) struct AdminAuditEvent<'a> {
-    pub(crate) caller: Caller,
-    pub(crate) raw_request: &'a [u8],
-    /// The operation and the approval it names; absent when the request did not parse.
-    pub(crate) subject: Option<(&'static str, String)>,
-    pub(crate) outcome: AuditOutcome,
-}
-
-/// A step an approval took (furedea/agent-platform#13, plan point 5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ApprovalEvent {
-    /// A push was held for the owner.
-    Requested,
-    /// The owner approved it, and it was consumed.
-    Approved,
-    /// The owner refused it.
-    Denied,
-    /// Nobody decided before it expired.
-    Expired,
-    /// A newer push to the branch replaced it.
-    Superseded,
-    /// Its push was attempted; the outcome says how it ended.
-    Executed,
-}
-
-/// A step an approval took, as the audit log records it.
+/// The decision and execution belong to one in-flight push.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ApprovalStep<'a> {
-    pub(crate) event: ApprovalEvent,
-    pub(crate) approval: &'a StoredApproval,
-    /// Who asked for it: the owner's admin client, or nobody the Gateway can name.
-    pub(crate) caller: Caller,
-    pub(crate) outcome: AuditOutcome,
+pub(crate) enum PushStep {
+    Requested,
+    Approved,
+    Denied(ErrorCause),
+    Executed(AuditOutcome),
 }
 
-/// One line of the audit log about an approval. It names the approval and the record digest,
-/// never a token or the bundle.
 #[derive(Debug, Serialize)]
-struct ApprovalAuditRecord {
+struct PushRecord<'a> {
     timestamp: String,
-    caller_uid: Option<u32>,
-    caller_pid: Option<u32>,
     op: &'static str,
     repository: String,
     target: Target,
-    approval_id: String,
-    new_oid: String,
-    record_digest: String,
+    new_oid: &'a str,
     outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     github_status: Option<u16>,
@@ -204,30 +169,23 @@ impl AuditLog {
         report_failure(append(&self.file, &AuditRecord::of(event)));
     }
 
-    /// Appends the record of a request on the admin socket.
-    pub(crate) fn record_admin(&self, event: &AdminAuditEvent<'_>) {
-        let op = event.subject.as_ref().map(|(op, _)| *op);
-        let target = event
-            .subject
-            .as_ref()
-            .map(|(_, approval_id)| Target::ApprovalId(approval_id.clone()));
-        let record = AuditRecord {
+    pub(crate) fn record_push_step(&self, push: &GitPushParams, step: PushStep) {
+        let (op, outcome) = match step {
+            PushStep::Requested => ("push.approval_requested", AuditOutcome::Done),
+            PushStep::Approved => ("approval.approved", AuditOutcome::Done),
+            PushStep::Denied(cause) => ("approval.denied", AuditOutcome::Refused(cause)),
+            PushStep::Executed(outcome) => ("approval.executed", outcome),
+        };
+        let record = PushRecord {
             timestamp: now_rfc3339(),
-            caller_uid: event.caller.uid,
-            caller_pid: event.caller.pid,
             op,
-            repository: None,
-            target,
-            payload_digest: sha256_hex(event.raw_request),
-            outcome: outcome_name(event.outcome),
-            github_status: github_status(event.outcome),
+            repository: recorded(push.repository.as_str()),
+            target: Target::Ref(recorded(push.branch.as_str())),
+            new_oid: push.new_oid.as_str(),
+            outcome: outcome_name(outcome),
+            github_status: github_status(outcome),
         };
         report_failure(append(&self.file, &record));
-    }
-
-    /// Appends the record of a step an approval took.
-    pub(crate) fn record_approval(&self, step: &ApprovalStep<'_>) {
-        report_failure(append(&self.file, &ApprovalAuditRecord::of(step)));
     }
 
     pub(crate) fn record_dispatch(&self, repository: &Repository, decision: DispatchDecision) {
@@ -272,62 +230,6 @@ impl AuditLog {
             reasons: evaluation.reasons,
         };
         report_failure(append(&self.file, &record));
-    }
-}
-
-impl<'a> ApprovalStep<'a> {
-    /// `event` happened to `approval` without a caller the Gateway can name, and succeeded.
-    pub(crate) fn new(event: ApprovalEvent, approval: &'a StoredApproval) -> Self {
-        Self {
-            event,
-            approval,
-            caller: Caller::unknown(),
-            outcome: AuditOutcome::Done,
-        }
-    }
-
-    /// The same step, asked for by `caller`.
-    pub(crate) fn by(self, caller: Caller) -> Self {
-        Self { caller, ..self }
-    }
-
-    /// The same step, ended as `outcome` says.
-    pub(crate) fn ended(self, outcome: AuditOutcome) -> Self {
-        Self { outcome, ..self }
-    }
-}
-
-impl ApprovalAuditRecord {
-    fn of(step: &ApprovalStep<'_>) -> Self {
-        let approval = step.approval;
-        let record = &approval.record;
-        Self {
-            timestamp: now_rfc3339(),
-            caller_uid: step.caller.uid,
-            caller_pid: step.caller.pid,
-            op: step.event.op(),
-            repository: recorded(record.repository.as_str()),
-            target: Target::Ref(recorded(record.branch.as_str())),
-            approval_id: record.approval_id.as_str().to_owned(),
-            new_oid: record.new_oid.as_str().to_owned(),
-            record_digest: approval.digest.as_str().to_owned(),
-            outcome: outcome_name(step.outcome),
-            github_status: github_status(step.outcome),
-        }
-    }
-}
-
-impl ApprovalEvent {
-    /// The name the audit log records it under.
-    fn op(self) -> &'static str {
-        match self {
-            Self::Requested => "push.approval_requested",
-            Self::Approved => "approval.approved",
-            Self::Denied => "approval.denied",
-            Self::Expired => "approval.expired",
-            Self::Superseded => "approval.superseded",
-            Self::Executed => "approval.executed",
-        }
     }
 }
 
