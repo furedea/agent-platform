@@ -20,6 +20,7 @@ ignore:
   - mutants.out
   - mutants.out.old
   - release-please-config.json
+  - packages/t3-workflows/pnpm-lock.yaml
   - "{.venv,.uv-cache,.ruff_cache,.pytest_cache,.ipynb_checkpoints,__pycache__,node_modules,target}"
   - "**/{.venv,.uv-cache,.ruff_cache,.pytest_cache,.ipynb_checkpoints,__pycache__,node_modules,target}"
   - docs/logs
