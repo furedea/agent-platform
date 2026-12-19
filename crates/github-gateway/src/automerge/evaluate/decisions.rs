@@ -9,7 +9,7 @@ use crate::automerge::diff_scan::scan_added_suppressions;
 use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible, is_test_path};
 use crate::automerge::limits::{FileChurn, check_limits};
 use crate::automerge::policy::{FLOOR_LIMITS, Limits};
-use crate::automerge::version_bump::all_bumps_are_patch_or_minor_or_ghsa;
+use crate::automerge::version_bump::all_bumps_are_patch_or_minor;
 
 pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
     let pull = analysis.input.pull;
@@ -75,7 +75,7 @@ pub(super) fn analyze_renovate(analysis: &mut Analysis<'_, '_>) {
         push_reason(
             &mut analysis.reasons,
             AutoMergeCategory::Eligibility,
-            "chore: pull requests require an allowed Renovate patch/minor or GHSA update",
+            "chore: pull requests require an allowed Renovate patch/minor update",
         );
     }
 }
@@ -87,7 +87,7 @@ fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
     kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)
         && author_ok
-        && all_bumps_are_patch_or_minor_or_ghsa(analysis.input.diff, pull.body)
+        && all_bumps_are_patch_or_minor(analysis.input.diff)
         && c_paths_eligible
 }
 

@@ -246,6 +246,33 @@ fn blocked_mergeable_state_with_mergeable_false_stays_blocked_while_checks_run()
 }
 
 #[test]
+fn advisory_in_body_cannot_authorize_a_major_renovate_update() {
+    let policy = allowed_policy();
+    let mut pull = facts(
+        "chore(deps): update dependency foo",
+        "Fixes GHSA-abcd-1234-efgh.",
+    );
+    pull.author_login = Some("renovate[bot]");
+    pull.author_type = Some("Bot");
+    let files = [file("package.json", FileStatus::Modified)];
+    let required = required("dependency-review");
+    let diff = concat!(
+        "diff --git a/package.json b/package.json\n",
+        "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+        "-\"foo\": \"1.2.2\"\n+\"foo\": \"2.0.0\"\n",
+    );
+    let update = input(&policy, pull, &files, diff, &[], &[], &required);
+    assert!(matches!(evaluate_static(&update), Verdict::Blocked { .. }));
+    assert!(matches!(
+        evaluate_static(&EvaluationInput {
+            diff: &diff.replace("2.0.0", "1.2.3"),
+            ..update
+        }),
+        Verdict::Eligible { .. }
+    ));
+}
+
+#[test]
 fn blocked_paths_blocks_renovate_package_json_update() {
     let allowed_policy = allowed_policy();
     let blocked_policy = loaded_policy(

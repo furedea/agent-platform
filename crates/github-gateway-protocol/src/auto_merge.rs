@@ -41,7 +41,7 @@ pub enum AutoMergeKind {
     Test,
     /// `refactor:` small non-breaking refactors.
     Refactor,
-    /// Renovate `chore:` patch/minor or GHSA dependency updates.
+    /// Renovate `chore:` patch/minor dependency updates.
     Renovate,
 }
 
