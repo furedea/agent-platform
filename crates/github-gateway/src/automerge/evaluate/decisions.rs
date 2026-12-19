@@ -1,4 +1,4 @@
-use github_gateway_protocol::{AutoMergeCategory, AutoMergeKind, BoundedText};
+use github_gateway_protocol::{AutoMergeCategory, AutoMergeKind, BoundedText, FileStatus};
 
 use super::{
     Analysis, LimitViolation, Policy, PrFile, category_label, commit_label, kind_enabled,
@@ -6,7 +6,7 @@ use super::{
 };
 use crate::automerge::classify::classify_change;
 use crate::automerge::diff_scan::scan_added_suppressions;
-use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible};
+use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible, is_test_path};
 use crate::automerge::limits::{FileChurn, check_limits};
 use crate::automerge::policy::{FLOOR_LIMITS, Limits};
 use crate::automerge::version_bump::all_bumps_are_patch_or_minor_or_ghsa;
@@ -109,6 +109,7 @@ pub(super) fn analyze_paths(analysis: &mut Analysis<'_, '_>) {
     }
     if let Some(commit_type) = analysis.commit_type {
         check_commit_paths(analysis, commit_type);
+        check_static_test_integrity(analysis, commit_type);
     }
 }
 
@@ -183,6 +184,70 @@ fn check_commit_path(analysis: &mut Analysis<'_, '_>, commit_type: AllowedCommit
             "path {path} is not allowed for {}: pull requests",
             commit_label(commit_type)
         ),
+    );
+}
+
+fn check_static_test_integrity(analysis: &mut Analysis<'_, '_>, commit_type: AllowedCommitType) {
+    match commit_type {
+        AllowedCommitType::Refactor => check_refactor_test_paths(analysis),
+        AllowedCommitType::Test => check_test_file_churn(analysis),
+        AllowedCommitType::Docs | AllowedCommitType::Chore => {}
+    }
+}
+
+fn check_refactor_test_paths(analysis: &mut Analysis<'_, '_>) {
+    for file in analysis.input.files {
+        check_refactor_test_file(analysis, file);
+    }
+}
+
+fn check_refactor_test_file(analysis: &mut Analysis<'_, '_>, file: &PrFile) {
+    check_refactor_test_path(analysis, file.path.as_str());
+    if let Some(previous) = file.previous_path.as_ref().map(BoundedText::as_str) {
+        check_refactor_test_path(analysis, previous);
+    }
+}
+
+fn check_refactor_test_path(analysis: &mut Analysis<'_, '_>, path: &str) {
+    if !is_test_path(path) {
+        return;
+    }
+    push_reason(
+        &mut analysis.reasons,
+        AutoMergeCategory::TestIntegrity,
+        format!("refactor: pull request touches test file {path}"),
+    );
+}
+
+fn check_test_file_churn(analysis: &mut Analysis<'_, '_>) {
+    for file in analysis.input.files {
+        check_test_file_removal(analysis, file);
+    }
+}
+
+fn check_test_file_removal(analysis: &mut Analysis<'_, '_>, file: &PrFile) {
+    let path = file.path.as_str();
+    let previous = file.previous_path.as_ref().map(BoundedText::as_str);
+    if !is_test_path(path) && !previous.is_some_and(is_test_path) {
+        return;
+    }
+    let preserves_existing_tests =
+        file.deletions == 0 && matches!(file.status, FileStatus::Added | FileStatus::Modified);
+    if preserves_existing_tests {
+        return;
+    }
+    let detail = match previous {
+        Some(prev) => {
+            format!("test: pull request deletes or modifies existing test file {prev} -> {path}")
+        }
+        None => {
+            format!("test: pull request deletes or removes lines from existing test file {path}")
+        }
+    };
+    push_reason(
+        &mut analysis.reasons,
+        AutoMergeCategory::TestIntegrity,
+        detail,
     );
 }
 
