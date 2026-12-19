@@ -1,23 +1,22 @@
-//! Read-only Gateway evaluation for `pr.auto_merge` (Phase 2-2 PR 2).
+//! Gateway operation for `pr.auto_merge` (Phase 2-2 PR 3).
 //!
 //! Every decision input comes from GitHub and is evaluated by the pure `automerge::evaluate`
-//! core. This module never calls `PUT /pulls/{n}/merge`: an eligible verdict is returned as an
-//! explicit fail-closed refusal until PR 3 connects the head-pinned squash merge.
+//! core. Requests are serialized per repository, an eligible pull request is squash-merged with
+//! its inspected head commit pinned as the merge `sha`, and a behind branch is updated with its
+//! inspected head pinned as `expected_head_sha`.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{
-    AutoMergeBlocked, AutoMergeCategory, AutoMergeLevel, AutoMergeOutcome, AutoMergePending,
-    AutoMergeReason, ErrorCause, ErrorCode, ObjectId, PendingState, PrAutoMergeParams, PrFile,
-    Repository, UniqueList, UniqueListError,
+    AutoMergeOutcome, ErrorCause, ErrorCode, ObjectId, PendingState, PrAutoMergeParams, PrFile,
+    Repository,
 };
 use serde_json::Value;
 
 use super::{Operations, number_at, text_at};
-use crate::audit::{AutoMergeAudit, AutoMergeVerdict};
 use crate::automerge::policy::{POLICY_PATH, Policy, PolicyLoad};
 use crate::automerge::{
-    self, CheckRun, CommitStatus, EvaluationInput, PullRequestFacts, RequiredChecks, Verdict,
+    self, CheckRun, CommitStatus, EvaluationInput, PullRequestFacts, RequiredChecks,
 };
 use crate::error::{Outcome, Refusal};
 use crate::github_client::repo_path;
@@ -29,6 +28,8 @@ const MAX_POLICY_BYTES: usize = 64 * 1024;
 
 #[path = "auto_merge_github.rs"]
 mod github;
+#[path = "auto_merge_merge.rs"]
+mod merge;
 
 use github::{
     fetch_checks, fetch_files, fetch_rules, fetch_statuses, fetch_unresolved_threads,
@@ -45,6 +46,7 @@ struct ParsedPull {
     author_type: Option<String>,
     base_ref: String,
     base_sha: String,
+    url: Option<String>,
     head_oid: ObjectId,
     mergeable: Option<bool>,
     mergeable_state: Option<String>,
@@ -55,14 +57,6 @@ struct MergeTarget<'a> {
     ops: &'a Operations,
     params: &'a PrAutoMergeParams,
     pull: &'a ParsedPull,
-}
-
-#[derive(Clone, Copy)]
-struct AuditDetails<'a> {
-    verdict: AutoMergeVerdict,
-    level: Option<AutoMergeLevel>,
-    state: Option<&'static str>,
-    reasons: &'a [String],
 }
 
 impl ParsedPull {
@@ -98,7 +92,16 @@ pub(super) async fn auto_merge(
     let path = repo_path(&params.repository, &format!("/pulls/{number}"));
     let raw_pull = ops.github.get(&path).await?;
     let pull = parse_pull(&raw_pull, number.get())?;
+    let Some(_lock) = ops.try_lock_auto_merge(&params.repository) else {
+        let busy_target = MergeTarget {
+            ops,
+            params,
+            pull: &pull,
+        };
+        return Ok(merge::finish_pending(&busy_target, PendingState::Busy, 15));
+    };
     let policy = load_policy(ops, &params.repository, &pull.base_sha).await?;
+    let update_branch = matches!(&policy, PolicyLoad::Loaded(loaded) if loaded.update_branch);
     let target = MergeTarget {
         ops,
         params,
@@ -118,7 +121,7 @@ pub(super) async fn auto_merge(
             required_checks: &required,
             unresolved_threads: 0,
         });
-        return finish(&target, verdict);
+        return merge::finish(&target, update_branch, verdict).await;
     }
     let files = fetch_files(ops, &path, &pull).await?;
     let diff = ops
@@ -131,7 +134,7 @@ pub(super) async fn auto_merge(
             params,
             pull: &updated_pull,
         };
-        return Ok(finish_pending(
+        return Ok(merge::finish_pending(
             &updated_target,
             PendingState::BranchUpdated,
             60,
@@ -170,18 +173,7 @@ pub(super) async fn auto_merge(
         required_checks: &required_checks,
         unresolved_threads,
     });
-    finish(&target, verdict)
-}
-
-fn finish(target: &MergeTarget<'_>, verdict: Verdict) -> Outcome<AutoMergeOutcome> {
-    match verdict {
-        Verdict::Blocked { reasons } => finish_blocked(target, reasons),
-        Verdict::Pending {
-            state,
-            retry_after_seconds,
-        } => Ok(finish_pending(target, state, retry_after_seconds)),
-        Verdict::Eligible { level } => finish_eligible(target, level),
-    }
+    merge::finish(&target, update_branch, verdict).await
 }
 
 async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<Option<ParsedPull>> {
@@ -191,125 +183,6 @@ async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<O
         || refreshed.base_sha != target.pull.base_sha
         || refreshed.base_ref != target.pull.base_ref;
     if moved { Ok(Some(refreshed)) } else { Ok(None) }
-}
-
-fn finish_blocked(
-    target: &MergeTarget<'_>,
-    reasons: Vec<AutoMergeReason>,
-) -> Outcome<AutoMergeOutcome> {
-    let audit_reasons: Vec<String> = reasons.iter().map(audit_reason).collect();
-    record_audit(
-        target,
-        AuditDetails {
-            verdict: AutoMergeVerdict::Blocked,
-            level: None,
-            state: None,
-            reasons: &audit_reasons,
-        },
-    );
-    let unique = UniqueList::try_from(reasons).map_err(invalid_reasons)?;
-    Ok(AutoMergeOutcome::Blocked(AutoMergeBlocked {
-        number: target.params.number,
-        head_sha: target.pull.head_oid.clone(),
-        reasons: unique,
-    }))
-}
-
-fn finish_pending(
-    target: &MergeTarget<'_>,
-    state: PendingState,
-    retry_after_seconds: u64,
-) -> AutoMergeOutcome {
-    let state_name = pending_state_name(state);
-    let audit_reasons = vec![format!("pending: {state_name}")];
-    record_audit(
-        target,
-        AuditDetails {
-            verdict: AutoMergeVerdict::Pending,
-            level: None,
-            state: Some(state_name),
-            reasons: &audit_reasons,
-        },
-    );
-    AutoMergeOutcome::Pending(AutoMergePending {
-        number: target.params.number,
-        head_sha: target.pull.head_oid.clone(),
-        state,
-        retry_after_seconds,
-    })
-}
-
-fn finish_eligible(target: &MergeTarget<'_>, level: AutoMergeLevel) -> Outcome<AutoMergeOutcome> {
-    let audit_reasons = vec![format!("eligible at {}", level_label(level))];
-    record_audit(
-        target,
-        AuditDetails {
-            verdict: AutoMergeVerdict::Eligible,
-            level: Some(level),
-            state: None,
-            reasons: &audit_reasons,
-        },
-    );
-    let number = target.params.number.get();
-    Err(Refusal::gateway(
-        ErrorCode::Internal,
-        format!(
-            "pull request #{} is eligible at {}, but merging is disabled in this read-only evaluation build; no merge was performed",
-            number,
-            level_label(level)
-        ),
-    ))
-}
-
-fn audit_reason(reason: &AutoMergeReason) -> String {
-    format!(
-        "{}: {}",
-        category_wire(reason.category),
-        reason.detail.as_str()
-    )
-}
-
-fn invalid_reasons(_: UniqueListError) -> Refusal {
-    Refusal::internal("auto-merge evaluation produced an invalid reason list")
-}
-
-fn record_audit(target: &MergeTarget<'_>, details: AuditDetails<'_>) {
-    target.ops.audit_auto_merge(&AutoMergeAudit {
-        repository: target.params.repository.as_str(),
-        number: target.params.number.get().get(),
-        head_sha: target.pull.head_oid.as_str(),
-        verdict: details.verdict,
-        level: details.level,
-        state: details.state,
-        reasons: details.reasons,
-    });
-}
-
-fn category_wire(category: AutoMergeCategory) -> &'static str {
-    match category {
-        AutoMergeCategory::Permission => "permission",
-        AutoMergeCategory::Behavior => "behavior",
-        AutoMergeCategory::Dependency => "dependency",
-        AutoMergeCategory::TestIntegrity => "test_integrity",
-        AutoMergeCategory::Eligibility => "eligibility",
-    }
-}
-
-fn pending_state_name(state: PendingState) -> &'static str {
-    match state {
-        PendingState::BranchUpdated => "branch_updated",
-        PendingState::ChecksRunning => "checks_running",
-        PendingState::MergeabilityUnknown => "mergeability_unknown",
-        PendingState::ReviewThreadsUnresolved => "review_threads_unresolved",
-        PendingState::Busy => "busy",
-    }
-}
-
-fn level_label(level: AutoMergeLevel) -> &'static str {
-    match level {
-        AutoMergeLevel::L0 => "L0",
-        AutoMergeLevel::L1 => "L1",
-    }
 }
 
 fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {
@@ -329,6 +202,7 @@ fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {
     let (author_login, author_type) = parse_author(value)?;
     let base_ref = nonempty_string_at(value, "/base/ref")?;
     let base_sha = nonempty_string_at(value, "/base/sha")?;
+    let url = optional_string_at(value, "/html_url")?;
     let head_sha = nonempty_string_at(value, "/head/sha")?;
     let base_oid = parse_object_id(&base_sha, "base")?;
     let head_oid = parse_object_id(&head_sha, "head")?;
@@ -346,6 +220,7 @@ fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {
         author_type,
         base_ref,
         base_sha: base_oid.as_str().to_owned(),
+        url,
         head_oid,
         mergeable,
         mergeable_state,

@@ -1,7 +1,7 @@
 //! Read-only Gateway evaluation for `pr.auto_merge` (Phase 2-2 PR 2).
 
 #[path = "auto_merge_support.rs"]
-mod support;
+pub(super) mod support;
 
 use serde_json::json;
 use support::*;
@@ -169,17 +169,25 @@ async fn running_required_checks_return_pending() {
 }
 
 #[tokio::test]
-async fn a_branch_behind_base_returns_pending() {
+async fn a_branch_behind_base_is_updated_with_the_expected_head_sha_and_returns_pending() {
     let harness = auto_merge_harness().await;
     let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
     let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
     stub_scenario(&harness, "docs: update", "", &files, diff, "behind");
+    stub_update_branch_success(&harness);
 
     let reply = harness.send(&request()).await;
 
     assert_eq!(reply_outcome(&reply), "pending", "{}", reply.json);
     assert_eq!(reply.result()["state"], "branch_updated");
+    assert_eq!(reply.result()["head_sha"], HEAD_SHA);
     assert_no_merge_call(&harness);
+    let calls = harness.github.calls_to(&Route::put(&update_branch_path()));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].body, json!({ "expected_head_sha": HEAD_SHA }));
+    let audit = evaluation_audit(&harness);
+    assert_eq!(audit["verdict"], "pending");
+    assert_eq!(audit["state"], "branch_updated");
 }
 
 #[tokio::test]
@@ -200,30 +208,39 @@ async fn an_unresolved_review_thread_returns_pending() {
     assert_no_merge_call(&harness);
 }
 
+const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
+
 #[tokio::test]
-async fn an_eligible_pull_request_is_evaluated_without_merging() {
+async fn an_eligible_pull_request_is_squash_merged_with_the_head_pinned() {
     let harness = auto_merge_harness().await;
     let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
     let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
     stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    stub_merge_success(&harness, MERGE_SHA);
 
     let reply = harness.send(&request()).await;
 
-    assert_eq!(reply.code(), "internal", "{}", reply.json);
-    assert!(reply.message().contains("eligible"), "{}", reply.message());
-    assert!(
-        reply.message().contains("no merge was performed"),
-        "{}",
-        reply.message()
+    assert_eq!(reply_outcome(&reply), "merged", "{}", reply.json);
+    assert_eq!(reply.result()["number"], 7);
+    assert_eq!(
+        reply.result()["url"],
+        "https://github.com/furedea/platform/pull/7"
     );
-    assert_no_merge_call(&harness);
+    assert_eq!(reply.result()["head_sha"], HEAD_SHA);
+    assert_eq!(reply.result()["merge_sha"], MERGE_SHA);
+    assert_eq!(reply.result()["level"], "L1");
+    let calls = harness.github.calls_to(&Route::put(&merge_path()));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].body,
+        json!({ "sha": HEAD_SHA, "merge_method": "squash" })
+    );
     let audit = evaluation_audit(&harness);
     assert_eq!(audit["repository"], REPO);
     assert_eq!(audit["number"], 7);
     assert_eq!(audit["head_sha"], HEAD_SHA);
-    assert_eq!(audit["verdict"], "eligible");
+    assert_eq!(audit["verdict"], "merged");
     assert_eq!(audit["level"], "L1");
-    assert!(audit["reasons"].is_array());
 }
 
 #[tokio::test]
@@ -236,12 +253,14 @@ async fn an_eligible_l0_policy_is_capped_by_the_gateway_level() {
         &harness,
         r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L0"}"#,
     );
+    stub_merge_success(&harness, MERGE_SHA);
 
     let reply = harness.send(&request()).await;
 
-    assert_eq!(reply.code(), "internal", "{}", reply.json);
+    assert_eq!(reply_outcome(&reply), "merged", "{}", reply.json);
+    assert_eq!(reply.result()["level"], "L0");
     assert_eq!(evaluation_audit(&harness)["level"], "L0");
-    assert_no_merge_call(&harness);
+    assert_eq!(evaluation_audit(&harness)["verdict"], "merged");
 }
 
 #[tokio::test]
@@ -407,10 +426,11 @@ async fn paginated_commit_statuses_find_required_context_on_second_page() {
             "statuses": [{ "context": "ci", "state": "success" }],
         })),
     );
+    stub_merge_success(&harness, MERGE_SHA);
 
     let reply = harness.send(&request()).await;
 
-    assert_eq!(reply.code(), "internal", "{}", reply.json);
-    assert!(reply.message().contains("eligible"), "{}", reply.message());
-    assert_no_merge_call(&harness);
+    assert_eq!(reply_outcome(&reply), "merged", "{}", reply.json);
+    assert_eq!(reply.result()["head_sha"], HEAD_SHA);
+    assert_eq!(reply.result()["merge_sha"], MERGE_SHA);
 }

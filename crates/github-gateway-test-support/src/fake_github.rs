@@ -38,6 +38,7 @@ pub struct Answer {
     body: String,
     location: Option<String>,
     effect: Option<SideEffect>,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 /// A call the fake received.
@@ -97,6 +98,11 @@ impl Route {
         Self::new("PATCH", path)
     }
 
+    /// A `PUT` to `path`.
+    pub fn put(path: &str) -> Self {
+        Self::new("PUT", path)
+    }
+
     /// A `DELETE` of `path`.
     pub fn delete(path: &str) -> Self {
         Self::new("DELETE", path)
@@ -149,6 +155,7 @@ impl Answer {
             body: body.to_string(),
             location: None,
             effect: None,
+            gate: None,
         }
     }
 
@@ -159,6 +166,7 @@ impl Answer {
             body: body.to_owned(),
             location: None,
             effect: None,
+            gate: None,
         }
     }
 
@@ -169,12 +177,19 @@ impl Answer {
             body: String::new(),
             location: Some(location.to_owned()),
             effect: None,
+            gate: None,
         }
     }
 
     /// Runs `effect` when the call arrives, before the answer is sent.
     pub fn then(mut self, effect: impl Fn() + Send + Sync + 'static) -> Self {
         self.effect = Some(Arc::new(effect));
+        self
+    }
+
+    /// Waits until a permit is available on `gate` before sending the answer.
+    pub fn gated(mut self, gate: Arc<tokio::sync::Semaphore>) -> Self {
+        self.gate = Some(gate);
         self
     }
 }
@@ -278,6 +293,11 @@ async fn handle(
     let answer = answer_to(&state, call);
     if let Some(effect) = &answer.effect {
         effect();
+    }
+    if let Some(gate) = &answer.gate
+        && let Ok(permit) = gate.acquire().await
+    {
+        permit.forget();
     }
     let mut builder = Response::builder()
         .status(answer.status)

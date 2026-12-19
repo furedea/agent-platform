@@ -106,8 +106,8 @@ pub(crate) enum AutoMergeVerdict {
     Blocked,
     /// The pull request must wait before it can be evaluated again.
     Pending,
-    /// All checks passed and the pull request is eligible at `level`.
-    Eligible,
+    /// The pull request was squash-merged at the inspected head commit.
+    Merged,
 }
 
 impl AutoMergeVerdict {
@@ -116,7 +116,7 @@ impl AutoMergeVerdict {
         match self {
             Self::Blocked => "blocked",
             Self::Pending => "pending",
-            Self::Eligible => "eligible",
+            Self::Merged => "merged",
         }
     }
 }

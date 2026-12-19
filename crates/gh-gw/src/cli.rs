@@ -100,6 +100,9 @@ pub(crate) enum PrCommand {
     Comment(NumberedCommentArgs),
     /// Read parts of a pull request (`pr.read`).
     Read(PrReadArgs),
+    /// Evaluate and, if eligible, head-pinned squash-merge a pull request (`pr.auto_merge`).
+    #[command(name = "auto-merge")]
+    AutoMerge(PrAutoMergeArgs),
 }
 
 /// `gh-gw issue`.
@@ -269,6 +272,16 @@ pub(crate) struct PrReadArgs {
     /// The parts to read [default: all].
     #[arg(long, value_enum, value_delimiter = ',')]
     pub(crate) include: Vec<PartArg>,
+}
+
+/// Arguments of `pr auto-merge`.
+#[derive(Debug, Args)]
+pub(crate) struct PrAutoMergeArgs {
+    #[command(flatten)]
+    pub(crate) repository: RepositoryArg,
+    /// The pull request.
+    #[arg(long, value_parser = issue_number)]
+    pub(crate) number: IssueNumber,
 }
 
 /// A part of a pull request on the command line.

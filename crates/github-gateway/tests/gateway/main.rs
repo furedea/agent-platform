@@ -13,6 +13,7 @@ mod approval_inline;
 mod approval_review;
 mod audit;
 mod auto_merge;
+mod auto_merge_merge;
 mod boundary;
 mod comments;
 mod fetch;

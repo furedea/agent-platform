@@ -103,9 +103,23 @@ fn process_diff_line<'a>(line: &'a str, state: &mut ScanState<'a>, hits: &mut Ve
         update_header_path(line, state);
         return;
     }
-    if let Some(hit) = match_added_line(line, state) {
+    if let Some(hit) = advance_cfg_attr_with_context(line, state) {
+        hits.push(hit);
+    } else if let Some(hit) = match_added_line(line, state) {
         hits.push(hit);
     }
+}
+
+/// Advances an active multi-line `cfg_attr(` buffer across an unchanged context line in the same
+/// hunk, so editing only the opening line of a benign attribute closes cleanly.
+fn advance_cfg_attr_with_context(line: &str, state: &mut ScanState<'_>) -> Option<SuppressionHit> {
+    let content = line.strip_prefix(' ')?;
+    let compact: String = content
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    continue_cfg_attr(&compact, state)
 }
 
 fn flush_unterminated_cfg_attr(state: &mut ScanState<'_>, hits: &mut Vec<SuppressionHit>) {
@@ -392,6 +406,61 @@ diff --git a/src/app.js b/src/app.js
 
         let unterminated =
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,2 @@\n+#[cfg_attr(\n+    test,\n";
+        assert_eq!(
+            scan_added_suppressions(unterminated),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_benign_multiline_cfg_attr_closes_across_context_lines() {
+        let diff = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n     test,\n     derive(Debug)\n )]\n";
+        assert!(scan_added_suppressions(diff).is_empty());
+    }
+
+    #[test]
+    fn a_suppression_split_across_context_lines_is_still_detected() {
+        let suppression = ["allow", "(dead_code)"].concat();
+        let diff = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n     test,\n     {suppression}\n )]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&diff),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+    }
+
+    #[test]
+    fn context_lines_keep_blank_lines_and_limit_fail_closed() {
+        let suppression = ["allow", "(dead_code)"].concat();
+        let blank = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n+    test,\n \n+    {suppression}\n+)]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&blank),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+        let padding = "     // padding\n".repeat(CFG_ATTR_MAX_LINES + 2);
+        let long = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,24 @@\n+#[cfg_attr(\n+    test,\n{padding}+    {suppression}\n+)]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&long),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+        let unterminated = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n     test,\n     derive(Debug)\n";
         assert_eq!(
             scan_added_suppressions(unterminated),
             vec![SuppressionHit {

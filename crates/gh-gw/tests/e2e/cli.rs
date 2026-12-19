@@ -26,6 +26,7 @@ async fn input_the_protocol_refuses_is_rejected_locally_and_never_sent() {
     ];
     let default_branch_push: &[&str] = &["git", "push", "--repo", REPO, "--branch", "main"];
     let merge: &[&str] = &["pr", "merge", "--repo", REPO, "--number", "1"];
+    let enable_auto_merge: &[&str] = &["pr", "enable-auto-merge", "--repo", REPO, "--number", "1"];
     let repeated_branch: &[&str] = &[
         "repo", "fetch", "--repo", REPO, "--branch", "main", "--branch", "main",
     ];
@@ -37,12 +38,13 @@ async fn input_the_protocol_refuses_is_rejected_locally_and_never_sent() {
             bad_repository,
             default_branch_push,
             merge,
+            enable_auto_merge,
             repeated_branch,
         ],
     )
     .await;
 
-    assert_eq!(codes, [2, 2, 2, 2, 2]);
+    assert_eq!(codes, [2, 2, 2, 2, 2, 2]);
     assert!(harness.audit().is_empty(), "{:?}", harness.audit());
 }
 

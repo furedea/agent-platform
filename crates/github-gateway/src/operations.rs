@@ -13,7 +13,8 @@ mod review_comments;
 mod review_thread;
 mod workflow_run;
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use github_gateway_protocol::{ErrorCode, Repository, Request, Response};
 use serde::de::DeserializeOwned;
@@ -72,6 +73,8 @@ pub(crate) struct Operations {
     step_up: Option<Box<dyn StepUpIssuer>>,
     /// Present when `pr.auto_merge` is enabled in Gateway configuration.
     auto_merge: Option<AutoMergeConfig>,
+    /// Repository names with an in-flight `pr.auto_merge` request in this process.
+    auto_merge_locks: Arc<Mutex<HashSet<String>>>,
     /// How the owner approves a held push when step-up is configured.
     step_up_mode: Option<StepUpMode>,
     /// Asks the owner before an approval is used.
@@ -105,6 +108,7 @@ impl Operations {
             approvals,
             step_up,
             auto_merge: config.auto_merge,
+            auto_merge_locks: Arc::new(Mutex::new(HashSet::new())),
             step_up_mode,
             verifier,
             audit,
@@ -136,10 +140,38 @@ impl Operations {
         self.audit.record_approval(step);
     }
 
-    /// Records one read-only auto-merge evaluation in the audit log.
+    /// Records one auto-merge evaluation in the audit log.
     pub(crate) fn audit_auto_merge(&self, evaluation: &AutoMergeAudit<'_>) {
         self.audit.record_auto_merge(evaluation);
     }
+
+    /// Takes the per-repository `pr.auto_merge` lock without waiting, or returns `None` when
+    /// another request for the same repository still holds it.
+    pub(crate) fn try_lock_auto_merge(&self, repository: &Repository) -> Option<AutoMergeLock> {
+        let key = repository.as_str().to_ascii_lowercase();
+        let mut held = lock_unpoisoned(&self.auto_merge_locks);
+        held.insert(key.clone()).then(|| AutoMergeLock {
+            held: Arc::clone(&self.auto_merge_locks),
+            key,
+        })
+    }
+}
+
+/// The in-process per-repository serialization lock of one `pr.auto_merge` request. Dropping it
+/// releases the repository for the next request.
+pub(crate) struct AutoMergeLock {
+    held: Arc<Mutex<HashSet<String>>>,
+    key: String,
+}
+
+impl Drop for AutoMergeLock {
+    fn drop(&mut self) {
+        lock_unpoisoned(&self.held).remove(&self.key);
+    }
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Removes the step-up token directories a stopped Gateway may have left, so no token outlives
@@ -319,6 +351,25 @@ mod tests {
 
         assert!(message.as_str().contains("body"));
         assert!(!message.as_str().contains(&token));
+    }
+
+    #[test]
+    fn the_repository_lock_is_non_blocking_normalized_and_released_on_drop() {
+        let held = Arc::new(Mutex::new(HashSet::new()));
+        let first = Repository::try_from("Furedea/Platform".to_owned()).unwrap();
+        let same = Repository::try_from("furedea/platform".to_owned()).unwrap();
+        let other = Repository::try_from("furedea/other".to_owned()).unwrap();
+        lock_unpoisoned(&held).insert(first.as_str().to_ascii_lowercase());
+        let guard = AutoMergeLock {
+            held: Arc::clone(&held),
+            key: first.as_str().to_ascii_lowercase(),
+        };
+
+        assert!(lock_unpoisoned(&held).contains(same.as_str()));
+        assert!(!lock_unpoisoned(&held).contains(other.as_str()));
+
+        drop(guard);
+        assert!(lock_unpoisoned(&held).is_empty());
     }
 
     #[test]

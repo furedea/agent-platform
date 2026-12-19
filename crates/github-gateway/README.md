@@ -110,7 +110,7 @@ unknown op or field is `invalid_request`.
     or `run_id`), `payload_digest` (SHA-256 of the received bytes), `outcome` (`ok` or the error
     code), and `github_status` when GitHub refused. It holds no token, bundle, or request text.
 
-## Auto-merge evaluation (read-only)
+## Auto-merge
 
 `pr.auto_merge` is disabled unless Gateway configuration has an `auto_merge` section; when absent it
 returns `auto_merge_disabled` without calling GitHub. When enabled, the Gateway reads the pull
@@ -126,9 +126,14 @@ diff, or a diff over the evaluation bound fail closed with a refusal. Every eval
 `pr.auto_merge.evaluation` audit record with the repository, pull request number, inspected
 `head_sha`, verdict, and reasons.
 
-This phase is read-only: an eligible pull request returns an `internal` refusal saying no merge was
-performed, and the Gateway never calls `PUT /pulls/{n}/merge`. The head-pinned squash merge lands in
-Phase 2-2 PR 3.
+Requests are serialized per repository in-process: a second request for the same repository while
+one is in flight returns `pending` with state `busy` and a 15-second retry delay immediately, while
+requests for different repositories do not block each other. An eligible pull request is
+squash-merged with `PUT /pulls/{n}/merge`, `merge_method: "squash"`, and `sha` pinned to the
+inspected head commit; a 409 (head moved concurrently) or 405 (no longer mergeable) blocks without
+retrying. When the pull request is `behind` and policy allows `update_branch`, the Gateway calls
+`PUT /pulls/{n}/update-branch` with `expected_head_sha` pinned to the inspected head and returns
+`pending` (`branch_updated`) on success; a 409 or 422 blocks without merging.
 
 ## Step-up approval
 

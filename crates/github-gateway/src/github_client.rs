@@ -163,6 +163,12 @@ impl GithubClient {
             .await
     }
 
+    /// Replaces or acts on something; GitHub's refusal, including 404, is reported with its
+    /// status.
+    pub(crate) async fn put(&self, path: &str, body: &Value) -> Outcome<Value> {
+        self.json(Call::write(Method::PUT, path, Some(body))).await
+    }
+
     /// Removes something; GitHub's refusal, including 404, is reported with its status.
     pub(crate) async fn delete(&self, path: &str) -> Outcome<Value> {
         self.json(Call::write(Method::DELETE, path, None)).await

@@ -158,6 +158,12 @@ mod tests {
             "pyrightconfig.json",
             "pytest.ini",
             "tox.ini",
+            "mypy.ini",
+            "setup.cfg",
+            "tsconfig.json",
+            "web/tsconfig.build.json",
+            "vitest.config.ts",
+            "jest.config.js",
         ]
         .into_iter()
         .for_each(assert_behavior);
