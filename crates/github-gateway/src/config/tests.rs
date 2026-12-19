@@ -58,25 +58,33 @@ fn a_graphql_bot_gets_the_suffix_and_a_user_does_not() {
 }
 
 #[test]
-fn auto_merge_allow_defaults_to_docs_and_accepts_explicit_kinds() {
-    let default: AutoMergeConfig = serde_json::from_value(serde_json::json!({})).unwrap();
-    assert_eq!(default.allow, vec![AutoMergeKind::Docs]);
-    assert_eq!(default.serialization_wait_seconds, 120);
-
-    let explicit: AutoMergeConfig = serde_json::from_value(serde_json::json!({
-        "allow": ["docs", "refactor"],
-        "serialization_wait_seconds": 5,
-    }))
-    .unwrap();
-    assert_eq!(
-        explicit.allow,
-        vec![AutoMergeKind::Docs, AutoMergeKind::Refactor]
-    );
-    assert_eq!(explicit.serialization_wait_seconds, 5);
-    assert!(
-        serde_json::from_value::<AutoMergeConfig>(serde_json::json!({ "max_level": "L1" }))
-            .is_err()
-    );
+fn shared_policy_is_opt_in_and_rejects_ambiguous_configuration() {
+    let parse = |s: &str| serde_json::from_str::<AutoMergeConfig>(s);
+    assert!(parse(r#"{"enabled":true,"allowed_pr_types":["docs"]}"#).is_ok());
+    assert!(parse("{}").is_ok());
+    for invalid in [
+        r#"{"required_labels":[" "]}"#,
+        r#"{"blocked_labels":["a\nb"]}"#,
+        r#"{"allow":["docs"]}"#,
+        r#"{"level":"L0"}"#,
+        r#"{"update_branch":false}"#,
+        r#"{"enabled":true}"#,
+        r#"{"enabled":true,"allowed_pr_types":[]}"#,
+        r#"{"enabled":true,"enabled":false}"#,
+        r#"{"allowed_pr_types":["feat"]}"#,
+        r#"{"allowed_pr_types":["docs","docs"]}"#,
+        r#"{"required_labels":["a","A"]}"#,
+        r#"{"blocked_labels":["b","b"]}"#,
+        r#"{"blocked_repositories":["a/b","A/B"]}"#,
+        r#"{"blocked_repositories":["a/.."]}"#,
+        r#"{"blocked_repositories":["a/b/c"]}"#,
+        r#"{"blocked_paths":["foo","foo"]}"#,
+        r#"{"blocked_paths":["../x"]}"#,
+        r#"{"blocked_paths":["[invalid"]}"#,
+        r#"{"blocked_paths":["!safe"]}"#,
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
 }
 
 #[test]

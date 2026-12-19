@@ -110,33 +110,13 @@ async fn a_behind_branch_update_409_or_422_refusal_blocks_without_merging() {
     assert_behind_update_refusal_blocks(422).await;
 }
 
-#[tokio::test]
-async fn a_policy_declaring_update_branch_is_rejected_as_invalid() {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: update", "", &files, diff, "clean");
-    stub_policy(
-        &harness,
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],"update_branch":false}"#,
-    );
-
-    let reply = harness.send(&request()).await;
-
-    assert_eq!(reply_outcome(&reply), "blocked", "{}", reply.json);
-    assert!(blocked_detail(&reply).contains("invalid"), "{}", reply.json);
-    assert_no_update_branch_call(&harness);
-    assert_no_merge_call(&harness);
-    assert_eq!(evaluation_audit(&harness)["verdict"], "blocked");
-}
-
 fn stub_other_repo(harness: &Harness) {
     let pull = json!({
         "number": 8,
         "html_url": "https://github.com/furedea/other/pull/8",
         "state": "open",
-        "draft": false,
-        "title": "docs: other",
+        "draft": false, "labels": [],
+        "title": "feat: other",
         "body": "",
         "user": { "login": "kaito", "type": "User" },
         "base": { "ref": "main", "sha": OTHER_BASE_SHA },
@@ -152,11 +132,12 @@ fn stub_other_repo(harness: &Harness) {
         Answer::ok(&pull),
     );
     harness.github.on(
-        Route::get(&format!(
-            "/repos/{OTHER_REPO}/contents/.github/auto_merge.json"
-        ))
-        .with_param("ref", OTHER_BASE_SHA),
-        Answer::status(404, &json!({ "message": "Not Found" })),
+        Route::get(&format!("/repos/{OTHER_REPO}/pulls/8/files")),
+        Answer::ok(&files_list(&[("docs/other.md", "modified", "", 1, 0)])),
+    );
+    harness.github.on(
+        Route::get(&format!("/repos/{OTHER_REPO}/pulls/8")).accepting("diff"),
+        Answer::text("diff --git a/docs/other.md b/docs/other.md\n+other\n"),
     );
 }
 

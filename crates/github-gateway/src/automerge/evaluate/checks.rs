@@ -25,7 +25,24 @@ fn check_all_required(analysis: &mut Analysis<'_, '_>) -> bool {
     for context in &analysis.input.required_checks.contexts {
         pending |= check_required_context(analysis, context);
     }
+    for (context, id) in &analysis.input.required_checks.integrations {
+        require_integration(analysis, context, *id);
+    }
+    if analysis.renovate_ok {
+        pending |= check_required_context(analysis, "dependency-review");
+    }
     pending
+}
+
+fn require_integration(analysis: &mut Analysis<'_, '_>, context: &str, id: u64) {
+    if !analysis
+        .input
+        .checks
+        .iter()
+        .any(|run| run.name == context && run.app_id == Some(id))
+    {
+        record_check_outcome(analysis, context, &ContextOutcome::Missing);
+    }
 }
 
 fn check_required_context(analysis: &mut Analysis<'_, '_>, context: &str) -> bool {

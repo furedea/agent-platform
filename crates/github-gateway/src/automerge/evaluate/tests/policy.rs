@@ -2,6 +2,7 @@ use super::*;
 
 fn success_checks() -> [CheckRun<'static>; 1] {
     [CheckRun {
+        app_id: None,
         name: "ci",
         status: "completed",
         conclusion: Some("success"),
@@ -44,9 +45,7 @@ fn docs_only_repository_blocks_refactor_and_test_prs() {
 
 #[test]
 fn repository_without_renovate_blocks_renovate_updates() {
-    let policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor"]}"#,
-    );
+    let policy = loaded_policy(r#"{"enabled":true,"allowed_pr_types":["docs","test","refactor"]}"#);
     let mut pull = facts("chore(deps): update dependency foo to v1.2.3", "");
     pull.author_login = Some("renovate[bot]");
     pull.author_type = Some("Bot");
@@ -66,43 +65,14 @@ fn repository_without_renovate_blocks_renovate_updates() {
 }
 
 #[test]
-fn gateway_allow_intersects_repository_allow() {
-    let policy = allowed_policy();
-    let files = [file("tests/a.rs", FileStatus::Modified)];
+fn overlapping_labels_block_even_when_required() {
+    let policy = loaded_policy(
+        r#"{"enabled":true,"allowed_pr_types":["docs"],"required_labels":["ship"],"blocked_labels":["SHIP"]}"#,
+    );
     let checks = success_checks();
     let required = required("ci");
-    let mut eval = input(
-        &policy,
-        facts("test: add", ""),
-        &files,
-        "",
-        &checks,
-        &[],
-        &required,
-    );
-    eval.gateway_allow = &[AutoMergeKind::Docs];
-    let reasons = match evaluate(&eval) {
-        Verdict::Blocked { reasons } => reasons,
-        Verdict::Pending { .. } | Verdict::Eligible { .. } => {
-            panic!("expected Gateway allow intersection to block test:")
-        }
-    };
-    assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.detail.as_str().contains("not allowed"))
-    );
-}
-
-#[test]
-fn empty_allow_policy_fails_closed_as_invalid() {
-    let empty = br#"{"schema":"agent-platform/auto-merge-policy/v1","allow":[]}"#;
-    let error = Policy::parse_json(empty).unwrap_err().to_string();
-    let policy = PolicyLoad::Invalid(error);
     let files = [file("docs/a.md", FileStatus::Modified)];
-    let checks = success_checks();
-    let required = required("ci");
-    let eval = input(
+    let mut eval = input(
         &policy,
         facts("docs: edit", ""),
         &files,
@@ -111,11 +81,9 @@ fn empty_allow_policy_fails_closed_as_invalid() {
         &[],
         &required,
     );
-    let reasons = match evaluate(&eval) {
-        Verdict::Blocked { reasons } => reasons,
-        Verdict::Pending { .. } | Verdict::Eligible { .. } => panic!("expected invalid policy"),
-    };
-    assert!(reasons[0].detail.as_str().contains("empty"), "{reasons:?}");
+    let labels = ["ship".to_owned()];
+    eval.labels = &labels;
+    assert!(matches!(evaluate(&eval), Verdict::Blocked { .. }));
 }
 
 #[test]

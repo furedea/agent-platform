@@ -60,7 +60,7 @@ fn analyze_allowed_commit_type(analysis: &mut Analysis<'_, '_>, commit_type: All
         &mut analysis.reasons,
         AutoMergeCategory::Eligibility,
         format!(
-            "{}: pull requests are not allowed by both repository and Gateway auto-merge policy",
+            "{}: pull requests are not allowed by auto-merge policy",
             commit_label(commit_type)
         ),
     );
@@ -115,7 +115,7 @@ pub(super) fn analyze_paths(analysis: &mut Analysis<'_, '_>) {
 
 fn check_classified_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, policy: &Policy) {
     let previous = file.previous_path.as_ref().map(BoundedText::as_str);
-    let classification = classify_change(file.path.as_str(), previous, &policy.extra_blocked_paths);
+    let classification = classify_change(file.path.as_str(), previous, policy.blocked_paths());
     if let Some(category) = classification {
         check_floor_path(analysis, file, category);
     }
@@ -150,7 +150,7 @@ fn check_floor_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, category: Au
 }
 
 fn matches_extra_blocked(path: &str, previous: Option<&str>, policy: &Policy) -> bool {
-    let extra = &policy.extra_blocked_paths;
+    let extra = policy.blocked_paths();
     let current_blocked = extra.iter().any(|glob| glob.matches(path));
     let previous_blocked = previous.is_some_and(|prev| extra.iter().any(|glob| glob.matches(prev)));
     current_blocked || previous_blocked

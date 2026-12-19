@@ -10,12 +10,16 @@ pub(crate) const MAX_PATTERN_BYTES: usize = 256;
 pub(crate) const MAX_PATH_BYTES: usize = 4096;
 
 /// A validated glob pattern for repository-relative paths.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) struct Glob(String);
 
 /// Why a string is not a valid [`Glob`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum GlobError {
+    /// Unsupported syntax could silently miss a protected path.
+    #[error("unsupported glob syntax")]
+    Unsupported,
     /// The pattern is empty.
     #[error("glob pattern must not be empty")]
     Empty,
@@ -37,6 +41,14 @@ pub(crate) enum GlobError {
     /// The pattern contains a `.` or `..` segment, which never matches a repository-relative path.
     #[error("glob pattern must not contain '.' or '..' segments")]
     DotSegment,
+}
+
+impl TryFrom<String> for Glob {
+    type Error = GlobError;
+
+    fn try_from(pattern: String) -> Result<Self, Self::Error> {
+        Self::parse(pattern)
+    }
 }
 
 impl Glob {
@@ -75,6 +87,12 @@ fn parse_glob(pattern: String) -> Result<Glob, GlobError> {
         .any(|segment| segment == "." || segment == "..")
     {
         return Err(GlobError::DotSegment);
+    }
+    if pattern.starts_with('!')
+        || pattern.contains(['[', ']', '{', '}', '\\'])
+        || pattern.trim().is_empty()
+    {
+        return Err(GlobError::Unsupported);
     }
     Ok(Glob(pattern))
 }
@@ -251,6 +269,14 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn recursive_blocks_cover_every_depth(parts in prop::collection::vec("[a-z]{1,6}",0..10)) {
+            let suffix = parts.join("/");
+            let path = if parts.is_empty() { "docs/a.md".to_owned() } else {format!("docs/{suffix}/a.md")};
+            prop_assert!(Glob::parse("docs/**/*.md").unwrap().matches(&path));
+            prop_assert!(!Glob::parse("docs/**/*.md").unwrap().matches(&format!("other/{path}")), "anchored");
+        }
+
         #[test]
         fn matches_glob_is_total_and_deterministic(
             pat in "([a-z/*?.]{0,32})",
