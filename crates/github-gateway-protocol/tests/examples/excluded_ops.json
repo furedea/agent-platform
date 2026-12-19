@@ -15,10 +15,10 @@
         }
       },
       {
-        "description": "the op pr.auto_merge, which the Gateway does not offer",
+        "description": "the op pr.enable_auto_merge, which the Gateway does not offer",
         "rejected_at": "/op",
         "instance": {
-          "op": "pr.auto_merge",
+          "op": "pr.enable_auto_merge",
           "params": {
             "repository": "furedea/agent-platform",
             "number": 7

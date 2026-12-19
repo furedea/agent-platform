@@ -3,6 +3,7 @@
 mod account;
 mod admin;
 mod approval;
+mod auto_merge;
 mod error_response;
 mod git;
 mod github;
@@ -21,6 +22,10 @@ pub use approval::{
     ApprovalId, ApprovalIdError, ApprovalPending, ApprovalRecord, ApprovalRecordSchema,
     ApprovalRef, ApprovalState, ApprovalStatusResult, GitPushOutcome, Sha256Digest,
     Sha256DigestError, WorkflowChange, WorkflowChangeKind,
+};
+pub use auto_merge::{
+    AutoMergeBlocked, AutoMergeCategory, AutoMergeDetail, AutoMergeLevel, AutoMergeMerged,
+    AutoMergeOutcome, AutoMergePending, AutoMergeReason, PendingState, PrAutoMergeParams,
 };
 pub use error_response::{
     ErrorCause, ErrorCode, ErrorFieldsError, ErrorResponse, HttpStatus, HttpStatusError,

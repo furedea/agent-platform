@@ -1,0 +1,198 @@
+{
+  "Request": {
+    "valid": [
+      {
+        "description": "a pr.auto_merge request naming only the repository and pull request number",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a pr.auto_merge request that tries to pass a head sha",
+        "rejected_at": "/params/sha",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge request that tries to choose a merge method",
+        "rejected_at": "/params/merge_method",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "merge_method": "merge"
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge request that tries to choose a level",
+        "rejected_at": "/params/level",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 7,
+            "level": "L1"
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge request with pull request number 0",
+        "rejected_at": "/params/number",
+        "instance": {
+          "op": "pr.auto_merge",
+          "params": {
+            "repository": "furedea/agent-platform",
+            "number": 0
+          }
+        }
+      }
+    ]
+  },
+  "Response": {
+    "valid": [
+      {
+        "description": "a pr.auto_merge response when the pull request was squash-merged",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "merged",
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7",
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "merge_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "level": "L1"
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response when hard blocks require human review",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "blocked",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "reasons": [
+              {
+                "category": "permission",
+                "detail": "path .github/workflows/ci.yml is blocked by category A"
+              },
+              {
+                "category": "test_integrity",
+                "detail": "added suppression directive # noqa in src/check.py"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response when the branch was updated and CI must re-run",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "pending",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "branch_updated",
+            "retry_after_seconds": 60
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response when required checks are still running",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "pending",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "checks_running",
+            "retry_after_seconds": 30
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response when mergeability is not yet computed",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "pending",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "mergeability_unknown",
+            "retry_after_seconds": 10
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response when another request holds the repository lock",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "pending",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "state": "busy",
+            "retry_after_seconds": 15
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "description": "a blocked pr.auto_merge response with an empty reasons list",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "blocked",
+            "number": 7,
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "reasons": []
+          }
+        }
+      },
+      {
+        "description": "a pr.auto_merge response with an unknown outcome",
+        "rejected_at": "/result/outcome",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "mergeable",
+            "number": 7
+          }
+        }
+      },
+      {
+        "description": "a merged pr.auto_merge response carrying an unexpected field",
+        "rejected_at": "/result",
+        "instance": {
+          "op": "pr.auto_merge",
+          "result": {
+            "outcome": "merged",
+            "number": 7,
+            "url": "https://github.com/furedea/agent-platform/pull/7",
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "merge_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "level": "L0",
+            "token": "ghs_secret"
+          }
+        }
+      }
+    ]
+  }
+}

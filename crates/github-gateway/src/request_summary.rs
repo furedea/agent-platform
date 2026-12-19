@@ -94,6 +94,7 @@ fn summarize(request: &Request) -> RequestSummary {
             &p.repository,
             Target::ApprovalId(p.approval_id.as_str().to_owned()),
         ),
+        Request::PrAutoMerge(p) => on("pr.auto_merge", &p.repository, number(p.number)),
     }
 }
 

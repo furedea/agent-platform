@@ -40,7 +40,7 @@ async fn operations_that_are_not_offered_are_refused_without_a_call_to_github() 
     let repository = json!({ "repository": "furedea/platform", "number": 1 });
     let not_offered = [
         "pr.merge",
-        "pr.auto_merge",
+        "pr.enable_auto_merge",
         "pr.approve",
         "pr.request_changes",
         "pr.close",
@@ -66,6 +66,18 @@ async fn operations_that_are_not_offered_are_refused_without_a_call_to_github() 
     let replies = send_all(&harness, &requests).await;
 
     assert_all_refused(&replies, "invalid_request");
+    assert!(harness.github.calls().is_empty());
+}
+
+#[tokio::test]
+async fn auto_merge_is_disabled_by_default_without_calling_github() {
+    let harness = Harness::start().await;
+    let request = json!({
+        "op": "pr.auto_merge",
+        "params": { "repository": "furedea/platform", "number": 1 },
+    });
+
+    assert_eq!(harness.send(&request).await.code(), "auto_merge_disabled");
     assert!(harness.github.calls().is_empty());
 }
 

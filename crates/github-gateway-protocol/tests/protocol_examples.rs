@@ -29,7 +29,7 @@ use serde_path_to_error::Segment;
 
 /// The operations the Gateway exposes to agents (furedea/agent-config#291 §2 and its decision
 /// comment, and the read-only `approval.status` of furedea/agent-platform#13).
-const GATEWAY_OPS: [&str; 17] = [
+const GATEWAY_OPS: [&str; 18] = [
     "git.push",
     "pr.create",
     "pr.edit",
@@ -47,6 +47,7 @@ const GATEWAY_OPS: [&str; 17] = [
     "run.rerun_failed",
     "repo.fetch",
     "approval.status",
+    "pr.auto_merge",
 ];
 
 /// The operations the owner's admin socket accepts (furedea/agent-platform#13).

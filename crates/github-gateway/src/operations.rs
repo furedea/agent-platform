@@ -21,7 +21,9 @@ use serde_json::Value;
 use crate::approval::{ApprovalStore, Clock};
 use crate::audit::{ApprovalStep, AuditLog};
 use crate::branch_ownership::BranchOwnership;
-use crate::config::{AppLogin, GatewayConfig, StepUpConfig, StepUpMode, TrustedOwners};
+use crate::config::{
+    AppLogin, AutoMergeConfig, GatewayConfig, StepUpConfig, StepUpMode, TrustedOwners,
+};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
 use crate::mirror::Mirrors;
@@ -67,6 +69,8 @@ pub(crate) struct Operations {
     approvals: ApprovalStore,
     /// Present when pushes that change workflow files wait for the owner's approval.
     step_up: Option<Box<dyn StepUpIssuer>>,
+    /// Present when `pr.auto_merge` is enabled in Gateway configuration.
+    auto_merge: Option<AutoMergeConfig>,
     /// How the owner approves a held push when step-up is configured.
     step_up_mode: Option<StepUpMode>,
     /// Asks the owner before an approval is used.
@@ -99,6 +103,7 @@ impl Operations {
         Ok(Self {
             approvals,
             step_up,
+            auto_merge: config.auto_merge,
             step_up_mode,
             verifier,
             audit,
@@ -208,6 +213,23 @@ async fn dispatch(ops: &Operations, request: &Request) -> Outcome<Response> {
             .map(Response::RunRerunFailed),
         Request::RepoFetch(p) => fetch::repo_fetch(ops, p).await.map(Response::RepoFetch),
         Request::ApprovalStatus(p) => approval::status(ops, p).map(Response::ApprovalStatus),
+        Request::PrAutoMerge(_) => refuse_unwired_auto_merge(ops),
+    }
+}
+
+/// PR 1 placeholder for `pr.auto_merge`: returns `auto_merge_disabled` when unconfigured, else
+/// `internal` until PR 2/3 wire evaluation and merging.
+fn refuse_unwired_auto_merge(ops: &Operations) -> Outcome<Response> {
+    if ops.auto_merge.is_none() {
+        Err(Refusal::gateway(
+            ErrorCode::AutoMergeDisabled,
+            "pr.auto_merge is disabled in the Gateway configuration",
+        ))
+    } else {
+        Err(Refusal::gateway(
+            ErrorCode::Internal,
+            "auto-merge evaluation is not wired yet",
+        ))
     }
 }
 
