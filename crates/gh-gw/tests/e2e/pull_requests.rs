@@ -29,7 +29,7 @@ fn create_args() -> Vec<&'static str> {
         "--title",
         "feat: add work",
         "--body",
-        "Refs #1",
+        "Refs #1 の変更",
         "--base",
         "main",
         "--head",
@@ -58,7 +58,7 @@ async fn a_pull_request_is_opened_from_the_agent_branch_and_its_url_printed() {
     );
     let sent = &harness.github.calls_to(&pulls)[0].body;
     assert_eq!(sent["title"], "feat: add work");
-    assert_eq!(sent["body"], "Refs #1");
+    assert_eq!(sent["body"], "Refs #1 の変更");
     assert_eq!(sent["head"], BRANCH);
     assert_eq!(sent["draft"], true);
 }
@@ -86,7 +86,11 @@ async fn a_refusal_by_github_reports_its_http_status() {
 async fn a_pull_request_is_edited_with_a_body_read_from_a_file() {
     let harness = Harness::start().await;
     stub_pull(&harness, APP);
-    std::fs::write(harness.dir.path().join("body.md"), "## Summary\n\nDone.\n").unwrap();
+    std::fs::write(
+        harness.dir.path().join("body.md"),
+        "## 概要\n\n変更しました．\n",
+    )
+    .unwrap();
     let args = [
         "pr",
         "edit",
@@ -106,7 +110,7 @@ async fn a_pull_request_is_edited_with_a_body_read_from_a_file() {
     let patched = &harness.github.calls_to(&Route::patch(&pull(7)))[0].body;
     assert_eq!(
         patched,
-        &json!({ "title": "feat: renamed", "body": "## Summary\n\nDone.\n" })
+        &json!({ "title": "feat: renamed", "body": "## 概要\n\n変更しました．\n" })
     );
 }
 
@@ -196,7 +200,7 @@ async fn the_requested_parts_of_a_pull_request_are_read() {
 async fn a_pull_request_edit_with_more_than_forty_visible_lines_is_a_usage_error() {
     let harness = Harness::start().await;
     stub_pull(&harness, APP);
-    let body = "line\n".repeat(41);
+    let body = "行です\n".repeat(41);
     let args = [
         "pr", "edit", "--repo", REPO, "--number", "7", "--body", &body,
     ];
