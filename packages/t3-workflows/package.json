@@ -1,0 +1,25 @@
+{
+  "name": "t3-workflows",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format:check": "oxfmt --check issue_to_pr.ts src tests",
+    "lint": "oxlint --type-aware .",
+    "typecheck": "oxlint --type-aware --type-check .",
+    "test": "vitest run --config tests/vitest.config.ts",
+    "check": "pnpm run format:check && pnpm run typecheck && pnpm test",
+    "mutation": "stryker run"
+  },
+  "devDependencies": {
+    "@fast-check/vitest": "^0.6.2",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
+    "@types/node": "^24.19.5",
+    "effect": "4.2.0",
+    "fast-check": "^5.0.1",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "vitest": "^4.1.12"
+  }
+}

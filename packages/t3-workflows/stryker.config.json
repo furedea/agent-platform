@@ -1,0 +1,7 @@
+{
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "vitest": { "configFile": "tests/vitest.config.ts" },
+  "mutate": ["src/issue_guard.ts", "src/ci_failure.ts"],
+  "reporters": ["clear-text", "json"]
+}
