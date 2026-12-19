@@ -1,0 +1,278 @@
+use github_gateway_protocol::{PrFile, Repository};
+use serde_json::{Value, json};
+
+use super::super::{Operations, from_github, without_nulls};
+use super::{ParsedPull, nonempty_string_at, optional_string_at};
+use crate::automerge::RequiredChecks;
+use crate::error::{Outcome, Refusal};
+use crate::github_client::{encode_segment, get_pages, repo_path};
+
+/// The most GraphQL page calls reading review threads may make.
+const MAX_THREAD_PAGES: usize = 50;
+/// The GraphQL query listing only whether each review thread is resolved.
+const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } \
+    nodes { isResolved } } } } }";
+
+pub(super) struct OwnedCheckRun {
+    pub(super) name: String,
+    pub(super) status: String,
+    pub(super) conclusion: Option<String>,
+}
+
+pub(super) struct OwnedCommitStatus {
+    pub(super) context: String,
+    pub(super) state: String,
+}
+
+struct ThreadQuery<'a> {
+    ops: &'a Operations,
+    owner: &'a str,
+    name: &'a str,
+    number: u64,
+}
+
+pub(super) async fn fetch_files(
+    ops: &Operations,
+    pull_path: &str,
+    pull: &ParsedPull,
+) -> Outcome<Vec<PrFile>> {
+    let raw = get_pages(&ops.github, &format!("{pull_path}/files"), None).await?;
+    let files = raw
+        .iter()
+        .map(parse_file)
+        .collect::<Outcome<Vec<PrFile>>>()?;
+    if files.len() as u64 != pull.changed_files {
+        return Err(Refusal::unavailable(format!(
+            "GitHub listed {} of {} changed files of this pull request",
+            files.len(),
+            pull.changed_files
+        )));
+    }
+    Ok(files)
+}
+
+fn parse_file(value: &Value) -> Outcome<PrFile> {
+    if !value.is_object() {
+        return Err(Refusal::internal(
+            "GitHub's pull request file is not an object",
+        ));
+    }
+    let mapped = without_nulls(json!({
+        "path": value.get("filename"),
+        "previous_path": value.get("previous_filename"),
+        "status": value.get("status"),
+        "additions": value.get("additions"),
+        "deletions": value.get("deletions"),
+    }));
+    from_github(mapped)
+}
+
+pub(super) fn validate_diff_complete(diff: &str, files: &[PrFile]) -> Outcome<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let headers = diff
+        .lines()
+        .filter(|line| line.starts_with("diff --git "))
+        .count();
+    if headers < files.len() {
+        return Err(Refusal::unavailable(
+            "the pull request diff is incomplete or truncated",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn fetch_checks(
+    ops: &Operations,
+    repository: &Repository,
+    pull: &ParsedPull,
+) -> Outcome<Vec<OwnedCheckRun>> {
+    let path = repo_path(
+        repository,
+        &format!("/commits/{}/check-runs", pull.head_oid.as_str()),
+    );
+    let raw = get_pages(&ops.github, &path, Some("check_runs")).await?;
+    raw.iter().map(parse_check_run).collect()
+}
+
+fn parse_check_run(value: &Value) -> Outcome<OwnedCheckRun> {
+    if !value.is_object() {
+        return Err(Refusal::internal("GitHub's check run is not an object"));
+    }
+    let name = nonempty_string_at(value, "/name")?;
+    let status = nonempty_string_at(value, "/status")?;
+    let conclusion = optional_string_at(value, "/conclusion")?;
+    Ok(OwnedCheckRun {
+        name,
+        status,
+        conclusion,
+    })
+}
+
+pub(super) async fn fetch_statuses(
+    ops: &Operations,
+    repository: &Repository,
+    pull: &ParsedPull,
+) -> Outcome<Vec<OwnedCommitStatus>> {
+    let path = repo_path(
+        repository,
+        &format!("/commits/{}/status", pull.head_oid.as_str()),
+    );
+    let answer = ops.github.get(&path).await?;
+    if !answer.is_object() {
+        return Err(Refusal::internal(
+            "GitHub's combined commit status is not an object",
+        ));
+    }
+    let statuses = answer
+        .get("statuses")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Refusal::internal("GitHub's combined commit status has no statuses"))?;
+    statuses.iter().map(parse_status).collect()
+}
+
+fn parse_status(value: &Value) -> Outcome<OwnedCommitStatus> {
+    if !value.is_object() {
+        return Err(Refusal::internal("GitHub's commit status is not an object"));
+    }
+    let context = nonempty_string_at(value, "/context")?;
+    let state = nonempty_string_at(value, "/state")?;
+    Ok(OwnedCommitStatus { context, state })
+}
+
+pub(super) async fn fetch_rules(
+    ops: &Operations,
+    repository: &Repository,
+    base_ref: &str,
+) -> Outcome<Vec<Value>> {
+    let path = repo_path(
+        repository,
+        &format!("/rules/branches/{}", encode_segment(base_ref)),
+    );
+    get_pages(&ops.github, &path, None).await
+}
+
+pub(super) fn parse_required_checks(rules: &[Value]) -> Outcome<RequiredChecks> {
+    let mut contexts = Vec::new();
+    for rule in rules {
+        parse_rule(rule, &mut contexts)?;
+    }
+    Ok(RequiredChecks { contexts })
+}
+
+fn parse_rule(rule: &Value, contexts: &mut Vec<String>) -> Outcome<()> {
+    let rule_type = rule
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Refusal::internal("GitHub's branch rule has no string type"))?;
+    if rule_type != "required_status_checks" {
+        return Ok(());
+    }
+    let required = rule
+        .pointer("/parameters/required_status_checks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            Refusal::internal(
+                "GitHub's required_status_checks rule has no required_status_checks list",
+            )
+        })?;
+    for check in required {
+        push_required_context(check, contexts)?;
+    }
+    Ok(())
+}
+
+fn push_required_context(check: &Value, contexts: &mut Vec<String>) -> Outcome<()> {
+    let context = nonempty_string_at(check, "/context")?;
+    if !contexts.contains(&context) {
+        contexts.push(context);
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    reason = "the bounded pagination loop returns early when a page has no next cursor"
+)]
+pub(super) async fn fetch_unresolved_threads(
+    ops: &Operations,
+    repository: &Repository,
+    number: u64,
+) -> Outcome<usize> {
+    let (owner, name) = repository.as_str().split_once('/').unwrap_or_default();
+    let query = ThreadQuery {
+        ops,
+        owner,
+        name,
+        number,
+    };
+    let mut unresolved = 0;
+    let mut cursor = Value::Null;
+    for _ in 0..MAX_THREAD_PAGES {
+        let (count, next) = fetch_threads_page(&query, cursor).await?;
+        unresolved += count;
+        let Some(next) = next else {
+            return Ok(unresolved);
+        };
+        cursor = next;
+    }
+    Err(Refusal::unavailable(
+        "the pull request has too many review-thread pages to inspect",
+    ))
+}
+
+async fn fetch_threads_page(
+    query: &ThreadQuery<'_>,
+    after: Value,
+) -> Outcome<(usize, Option<Value>)> {
+    let variables = json!({
+        "owner": query.owner,
+        "name": query.name,
+        "number": query.number,
+        "after": after,
+    });
+    let data = query.ops.github.graphql(THREADS_QUERY, &variables).await?;
+    let threads = data
+        .pointer("/repository/pullRequest/reviewThreads")
+        .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no threads"))?;
+    let nodes = threads
+        .get("nodes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no nodes"))?;
+    let unresolved = count_unresolved(nodes)?;
+    let page_info = threads
+        .get("pageInfo")
+        .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no pageInfo"))?;
+    let has_next = page_info
+        .get("hasNextPage")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no hasNextPage"))?;
+    if !has_next {
+        return Ok((unresolved, None));
+    }
+    let cursor = page_info
+        .get("endCursor")
+        .cloned()
+        .filter(Value::is_string)
+        .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no endCursor"))?;
+    Ok((unresolved, Some(cursor)))
+}
+
+fn count_unresolved(nodes: &[Value]) -> Outcome<usize> {
+    let flags = nodes
+        .iter()
+        .map(is_thread_unresolved)
+        .collect::<Outcome<Vec<bool>>>()?;
+    Ok(flags.into_iter().filter(|unresolved| *unresolved).count())
+}
+
+fn is_thread_unresolved(node: &Value) -> Outcome<bool> {
+    let resolved = node
+        .get("isResolved")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| Refusal::internal("GitHub's review thread has no isResolved"))?;
+    Ok(!resolved)
+}

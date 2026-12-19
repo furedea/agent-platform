@@ -45,11 +45,6 @@ impl Glob {
         parse_glob(pattern.into())
     }
 
-    /// The pattern text.
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-
     /// Whether `path` matches this glob.
     pub(crate) fn matches(&self, path: &str) -> bool {
         matches_glob(&self.0, path)

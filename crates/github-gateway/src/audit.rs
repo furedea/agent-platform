@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use github_gateway_protocol::ErrorCause;
+use github_gateway_protocol::{AutoMergeLevel, ErrorCause};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -99,6 +99,63 @@ struct ApprovalAuditRecord {
     github_status: Option<u16>,
 }
 
+/// The verdict an auto-merge evaluation reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoMergeVerdict {
+    /// Hard blocks require human review or fixes.
+    Blocked,
+    /// The pull request must wait before it can be evaluated again.
+    Pending,
+    /// All checks passed and the pull request is eligible at `level`.
+    Eligible,
+}
+
+impl AutoMergeVerdict {
+    /// The name the audit log records it under.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocked => "blocked",
+            Self::Pending => "pending",
+            Self::Eligible => "eligible",
+        }
+    }
+}
+
+/// One auto-merge evaluation, as the audit log records it.
+#[derive(Debug)]
+pub(crate) struct AutoMergeAudit<'a> {
+    /// The repository evaluated.
+    pub(crate) repository: &'a str,
+    /// The pull request number.
+    pub(crate) number: u64,
+    /// The head commit that was inspected.
+    pub(crate) head_sha: &'a str,
+    /// What the read-only evaluation decided.
+    pub(crate) verdict: AutoMergeVerdict,
+    /// The effective autonomy level, when policy loaded.
+    pub(crate) level: Option<AutoMergeLevel>,
+    /// The pending state's wire name, when the verdict is pending.
+    pub(crate) state: Option<&'static str>,
+    /// One line per blocking or pending reason.
+    pub(crate) reasons: &'a [String],
+}
+
+/// One line of the audit log about an auto-merge evaluation.
+#[derive(Debug, Serialize)]
+struct AutoMergeAuditRecord<'a> {
+    timestamp: String,
+    op: &'static str,
+    repository: &'a str,
+    number: u64,
+    head_sha: &'a str,
+    verdict: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<AutoMergeLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'static str>,
+    reasons: &'a [String],
+}
+
 /// One line of the audit log.
 #[derive(Debug, Serialize)]
 struct AuditRecord {
@@ -154,6 +211,22 @@ impl AuditLog {
     /// Appends the record of a step an approval took.
     pub(crate) fn record_approval(&self, step: &ApprovalStep<'_>) {
         report_failure(append(&self.file, &ApprovalAuditRecord::of(step)));
+    }
+
+    /// Appends the record of one read-only auto-merge evaluation.
+    pub(crate) fn record_auto_merge(&self, evaluation: &AutoMergeAudit<'_>) {
+        let record = AutoMergeAuditRecord {
+            timestamp: now_rfc3339(),
+            op: "pr.auto_merge.evaluation",
+            repository: evaluation.repository,
+            number: evaluation.number,
+            head_sha: evaluation.head_sha,
+            verdict: evaluation.verdict.as_str(),
+            level: evaluation.level,
+            state: evaluation.state,
+            reasons: evaluation.reasons,
+        };
+        report_failure(append(&self.file, &record));
     }
 }
 

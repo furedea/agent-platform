@@ -142,6 +142,27 @@ mod tests {
         );
     }
 
+    fn assert_behavior(path: &str) {
+        assert_eq!(
+            classify_floor(path),
+            Some(AutoMergeCategory::Behavior),
+            "{path}"
+        );
+    }
+
+    #[test]
+    fn blocks_non_dotfile_linter_configs() {
+        [
+            "ruff.toml",
+            "web/biome.json",
+            "pyrightconfig.json",
+            "pytest.ini",
+            "tox.ini",
+        ]
+        .into_iter()
+        .for_each(assert_behavior);
+    }
+
     #[test]
     fn rename_from_blocked_path_stays_blocked() {
         assert_eq!(

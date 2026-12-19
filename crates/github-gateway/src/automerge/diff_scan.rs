@@ -53,9 +53,21 @@ pub(crate) struct SuppressionHit {
     pub(crate) directive: &'static str,
 }
 
+/// A multi-line `cfg_attr` attribute being accumulated across consecutive added lines.
+struct CfgAttrBuffer {
+    path: String,
+    text: String,
+    lines: usize,
+}
+
+/// Maximum characters or added lines of one multi-line attribute tracked at a time.
+const CFG_ATTR_MAX_CHARS: usize = 2048;
+const CFG_ATTR_MAX_LINES: usize = 16;
+
 struct ScanState<'a> {
     current_path: Option<&'a str>,
     in_hunk: bool,
+    cfg_attr: Option<CfgAttrBuffer>,
 }
 
 /// Scans a unified diff for newly added suppression directives in non-documentation files.
@@ -64,6 +76,7 @@ pub(crate) fn scan_added_suppressions(diff: &str) -> Vec<SuppressionHit> {
     let mut state = ScanState {
         current_path: None,
         in_hunk: false,
+        cfg_attr: None,
     };
 
     for line in diff.lines() {
@@ -76,17 +89,20 @@ fn process_diff_line<'a>(line: &'a str, state: &mut ScanState<'a>, hits: &mut Ve
     if line.starts_with("diff --git ") {
         state.current_path = None;
         state.in_hunk = false;
+        state.cfg_attr = None;
         return;
     }
     if line.starts_with("@@ ") {
         state.in_hunk = true;
+        state.cfg_attr = None;
         return;
     }
     if !state.in_hunk {
+        state.cfg_attr = None;
         update_header_path(line, state);
         return;
     }
-    if let Some(hit) = match_added_line(line, state.current_path) {
+    if let Some(hit) = match_added_line(line, state) {
         hits.push(hit);
     }
 }
@@ -109,19 +125,73 @@ fn update_header_path<'a>(line: &'a str, state: &mut ScanState<'a>) {
     }
 }
 
-fn match_added_line(line: &str, current_path: Option<&str>) -> Option<SuppressionHit> {
+fn match_added_line(line: &str, state: &mut ScanState<'_>) -> Option<SuppressionHit> {
     let added = line.strip_prefix('+')?;
-    let path = current_path.filter(|p| !is_doc_path(p))?;
+    let path = state.current_path.filter(|p| !is_doc_path(p))?;
     let compact: String = added
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    let directive = find_directive(&compact)?;
-    Some(SuppressionHit {
+    if let Some(hit) = continue_cfg_attr(&compact, state) {
+        return Some(hit);
+    }
+    if !compact.contains("cfg_attr(") {
+        let directive = find_directive(&compact)?;
+        return Some(hit_for(path, directive));
+    }
+    if contains_cfg_attr_suppression(&compact) {
+        state.cfg_attr = None;
+        return Some(hit_for(path, CFG_ATTR_DIRECTIVE));
+    }
+    remember_cfg_attr(compact, path, state);
+    None
+}
+
+fn remember_cfg_attr(compact: String, path: &str, state: &mut ScanState<'_>) {
+    if compact.contains(")]") {
+        return;
+    }
+    state.cfg_attr = Some(CfgAttrBuffer {
+        path: path.to_owned(),
+        text: compact,
+        lines: 1,
+    });
+}
+
+fn continue_cfg_attr(compact: &str, state: &mut ScanState<'_>) -> Option<SuppressionHit> {
+    let buffer = state.cfg_attr.take()?;
+    if compact.is_empty() {
+        return None;
+    }
+    let mut next = buffer;
+    next.text.push_str(compact);
+    next.lines += 1;
+    if contains_cfg_attr_suppression(&next.text) {
+        return Some(hit_for(&next.path, CFG_ATTR_DIRECTIVE));
+    }
+    let closed = next.text.contains(")]");
+    let too_long = next.text.len() > CFG_ATTR_MAX_CHARS || next.lines >= CFG_ATTR_MAX_LINES;
+    if !closed && !too_long {
+        state.cfg_attr = Some(next);
+    }
+    None
+}
+
+fn contains_cfg_attr_suppression(compact: &str) -> bool {
+    compact.contains("cfg_attr(")
+        && DIRECTIVES.iter().any(|directive| {
+            directive
+                .strip_prefix("#[")
+                .is_some_and(|marker| compact.contains(marker))
+        })
+}
+
+fn hit_for(path: &str, directive: &'static str) -> SuppressionHit {
+    SuppressionHit {
         path: path.to_owned(),
         directive,
-    })
+    }
 }
 
 fn find_directive(compact: &str) -> Option<&'static str> {
@@ -255,6 +325,24 @@ diff --git a/src/app.js b/src/app.js
                 },
             ]
         );
+    }
+
+    #[test]
+    fn detects_cfg_attr_suppressions_split_across_added_lines() {
+        let suppression = ["allow", "(dead_code)"].concat();
+        let diff = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,4 @@\n+#[cfg_attr(\n+    test,\n+    {suppression}\n+)]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&diff),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+
+        let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,4 @@\n+#[cfg_attr(\n+    test,\n+    derive(Debug)\n+)]\n";
+        assert!(scan_added_suppressions(benign).is_empty());
     }
 
     #[test]

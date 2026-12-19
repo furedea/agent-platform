@@ -3,6 +3,7 @@
 
 pub(crate) mod approval;
 mod approved_push;
+mod auto_merge;
 mod comment;
 mod fetch;
 mod issue;
@@ -19,7 +20,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::approval::{ApprovalStore, Clock};
-use crate::audit::{ApprovalStep, AuditLog};
+use crate::audit::{ApprovalStep, AuditLog, AutoMergeAudit};
 use crate::branch_ownership::BranchOwnership;
 use crate::config::{
     AppLogin, AutoMergeConfig, GatewayConfig, StepUpConfig, StepUpMode, TrustedOwners,
@@ -134,6 +135,11 @@ impl Operations {
     pub(crate) fn audit_step(&self, step: &ApprovalStep<'_>) {
         self.audit.record_approval(step);
     }
+
+    /// Records one read-only auto-merge evaluation in the audit log.
+    pub(crate) fn audit_auto_merge(&self, evaluation: &AutoMergeAudit<'_>) {
+        self.audit.record_auto_merge(evaluation);
+    }
 }
 
 /// Removes the step-up token directories a stopped Gateway may have left, so no token outlives
@@ -213,23 +219,9 @@ async fn dispatch(ops: &Operations, request: &Request) -> Outcome<Response> {
             .map(Response::RunRerunFailed),
         Request::RepoFetch(p) => fetch::repo_fetch(ops, p).await.map(Response::RepoFetch),
         Request::ApprovalStatus(p) => approval::status(ops, p).map(Response::ApprovalStatus),
-        Request::PrAutoMerge(_) => refuse_unwired_auto_merge(ops),
-    }
-}
-
-/// PR 1 placeholder for `pr.auto_merge`: returns `auto_merge_disabled` when unconfigured, else
-/// `internal` until PR 2/3 wire evaluation and merging.
-fn refuse_unwired_auto_merge(ops: &Operations) -> Outcome<Response> {
-    if ops.auto_merge.is_none() {
-        Err(Refusal::gateway(
-            ErrorCode::AutoMergeDisabled,
-            "pr.auto_merge is disabled in the Gateway configuration",
-        ))
-    } else {
-        Err(Refusal::gateway(
-            ErrorCode::Internal,
-            "auto-merge evaluation is not wired yet",
-        ))
+        Request::PrAutoMerge(p) => auto_merge::auto_merge(ops, p)
+            .await
+            .map(Response::PrAutoMerge),
     }
 }
 
