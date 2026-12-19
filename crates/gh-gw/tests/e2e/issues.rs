@@ -42,7 +42,7 @@ async fn an_issue_is_opened_with_labels_under_its_parent() {
         "--title",
         "feat: new work",
         "--body",
-        "Details",
+        "詳細です",
         "--label",
         "bug",
         "--label",
@@ -82,7 +82,7 @@ async fn an_issue_is_edited_in_only_the_given_fields() {
         "--number",
         "4",
         "--body",
-        "new body",
+        "新しい本文です",
         "--add-label",
         "bug",
         "--remove-label",
@@ -93,7 +93,7 @@ async fn an_issue_is_edited_in_only_the_given_fields() {
 
     assert!(run.is_success(), "{run:?}");
     let patched = &harness.github.calls_to(&Route::patch(&issue(4)))[0].body;
-    assert_eq!(patched, &json!({ "body": "new body" }));
+    assert_eq!(patched, &json!({ "body": "新しい本文です" }));
     assert_eq!(
         harness.github.calls_to(&add)[0].body,
         json!({ "labels": ["bug"] })
@@ -194,7 +194,7 @@ async fn an_issue_body_may_have_more_than_forty_visible_lines() {
         "html_url": format!("https://github.com/{REPO}/issues/31") });
     let issues = Route::post(&format!("/repos/{REPO}/issues"));
     harness.github.on(issues, Answer::status(201, &created));
-    let body = "line\n".repeat(50);
+    let body = "行です\n".repeat(50);
     let args = [
         "issue",
         "create",

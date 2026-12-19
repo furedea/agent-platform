@@ -21,7 +21,7 @@ use crate::cli::{
 };
 use crate::failure::Failure;
 use crate::git::{Remote, Worktree};
-use crate::pr_body::validate_pr_body_length;
+use crate::pr_body::{validate_japanese_body, validate_pr_body_length};
 
 /// A request ready to send, and the local step that completes it.
 #[derive(Debug)]
@@ -199,6 +199,7 @@ fn pr_auto_merge(args: PrAutoMergeArgs) -> Request {
 fn pr_create(args: PrCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
     let body = required_body(args.body, sources)?;
     validate_pr_body_length(body.as_str()).map_err(Failure::usage)?;
+    validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
     Ok(Request::PrCreate(PrCreateParams {
         repository: args.repository.repository,
         title: args.title,
@@ -218,6 +219,7 @@ fn pr_edit(args: PrEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failu
     let body = optional_body(args.body, sources)?;
     if let Some(body) = &body {
         validate_pr_body_length(body.as_str()).map_err(Failure::usage)?;
+        validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
     }
     let fields = PrChangesFields {
         title: args.title,
@@ -263,19 +265,25 @@ fn issue(command: IssueCommand, sources: &mut Sources<'_>) -> Result<Request, Fa
 }
 
 fn issue_create(args: IssueCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let body = required_body(args.body, sources)?;
+    validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
     Ok(Request::IssueCreate(IssueCreateParams {
         repository: args.repository.repository,
         title: args.title,
-        body: required_body(args.body, sources)?,
+        body,
         labels: unique_or_none(args.labels)?,
         parent: args.parent,
     }))
 }
 
 fn issue_edit(args: IssueEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let body = optional_body(args.body, sources)?;
+    if let Some(body) = &body {
+        validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
+    }
     let fields = IssueChangesFields {
         title: args.title,
-        body: optional_body(args.body, sources)?,
+        body,
         add_labels: unique_or_none(args.add_labels)?,
         remove_labels: unique_or_none(args.remove_labels)?,
         add_sub_issues: unique_or_none(args.add_sub_issues)?,
@@ -400,4 +408,91 @@ fn read_body_file(path: &Path, sources: &mut Sources<'_>) -> Result<String, Fail
         ))
     })?;
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use clap::Parser;
+
+    use super::*;
+    use crate::cli::Cli;
+
+    const REPO: &str = "furedea/platform";
+
+    fn request(command_line: &str) -> Result<Request, Failure> {
+        let cli =
+            Cli::try_parse_from(std::iter::once("gh-gw").chain(command_line.split_whitespace()))
+                .unwrap();
+        let worktree = Worktree::new(PathBuf::from("."));
+        let mut stdin = std::io::empty();
+        let mut sources = Sources {
+            worktree: &worktree,
+            working_dir: Path::new("."),
+            stdin: &mut stdin,
+        };
+        outgoing(cli.command, &mut sources).map(|outgoing| outgoing.request)
+    }
+
+    fn pr_create(body: &str) -> Result<Request, Failure> {
+        request(&format!(
+            "pr create --repo {REPO} --title t --body {body} --base main --head feat/x"
+        ))
+    }
+
+    fn issue_create(body: &str) -> Result<Request, Failure> {
+        request(&format!(
+            "issue create --repo {REPO} --title t --body {body}"
+        ))
+    }
+
+    fn edit(command: &str, body: &str) -> Result<Request, Failure> {
+        request(&format!(
+            "{command} edit --repo {REPO} --number 1 --body {body}"
+        ))
+    }
+
+    fn comment(command: &str, body: &str) -> Result<Request, Failure> {
+        request(&format!(
+            "{command} comment --repo {REPO} --number 1 --body {body}"
+        ))
+    }
+
+    fn assert_refused(result: Result<Request, Failure>) {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(&error, Failure::Usage(message) if message.contains("must be written in Japanese")),
+            "{error:?}"
+        );
+    }
+
+    fn assert_accepted(result: Result<Request, Failure>) {
+        let error = result.err();
+        assert!(error.is_none(), "{error:?}");
+    }
+
+    #[test]
+    fn english_bodies_are_refused_for_pr_and_issue_create_and_edit() {
+        assert_refused(pr_create("English"));
+        assert_refused(edit("pr", "English"));
+        assert_refused(issue_create("English"));
+        assert_refused(edit("issue", "English"));
+    }
+
+    #[test]
+    fn japanese_bodies_and_english_comments_are_accepted() {
+        assert_accepted(pr_create("本文です"));
+        assert_accepted(edit("pr", "本文です"));
+        assert_accepted(issue_create("本文です"));
+        assert_accepted(edit("issue", "本文です"));
+        assert_accepted(comment("pr", "English"));
+        assert_accepted(comment("issue", "English"));
+        assert_accepted(request(&format!(
+            "comment edit --repo {REPO} --comment-id 1 --body English"
+        )));
+        assert_accepted(request(&format!(
+            "review-thread reply --repo {REPO} --number 1 --thread-id PRRT_1 --body English"
+        )));
+    }
 }

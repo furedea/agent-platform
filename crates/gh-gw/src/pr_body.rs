@@ -1,4 +1,4 @@
-//! The visible-length rule for pull request bodies.
+//! Validation rules for pull request and issue bodies.
 
 use std::fmt::Display;
 
@@ -46,10 +46,7 @@ struct BodyState {
 fn visit(state: &mut BodyState, line: &str) {
     if let Some((ch, len)) = state.code_fence {
         state.visible += usize::from(state.depth == 0);
-        let trimmed = line.trim_start();
-        let run = trimmed.chars().take_while(|&c| c == ch).count();
-        let closed = run >= len && trimmed[run..].trim().is_empty();
-        state.code_fence = (!closed).then_some((ch, len));
+        state.code_fence = (!closes_fence(line, ch, len)).then_some((ch, len));
         return;
     }
     if let Some(fence) = fence_marker(line) {
@@ -125,6 +122,12 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
     (len >= 3).then_some((ch, len))
 }
 
+fn closes_fence(line: &str, ch: char, len: usize) -> bool {
+    let trimmed = line.trim_start();
+    let run = trimmed.chars().take_while(|&c| c == ch).count();
+    run >= len && trimmed[run..].trim().is_empty()
+}
+
 fn is_details_open(rest: &str) -> bool {
     let Some(tail) = rest.strip_prefix("<details") else {
         return false;
@@ -140,6 +143,51 @@ pub(crate) fn validate_pr_body_length(body: &str) -> Result<(), PrBodyTooLongErr
     } else {
         Ok(())
     }
+}
+
+/// A body with no hiragana or katakana outside fenced code blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BodyNotJapaneseError;
+
+impl Display for BodyNotJapaneseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "body must be written in Japanese (include hiragana or katakana outside fenced code blocks)"
+        )
+    }
+}
+
+impl std::error::Error for BodyNotJapaneseError {}
+
+/// Checks that `body` has hiragana or katakana outside fenced code blocks.
+pub(crate) fn validate_japanese_body(body: &str) -> Result<(), BodyNotJapaneseError> {
+    if contains_japanese_outside_code_fences(body) {
+        Ok(())
+    } else {
+        Err(BodyNotJapaneseError)
+    }
+}
+
+fn contains_japanese_outside_code_fences(body: &str) -> bool {
+    let mut fence = None;
+    body.lines().any(|line| scan_kana_line(&mut fence, line))
+}
+
+fn scan_kana_line(fence: &mut Option<(char, usize)>, line: &str) -> bool {
+    if let Some((ch, len)) = *fence {
+        *fence = (!closes_fence(line, ch, len)).then_some((ch, len));
+        return false;
+    }
+    if let Some(marker) = fence_marker(line) {
+        *fence = Some(marker);
+        return false;
+    }
+    line.chars().any(is_kana)
+}
+
+fn is_kana(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}')
 }
 
 #[cfg(test)]
@@ -227,6 +275,57 @@ mod tests {
         let body = "```\n<details>\n```\nafter\n";
         assert_eq!(count_visible_pr_body_lines(body), 4);
     }
+
+    #[test]
+    fn japanese_bodies_with_hiragana_katakana_and_punctuation_are_accepted() {
+        assert!(validate_japanese_body("変更しました").is_ok());
+        assert!(validate_japanese_body("テスト").is_ok());
+        assert!(validate_japanese_body("変更しました、確認してください。").is_ok());
+    }
+
+    fn assert_not_japanese(body: &str) {
+        let error = validate_japanese_body(body).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "body must be written in Japanese (include hiragana or katakana outside fenced code blocks)"
+        );
+    }
+
+    #[test]
+    fn english_only_and_kanji_only_bodies_are_refused() {
+        assert_not_japanese("English only");
+        assert_not_japanese("変更完了");
+    }
+
+    #[test]
+    fn kana_inside_a_fenced_code_block_does_not_count() {
+        assert_not_japanese("English\n```\nひらがな\n```\n");
+        assert_not_japanese("English\n~~~text\nテスト\n~~~\n");
+        assert!(validate_japanese_body("テスト\n```\nEnglish\n```\n").is_ok());
+        assert!(validate_japanese_body("テスト\n~~~\nEnglish\n~~~\n").is_ok());
+    }
+
+    #[test]
+    fn kana_inside_details_counts_but_kana_inside_its_code_block_does_not() {
+        assert!(validate_japanese_body("English\n<details>\n日本語です\n</details>").is_ok());
+        assert!(
+            validate_japanese_body("English\n<details>\n```\n日本語です\n```\n</details>").is_err()
+        );
+    }
+
+    #[test]
+    fn japanese_check_and_visible_line_limit_are_independent() {
+        let japanese_long = "行です\n".repeat(41);
+        assert!(validate_japanese_body(&japanese_long).is_ok());
+        assert!(validate_pr_body_length(&japanese_long).is_err());
+        let japanese_short = "行です\n".repeat(40);
+        assert!(validate_japanese_body(&japanese_short).is_ok());
+        assert!(validate_pr_body_length(&japanese_short).is_ok());
+        let english_short = numbered_lines(40);
+        assert!(validate_japanese_body(&english_short).is_err());
+        assert!(validate_pr_body_length(&english_short).is_ok());
+    }
+
     #[test]
     fn details_corner_cases_are_visible() {
         let inline = format!("Use `<details>` for logs.\n{}", numbered_lines(41));
@@ -250,6 +349,7 @@ mod tests {
 
             prop_assert!(visible <= body.lines().count());
             let _ = validate_pr_body_length(&body);
+            let _ = validate_japanese_body(&body);
         }
 
         #[test]
