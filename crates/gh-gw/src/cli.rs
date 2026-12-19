@@ -26,7 +26,16 @@ pub(crate) struct Cli {
     pub(crate) json: bool,
     /// The operation.
     #[command(subcommand)]
-    pub(crate) command: Command,
+    pub(crate) command: Invocation,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Invocation {
+    /// Inspect trusted configuration locally without opening a socket.
+    #[command(subcommand)]
+    Config(crate::config::ConfigCommand),
+    #[command(flatten)]
+    Remote(Command),
 }
 
 /// The operation groups.
@@ -257,6 +266,9 @@ pub(crate) struct PrReadArgs {
 /// Arguments of `pr auto-merge`.
 #[derive(Debug, Args)]
 pub(crate) struct PrAutoMergeArgs {
+    /// Evaluate without merging or updating the branch.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
     #[command(flatten)]
     pub(crate) repository: RepositoryArg,
     /// The pull request.

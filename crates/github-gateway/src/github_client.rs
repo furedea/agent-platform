@@ -9,7 +9,7 @@ use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use crate::error::{Outcome, Refusal};
-use crate::token::{Token, TokenFile};
+use crate::token::{Token, TokenSource};
 
 /// How long one call to GitHub may take.
 const CALL_TIMEOUT: Duration = Duration::from_mins(1);
@@ -39,7 +39,7 @@ const USER_AGENT: &str = "agent-platform-github-gateway";
 pub(crate) struct GithubClient {
     http: Client,
     api_url: String,
-    token: TokenFile,
+    token: TokenSource,
 }
 
 /// How a 404 answer is reported.
@@ -94,7 +94,7 @@ impl<'a> Call<'a> {
 
 impl GithubClient {
     /// A client for the API at `api_url` that authenticates with the token in `token`.
-    pub(crate) fn new(api_url: &str, token: TokenFile) -> Result<Self, reqwest::Error> {
+    pub(crate) fn new(api_url: &str, token: TokenSource) -> Result<Self, reqwest::Error> {
         let http = Client::builder()
             .user_agent(USER_AGENT)
             .timeout(CALL_TIMEOUT)

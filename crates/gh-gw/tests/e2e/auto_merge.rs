@@ -236,3 +236,34 @@ async fn a_docs_only_policy_blocks_a_refactor_pr() {
     assert!(run.stdout.contains("eligibility"), "{run:?}");
     assert!(harness.github.calls_to(&merge_route()).is_empty());
 }
+
+#[tokio::test]
+async fn dry_run_reports_eligibility_without_merging() {
+    let harness = scenario("docs: typo", "completed", Some("success")).await;
+    let run = harness
+        .gh_gw(
+            harness.dir.path(),
+            &[
+                "pr",
+                "auto-merge",
+                "--repo",
+                REPO,
+                "--number",
+                "7",
+                "--dry-run",
+                "--json",
+            ],
+        )
+        .await;
+    assert!(run.is_success(), "{run:?}");
+    let printed: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(printed["result"]["outcome"], "eligible");
+    assert_eq!(printed["result"]["head_sha"], HEAD_SHA);
+    assert!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| call.method != "PUT")
+    );
+}

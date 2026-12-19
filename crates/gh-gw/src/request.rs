@@ -185,6 +185,7 @@ fn pull_request(command: PrCommand, sources: &mut Sources<'_>) -> Result<Request
 
 fn pr_auto_merge(args: PrAutoMergeArgs) -> Request {
     Request::PrAutoMerge(PrAutoMergeParams {
+        dry_run: args.dry_run,
         repository: args.repository.repository,
         number: args.number,
     })
@@ -411,7 +412,7 @@ mod tests {
     use clap::Parser;
 
     use super::*;
-    use crate::cli::Cli;
+    use crate::cli::{Cli, Invocation};
 
     const REPO: &str = "furedea/platform";
 
@@ -426,7 +427,11 @@ mod tests {
             working_dir: Path::new("."),
             stdin: &mut stdin,
         };
-        outgoing(cli.command, &mut sources).map(|outgoing| outgoing.request)
+        let command = match cli.command {
+            Invocation::Remote(command) => command,
+            Invocation::Config(_) => return Err(Failure::usage("local command")),
+        };
+        outgoing(command, &mut sources).map(|outgoing| outgoing.request)
     }
 
     fn pr_create(body: &str) -> Result<Request, Failure> {

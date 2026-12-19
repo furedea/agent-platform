@@ -1,9 +1,4 @@
-//! Gateway operation for `pr.auto_merge` (Phase 2-2 PR 3).
-//!
-//! Every decision input comes from GitHub and is evaluated by the pure `automerge::evaluate`
-//! core. Requests are serialized per repository, an eligible pull request is squash-merged with
-//! its inspected head commit pinned as the merge `sha`, and a behind branch is updated with its
-//! inspected head pinned as `expected_head_sha`.
+//! Shared inspection and execution for trusted CI and the serialised Gateway operation.
 
 use github_gateway_protocol::{
     AutoMergeOutcome, ErrorCode, ObjectId, PendingState, PrAutoMergeParams,
@@ -12,9 +7,15 @@ use serde_json::Value;
 
 use super::{Operations, number_at, text_at};
 
+use crate::AutoMergeConfig;
+use crate::automerge::Verdict;
 use crate::automerge::{self, CheckRun, CommitStatus, EvaluationInput, PullRequestFacts};
 use crate::error::{Outcome, Refusal};
-use crate::github_client::repo_path;
+use crate::github_client::{GithubClient, repo_path};
+
+#[path = "auto_merge_ci.rs"]
+mod ci;
+pub use ci::{AutoMergeAction, AutoMergeRequest, run_auto_merge};
 
 /// The largest pull request diff the Gateway evaluates; larger diffs fail closed.
 const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
@@ -46,8 +47,15 @@ struct ParsedPull {
     changed_files: u64,
 }
 
+struct Runner<'a> {
+    github: &'a GithubClient,
+    audit: Option<&'a Operations>,
+    policy: &'a AutoMergeConfig,
+    max_bytes: usize,
+}
+
 struct MergeTarget<'a> {
-    ops: &'a Operations,
+    runner: &'a Runner<'a>,
     params: &'a PrAutoMergeParams,
     pull: &'a ParsedPull,
 }
@@ -81,45 +89,93 @@ pub(super) async fn auto_merge(
             "pr.auto_merge is disabled in the Gateway configuration",
         ));
     };
-    let number = params.number.get();
-    let path = repo_path(&params.repository, &format!("/pulls/{number}"));
-    let raw_pull = ops.github.get(&path).await?;
-    let pull = parse_pull(&raw_pull, number.get())?;
-    let Some(_lock) = ops.try_lock_auto_merge(&params.repository) else {
-        let busy_target = MergeTarget {
-            ops,
-            params,
-            pull: &pull,
-        };
-        return Ok(merge::finish_pending(&busy_target, PendingState::Busy, 15));
+    let runner = Runner {
+        github: &ops.github,
+        audit: Some(ops),
+        policy,
+        max_bytes: ops.max_payload_bytes.min(MAX_DIFF_BYTES),
     };
+    let lock = ops.try_lock_auto_merge(&params.repository);
+    let pull = fetch_pull(&runner, params).await?;
+    let Some(_lock) = lock else {
+        return Ok(merge::finish_pending(
+            &MergeTarget {
+                runner: &runner,
+                params,
+                pull: &pull,
+            },
+            PendingState::Busy,
+            15,
+        ));
+    };
+    execute(&runner, params, pull)
+        .await
+        .map(|(outcome, _)| outcome)
+}
 
+fn pull_path(params: &PrAutoMergeParams) -> String {
+    repo_path(
+        &params.repository,
+        &format!("/pulls/{}", params.number.get()),
+    )
+}
+
+async fn fetch_pull(runner: &Runner<'_>, params: &PrAutoMergeParams) -> Outcome<ParsedPull> {
+    parse_pull(
+        &runner.github.get(&pull_path(params)).await?,
+        params.number.get().get(),
+    )
+}
+
+async fn execute(
+    runner: &Runner<'_>,
+    params: &PrAutoMergeParams,
+    pull: ParsedPull,
+) -> Outcome<(AutoMergeOutcome, ParsedPull)> {
     let target = MergeTarget {
-        ops,
+        runner,
         params,
         pull: &pull,
     };
-    let files = fetch_files(ops, &path, &pull).await?;
-    let diff = ops
-        .github
-        .get_diff(&path, ops.max_payload_bytes.min(MAX_DIFF_BYTES))
-        .await?;
-    if let Some(updated_pull) = detect_pull_movement(&target, &path).await? {
+    let verdict = inspect(&target, Inspection::Full).await?;
+    let refreshed = fetch_pull(runner, params).await?;
+    if moved(&target, &refreshed)
+        || pull.mergeable != refreshed.mergeable
+        || pull.mergeable_state != refreshed.mergeable_state
+    {
         let updated_target = MergeTarget {
-            ops,
+            runner,
             params,
-            pull: &updated_pull,
+            pull: &refreshed,
         };
-        return Ok(merge::finish_pending(
-            &updated_target,
-            PendingState::BranchUpdated,
-            60,
+        return Ok((
+            merge::finish_pending(&updated_target, PendingState::BranchUpdated, 60),
+            refreshed,
         ));
     }
+    let result = merge::finish(&target, verdict).await?;
+    Ok((result, pull))
+}
+
+#[derive(PartialEq, Eq)]
+enum Inspection {
+    Static,
+    Full,
+}
+
+async fn inspect(target: &MergeTarget<'_>, scope: Inspection) -> Outcome<Verdict> {
+    let MergeTarget {
+        runner,
+        params,
+        pull,
+    } = *target;
+    let path = pull_path(params);
+    let files = fetch_files(runner.github, &path, pull).await?;
+    let diff = runner.github.get_diff(&path, runner.max_bytes).await?;
     validate_diff_complete(&diff, &files)?;
     let empty = automerge::RequiredChecks::default();
     let input = EvaluationInput {
-        policy,
+        policy: runner.policy,
         repository: params.repository.as_str(),
         labels: &pull.labels,
         pull: pull.facts(),
@@ -131,15 +187,28 @@ pub(super) async fn auto_merge(
         unresolved_threads: 0,
     };
     let preliminary = automerge::evaluate::evaluate_static(&input);
-    if matches!(preliminary, automerge::Verdict::Blocked { .. }) {
-        return merge::finish(&target, preliminary).await;
+    if scope == Inspection::Static || matches!(preliminary, automerge::Verdict::Blocked { .. }) {
+        return Ok(preliminary);
     }
-    let owned_checks = fetch_checks(ops, &params.repository, &pull).await?;
-    let owned_statuses = fetch_statuses(ops, &params.repository, &pull).await?;
-    let rules = fetch_rules(ops, &params.repository, &pull.base_ref).await?;
+    full_evaluation(target, &input).await
+}
+
+async fn full_evaluation(
+    target: &MergeTarget<'_>,
+    input: &EvaluationInput<'_>,
+) -> Outcome<Verdict> {
+    let MergeTarget {
+        runner,
+        params,
+        pull,
+    } = *target;
+    let github = runner.github;
+    let owned_checks = fetch_checks(github, &params.repository, pull).await?;
+    let owned_statuses = fetch_statuses(github, &params.repository, pull).await?;
+    let rules = fetch_rules(github, &params.repository, &pull.base_ref).await?;
     let required_checks = parse_required_checks(&rules)?;
     let unresolved_threads =
-        fetch_unresolved_threads(ops, &params.repository, number.get()).await?;
+        fetch_unresolved_threads(github, &params.repository, params.number.get().get()).await?;
     let checks: Vec<CheckRun<'_>> = owned_checks
         .iter()
         .map(|check| CheckRun {
@@ -161,23 +230,22 @@ pub(super) async fn auto_merge(
         statuses: &statuses,
         required_checks: &required_checks,
         unresolved_threads,
-        ..input
+        ..*input
     });
-    merge::finish(&target, verdict).await
+    Ok(verdict)
 }
 
-async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<Option<ParsedPull>> {
-    let number = target.params.number.get().get();
-    let refreshed = parse_pull(&target.ops.github.get(path).await?, number)?;
-    let moved = refreshed.head_oid != target.pull.head_oid
+fn moved(target: &MergeTarget<'_>, refreshed: &ParsedPull) -> bool {
+    refreshed.head_oid != target.pull.head_oid
         || refreshed.base_sha != target.pull.base_sha
         || refreshed.base_ref != target.pull.base_ref
         || refreshed.labels != target.pull.labels
         || refreshed.state != target.pull.state
         || refreshed.draft != target.pull.draft
         || refreshed.title != target.pull.title
-        || refreshed.body != target.pull.body;
-    if moved { Ok(Some(refreshed)) } else { Ok(None) }
+        || refreshed.body != target.pull.body
+        || refreshed.author_login != target.pull.author_login
+        || refreshed.author_type != target.pull.author_type
 }
 
 fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {

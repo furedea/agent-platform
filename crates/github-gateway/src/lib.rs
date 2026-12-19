@@ -39,5 +39,6 @@ pub use config::{
 };
 pub use gateway::Gateway;
 pub use operations::StartupError;
+pub use operations::auto_merge::{AutoMergeAction, AutoMergeRequest, run_auto_merge};
 pub use owner_verification::{DeviceOwnerPrompt, NoOwnerVerifier, OwnerNotVerified, OwnerVerifier};
 pub use server::{serve, serve_stream, serve_until};

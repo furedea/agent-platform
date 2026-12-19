@@ -213,6 +213,6 @@ pub(super) fn analyze_waiting(analysis: &mut Analysis<'_, '_>) {
     }
     let behind = analysis.input.pull.mergeable_state == Some("behind");
     if behind {
-        analysis.pending.push(PendingState::BranchUpdated);
+        analysis.pending.push(PendingState::Behind);
     }
 }

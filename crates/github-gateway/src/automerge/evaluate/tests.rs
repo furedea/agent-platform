@@ -285,6 +285,30 @@ fn blocked_paths_blocks_renovate_package_json_update() {
         &ordinary_ci,
     );
     assert!(matches!(evaluate(&no_review), Verdict::Blocked { .. }));
+    let running = [
+        ordinary_run[0],
+        CheckRun {
+            status: "in_progress",
+            conclusion: None,
+            ..checks[0]
+        },
+    ];
+    assert!(matches!(
+        evaluate(&EvaluationInput {
+            checks: &running,
+            ..no_review
+        }),
+        Verdict::Pending {
+            state: PendingState::ChecksRunning,
+            ..
+        }
+    ));
+    let mut impostor = pull;
+    impostor.author_type = Some("User");
+    assert!(!impostor.is_renovate());
+    let mut unrelated = pull;
+    unrelated.author_login = Some("another[bot]");
+    assert!(!unrelated.is_renovate());
     assert_eq!(
         evaluate(&input(
             &allowed_policy,

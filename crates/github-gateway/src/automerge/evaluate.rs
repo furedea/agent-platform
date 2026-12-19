@@ -76,6 +76,15 @@ pub(crate) struct PullRequestFacts<'a> {
     pub(crate) changed_files: u64,
 }
 
+impl PullRequestFacts<'_> {
+    pub(crate) fn is_renovate(self) -> bool {
+        self.author_type == Some("Bot")
+            && self
+                .author_login
+                .is_some_and(|login| login.eq_ignore_ascii_case("renovate[bot]"))
+    }
+}
+
 /// Every input `evaluate` needs.
 #[derive(Debug)]
 pub(crate) struct EvaluationInput<'a> {
@@ -201,7 +210,7 @@ fn blocked_one(category: AutoMergeCategory, detail: impl AsRef<str>) -> Verdict 
 mod tests;
 fn choose_pending(pending: &[PendingState]) -> Option<PendingState> {
     const ORDER: [PendingState; 4] = [
-        PendingState::BranchUpdated,
+        PendingState::Behind,
         PendingState::MergeabilityUnknown,
         PendingState::ChecksRunning,
         PendingState::ReviewThreadsUnresolved,
@@ -213,7 +222,9 @@ fn choose_pending(pending: &[PendingState]) -> Option<PendingState> {
 
 fn retry_after(state: PendingState) -> u64 {
     match state {
-        PendingState::BranchUpdated | PendingState::ReviewThreadsUnresolved => 60,
+        PendingState::Behind
+        | PendingState::BranchUpdated
+        | PendingState::ReviewThreadsUnresolved => 60,
         PendingState::ChecksRunning => 30,
         PendingState::MergeabilityUnknown => 10,
         PendingState::Busy => 15,

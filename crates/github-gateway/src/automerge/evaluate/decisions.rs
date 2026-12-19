@@ -69,7 +69,9 @@ fn analyze_allowed_commit_type(analysis: &mut Analysis<'_, '_>, commit_type: All
 pub(super) fn analyze_renovate(analysis: &mut Analysis<'_, '_>) {
     let renovate_ok = renovate_allowed(analysis);
     analysis.renovate_ok = renovate_ok;
-    if analysis.commit_type == Some(AllowedCommitType::Chore) && !renovate_ok {
+    if (analysis.commit_type == Some(AllowedCommitType::Chore) || analysis.input.pull.is_renovate())
+        && !renovate_ok
+    {
         push_reason(
             &mut analysis.reasons,
             AutoMergeCategory::Eligibility,
@@ -80,10 +82,7 @@ pub(super) fn analyze_renovate(analysis: &mut Analysis<'_, '_>) {
 
 fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
     let pull = analysis.input.pull;
-    let author_ok = pull.author_type == Some("Bot")
-        && pull
-            .author_login
-            .is_some_and(|login| login.eq_ignore_ascii_case("renovate[bot]"));
+    let author_ok = pull.is_renovate();
     let c_paths_eligible = analysis.input.files.iter().all(renovate_path_eligible);
     kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)

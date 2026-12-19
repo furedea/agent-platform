@@ -147,3 +147,20 @@ fn docs_use_fixed_stricter_limits_than_other_kinds() {
     );
     assert!(matches!(evaluate(&docs_delete), Verdict::Blocked { .. }));
 }
+
+#[test]
+fn a_chore_from_an_unrelated_author_and_a_retitled_renovate_are_blocked() {
+    let policy = allowed_policy();
+    let checks = success_checks();
+    let required = required("ci");
+    let files = [file("docs/a.md", FileStatus::Modified)];
+    let mut pull = facts("docs: tidy", "");
+    pull.author_login = Some("renovate[bot]");
+    pull.author_type = Some("Bot");
+    for pr in [pull, facts("chore: tidy", "")] {
+        assert!(matches!(
+            evaluate(&input(&policy, pr, &files, "", &checks, &[], &required)),
+            Verdict::Blocked { .. }
+        ));
+    }
+}

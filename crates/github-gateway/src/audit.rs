@@ -86,6 +86,7 @@ struct DispatchRecord {
 /// The verdict an auto-merge evaluation reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutoMergeVerdict {
+    Eligible,
     /// Hard blocks require human review or fixes.
     Blocked,
     /// The pull request must wait before it can be evaluated again.
@@ -101,6 +102,7 @@ impl AutoMergeVerdict {
             Self::Blocked => "blocked",
             Self::Pending => "pending",
             Self::Merged => "merged",
+            Self::Eligible => "eligible",
         }
     }
 }

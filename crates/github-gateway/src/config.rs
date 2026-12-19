@@ -25,7 +25,7 @@ pub struct GatewayConfig {
     pub audit_log_path: PathBuf,
     /// The accounts whose repositories agents may reach.
     pub trusted_owners: TrustedOwners,
-    /// The login of the GitHub App, such as `furedea-agent[bot]`.
+    /// The GitHub App login.
     pub app_login: AppLogin,
     /// The base URL of GitHub's REST and GraphQL API, such as `https://api.github.com`.
     pub github_api_url: String,
@@ -136,6 +136,29 @@ impl GatewayConfig {
 }
 
 impl ServiceConfig {
+    /// Returns effective public settings. Exclude issuer arguments, token paths and
+    /// user-provided URLs, which can contain credentials.
+    #[must_use]
+    pub fn redacted(&self) -> serde_json::Value {
+        let gateway = &self.gateway;
+        serde_json::json!({
+            "socket_path":self.socket_path,
+            "gateway":{
+                "trusted_owners":gateway.trusted_owners.0,
+                "app_login":gateway.app_login.0,
+                "state_dir":gateway.state_dir,
+                "mirrors_dir":gateway.mirrors_dir,
+                "audit_log_path":gateway.audit_log_path,
+                "token_path":"<redacted>",
+                "github_api_url":"<redacted>",
+                "git_remote_template":"<redacted>",
+                "max_payload_bytes":gateway.max_payload_bytes,
+                "step_up":gateway.step_up.as_ref().map(|_|"<redacted>"),
+                "auto_merge":gateway.auto_merge.clone().unwrap_or_default()
+            }
+        })
+    }
+
     /// Reads the configuration from a JSON file.
     ///
     /// # Errors

@@ -1,0 +1,20 @@
+[package]
+name = "gh-auto-merge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+github-gateway = { path = "../github-gateway" }
+github-gateway-protocol = { path = "../github-gateway-protocol" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "process"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+github-gateway-test-support = { path = "../github-gateway-test-support" }
+tempfile = "3"

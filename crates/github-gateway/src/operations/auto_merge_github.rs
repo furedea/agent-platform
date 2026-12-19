@@ -1,11 +1,11 @@
 use github_gateway_protocol::{PrFile, Repository};
 use serde_json::{Value, json};
 
-use super::super::{Operations, from_github, without_nulls};
+use super::super::{from_github, without_nulls};
 use super::{ParsedPull, nonempty_string_at, optional_string_at};
 use crate::automerge::RequiredChecks;
 use crate::error::{Outcome, Refusal};
-use crate::github_client::{encode_segment, get_pages, repo_path};
+use crate::github_client::{GithubClient, encode_segment, get_pages, repo_path};
 
 /// The most GraphQL page calls reading review threads may make.
 const MAX_THREAD_PAGES: usize = 50;
@@ -28,18 +28,18 @@ pub(super) struct OwnedCommitStatus {
 }
 
 struct ThreadQuery<'a> {
-    ops: &'a Operations,
+    github: &'a GithubClient,
     owner: &'a str,
     name: &'a str,
     number: u64,
 }
 
 pub(super) async fn fetch_files(
-    ops: &Operations,
+    github: &GithubClient,
     pull_path: &str,
     pull: &ParsedPull,
 ) -> Outcome<Vec<PrFile>> {
-    let raw = get_pages(&ops.github, &format!("{pull_path}/files"), None).await?;
+    let raw = get_pages(github, &format!("{pull_path}/files"), None).await?;
     let files = raw
         .iter()
         .map(parse_file)
@@ -87,7 +87,7 @@ pub(super) fn validate_diff_complete(diff: &str, files: &[PrFile]) -> Outcome<()
 }
 
 pub(super) async fn fetch_checks(
-    ops: &Operations,
+    github: &GithubClient,
     repository: &Repository,
     pull: &ParsedPull,
 ) -> Outcome<Vec<OwnedCheckRun>> {
@@ -95,7 +95,7 @@ pub(super) async fn fetch_checks(
         repository,
         &format!("/commits/{}/check-runs", pull.head_oid.as_str()),
     );
-    let raw = get_pages(&ops.github, &path, Some("check_runs")).await?;
+    let raw = get_pages(github, &path, Some("check_runs")).await?;
     raw.iter()
         .map(|value| parse_check_run(value, pull.head_oid.as_str()))
         .collect()
@@ -123,7 +123,7 @@ fn parse_check_run(value: &Value, head: &str) -> Outcome<OwnedCheckRun> {
 }
 
 pub(super) async fn fetch_statuses(
-    ops: &Operations,
+    github: &GithubClient,
     repository: &Repository,
     pull: &ParsedPull,
 ) -> Outcome<Vec<OwnedCommitStatus>> {
@@ -131,7 +131,7 @@ pub(super) async fn fetch_statuses(
         repository,
         &format!("/commits/{}/status", pull.head_oid.as_str()),
     );
-    let raw = get_pages(&ops.github, &path, Some("statuses")).await?;
+    let raw = get_pages(github, &path, Some("statuses")).await?;
     raw.iter().map(parse_status).collect()
 }
 
@@ -145,7 +145,7 @@ fn parse_status(value: &Value) -> Outcome<OwnedCommitStatus> {
 }
 
 pub(super) async fn fetch_rules(
-    ops: &Operations,
+    github: &GithubClient,
     repository: &Repository,
     base_ref: &str,
 ) -> Outcome<Vec<Value>> {
@@ -153,7 +153,7 @@ pub(super) async fn fetch_rules(
         repository,
         &format!("/rules/branches/{}", encode_segment(base_ref)),
     );
-    get_pages(&ops.github, &path, None).await
+    get_pages(github, &path, None).await
 }
 
 pub(super) fn parse_required_checks(rules: &[Value]) -> Outcome<RequiredChecks> {
@@ -208,13 +208,13 @@ fn push_required_context(check: &Value, contexts: &mut RequiredChecks) -> Outcom
     reason = "the bounded pagination loop returns early when a page has no next cursor"
 )]
 pub(super) async fn fetch_unresolved_threads(
-    ops: &Operations,
+    github: &GithubClient,
     repository: &Repository,
     number: u64,
 ) -> Outcome<usize> {
     let (owner, name) = repository.as_str().split_once('/').unwrap_or_default();
     let query = ThreadQuery {
-        ops,
+        github,
         owner,
         name,
         number,
@@ -244,7 +244,7 @@ async fn fetch_threads_page(
         "number": query.number,
         "after": after,
     });
-    let data = query.ops.github.graphql(THREADS_QUERY, &variables).await?;
+    let data = query.github.graphql(THREADS_QUERY, &variables).await?;
     let threads = data
         .pointer("/repository/pullRequest/reviewThreads")
         .ok_or_else(|| Refusal::internal("GitHub's review-thread answer has no threads"))?;
