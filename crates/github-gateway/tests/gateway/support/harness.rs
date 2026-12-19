@@ -357,7 +357,7 @@ fn config(wiring: &Wiring, options: &Options) -> GatewayConfig {
         config["step_up"] = json!({ "mint_command": mint_command(root) });
     }
     if let Some(allow) = options.auto_merge_allow {
-        config["auto_merge"] = json!({ "allow": allow });
+        config["auto_merge"] = json!({ "enabled":true,"allowed_pr_types": allow });
     }
     serde_json::from_value(config).unwrap()
 }

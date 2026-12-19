@@ -4,12 +4,12 @@ The thin client agents use to ask the [GitHub Gateway](../github-gateway/README.
 operations ([furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)). It
 turns a command line into one request of
 [`github-gateway-protocol`](../github-gateway-protocol/README.md), sends it over the Gateway's Unix
-domain socket, and prints the answer. gh-gw holds, reads, and asks for no GitHub token, and
-decides nothing: every operation is carried out, or refused, by the Gateway.
+domain socket, and prints the answer. The Gateway owns GitHub credentials and evaluates every GitHub operation.
+Local configuration commands run without a socket or token.
 
 ## Commands
 
-One subcommand per operation of the protocol, and nothing else:
+The following commands send a request to the Gateway.
 
 | Command                                                                                                                     | Op                                         |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
@@ -19,7 +19,7 @@ One subcommand per operation of the protocol, and nothing else:
 | `gh-gw pr edit --repo R --number N [--title] [--body …] [--base] [--draft\|--ready]`                                        | `pr.edit`                                  |
 | `gh-gw pr comment --repo R --number N --body …`                                                                             | `pr.comment`                               |
 | `gh-gw pr read --repo R --number N [--include diff,files,reviews,review-comments,checks]`                                   | `pr.read`                                  |
-| `gh-gw pr auto-merge --repo R --number N`                                                                                   | `pr.auto_merge`                            |
+| `gh-gw pr auto-merge --repo R --number N [--dry-run]`                                                                       | `pr.auto_merge`                            |
 | `gh-gw issue create --repo R --title T --body … [--label L]... [--parent N]`                                                | `issue.create`                             |
 | `gh-gw issue edit --repo R --number N [--title] [--body …] [--add-label L]... [--remove-label L]... [--add-sub-issue N]...` | `issue.edit`                               |
 | `gh-gw issue comment --repo R --number N --body …`                                                                          | `issue.comment`                            |
@@ -36,6 +36,18 @@ Every value the protocol constrains (repository, branch names, object IDs, lengt
 distinct lists, a change set that changes something) is parsed into its protocol type before
 anything is sent, so input the Gateway would refuse as `invalid_request` is refused locally, with
 exit code 2, and never reaches the Gateway.
+
+## Inspecting auto-merge settings
+
+`gh-gw config show|validate [--config PATH]` reads `~/.config/agent-platform/auto_merge.json`
+by default, falling back to `github_gateway.json` in the same directory when absent.
+`show` prints effective settings and redacts token paths, issuer commands and remote URLs.
+Use `gh-gw config schema` for the policy or `gh-gw config schema --config github_gateway.json`
+for the service file. Local inspection does not change the running Gateway's settings.
+
+`pr auto-merge --dry-run` uses the running Gateway's policy and returns `eligible`,
+`pending` or `blocked` without writing to GitHub. See the
+[auto-merge guide](../../docs/auto_merge.md) for CI and migration instructions.
 
 ## Dispatching work from an Issue
 

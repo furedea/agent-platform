@@ -2,7 +2,7 @@
 //! and GitHub's state, then carries it out.
 
 mod approved_push;
-mod auto_merge;
+pub(crate) mod auto_merge;
 mod comment;
 mod fetch;
 mod issue;
@@ -30,7 +30,7 @@ use crate::push_ledger::PushLedger;
 use crate::request_summary::RequestSummary;
 use crate::secrets::find_secret;
 use crate::step_up::{MintCommandIssuer, StepUpIssuer};
-use crate::token::TokenFile;
+use crate::token::TokenSource;
 
 /// The directory in the state directory where step-up tokens are written, each for a moment.
 const STEP_UP_DIR: &str = "step_up";
@@ -81,7 +81,7 @@ impl Operations {
         audit: Arc<AuditLog>,
         verifier: Arc<dyn OwnerVerifier>,
     ) -> Result<Self, StartupError> {
-        let token = TokenFile::at(config.token_path.clone());
+        let token = TokenSource::at(config.token_path.clone());
         let github = GithubClient::new(config.api_url(), token)?;
         let ledger = PushLedger::open(&config.state_dir).map_err(|source| StartupError::State {
             what: "the push ledger",

@@ -5,21 +5,15 @@ use github_gateway_protocol::{FileStatus, NonEmptyText};
 mod policy;
 mod test_integrity;
 
-const ALL_KINDS: [AutoMergeKind; 4] = [
-    AutoMergeKind::Docs,
-    AutoMergeKind::Test,
-    AutoMergeKind::Refactor,
-    AutoMergeKind::Renovate,
-];
-const ALL_ALLOW_POLICY: &str = r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"]}"#;
-const DOCS_ONLY_POLICY: &str =
-    r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"]}"#;
+const ALL_ALLOW_POLICY: &str =
+    r#"{"enabled":true,"allowed_pr_types":["docs","test","refactor","renovate"]}"#;
+const DOCS_ONLY_POLICY: &str = r#"{"enabled":true,"allowed_pr_types":["docs"]}"#;
 
-fn loaded_policy(json: &str) -> PolicyLoad {
-    PolicyLoad::Loaded(Policy::parse_json(json.as_bytes()).unwrap_or_else(|_| panic!("policy")))
+fn loaded_policy(json: &str) -> Policy {
+    serde_json::from_str(json).unwrap()
 }
 
-fn allowed_policy() -> PolicyLoad {
+fn allowed_policy() -> Policy {
     loaded_policy(ALL_ALLOW_POLICY)
 }
 
@@ -55,7 +49,7 @@ fn file(path: &str, status: FileStatus) -> PrFile {
     reason = "the unit-test helper fills each evaluation input field once"
 )]
 fn input<'a>(
-    policy: &'a PolicyLoad,
+    policy: &'a Policy,
     pull: PullRequestFacts<'a>,
     files: &'a [PrFile],
     diff: &'a str,
@@ -65,7 +59,8 @@ fn input<'a>(
 ) -> EvaluationInput<'a> {
     EvaluationInput {
         policy,
-        gateway_allow: &ALL_KINDS,
+        repository: "org/repo",
+        labels: &[],
         pull,
         files,
         diff,
@@ -79,12 +74,13 @@ fn input<'a>(
 fn required(context: &str) -> RequiredChecks {
     RequiredChecks {
         contexts: vec![context.to_owned()],
+        integrations: vec![],
     }
 }
 
 #[test]
-fn missing_policy_is_blocked() {
-    let policy = PolicyLoad::Missing;
+fn omitted_policy_is_disabled() {
+    let policy = Policy::default();
     let files = [file("docs/a.md", FileStatus::Modified)];
     let required = required("ci");
     let input = input(
@@ -101,7 +97,7 @@ fn missing_policy_is_blocked() {
         Verdict::Pending { .. } | Verdict::Eligible { .. } => panic!("expected blocked"),
     };
     assert_eq!(reasons[0].category, AutoMergeCategory::Eligibility);
-    assert!(reasons[0].detail.as_str().contains("missing"));
+    assert!(reasons[0].detail.as_str().contains("disabled"));
 }
 
 #[test]
@@ -109,6 +105,7 @@ fn allowed_docs_change_is_eligible() {
     let policy = allowed_policy();
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
+        app_id: None,
         name: "ci",
         status: "completed",
         conclusion: Some("success"),
@@ -139,6 +136,7 @@ fn blocked_mergeable_state_with_running_required_check_is_pending() {
     pull.mergeable_state = Some("blocked");
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
+        app_id: None,
         name: "ci",
         status: "in_progress",
         conclusion: None,
@@ -170,6 +168,7 @@ fn blocked_mergeable_state_with_unresolved_thread_is_pending() {
     pull.mergeable_state = Some("blocked");
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
+        app_id: None,
         name: "ci",
         status: "completed",
         conclusion: Some("success"),
@@ -202,6 +201,7 @@ fn blocked_mergeable_state_with_all_checks_green_stays_blocked() {
     pull.mergeable_state = Some("blocked");
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
+        app_id: None,
         name: "ci",
         status: "completed",
         conclusion: Some("success"),
@@ -227,6 +227,7 @@ fn blocked_mergeable_state_with_mergeable_false_stays_blocked_while_checks_run()
     pull.mergeable_state = Some("blocked");
     let files = [file("docs/a.md", FileStatus::Modified)];
     let checks = [CheckRun {
+        app_id: None,
         name: "ci",
         status: "in_progress",
         conclusion: None,
@@ -245,21 +246,49 @@ fn blocked_mergeable_state_with_mergeable_false_stays_blocked_while_checks_run()
 }
 
 #[test]
-fn extra_blocked_paths_blocks_renovate_package_json_update() {
+fn advisory_in_body_cannot_authorize_a_major_renovate_update() {
+    let policy = allowed_policy();
+    let mut pull = facts(
+        "chore(deps): update dependency foo",
+        "Fixes GHSA-abcd-1234-efgh.",
+    );
+    pull.author_login = Some("renovate[bot]");
+    pull.author_type = Some("Bot");
+    let files = [file("package.json", FileStatus::Modified)];
+    let required = required("dependency-review");
+    let diff = concat!(
+        "diff --git a/package.json b/package.json\n",
+        "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+        "-\"foo\": \"1.2.2\"\n+\"foo\": \"2.0.0\"\n",
+    );
+    let update = input(&policy, pull, &files, diff, &[], &[], &required);
+    assert!(matches!(evaluate_static(&update), Verdict::Blocked { .. }));
+    assert!(matches!(
+        evaluate_static(&EvaluationInput {
+            diff: &diff.replace("2.0.0", "1.2.3"),
+            ..update
+        }),
+        Verdict::Eligible { .. }
+    ));
+}
+
+#[test]
+fn blocked_paths_blocks_renovate_package_json_update() {
     let allowed_policy = allowed_policy();
     let blocked_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"],"extra_blocked_paths":["package.json"]}"#,
+        r#"{"enabled":true,"allowed_pr_types":["docs","test","refactor","renovate"],"blocked_paths":["package.json"]}"#,
     );
     let mut pull = facts("chore(deps): update dependency foo to v1.2.3", "");
     pull.author_login = Some("renovate[bot]");
     pull.author_type = Some("Bot");
     let files = [file("package.json", FileStatus::Modified)];
     let checks = [CheckRun {
-        name: "ci",
+        app_id: None,
+        name: "dependency-review",
         status: "completed",
         conclusion: Some("success"),
     }];
-    let required = required("ci");
+    let required = required("dependency-review");
     let diff = concat!(
         "diff --git a/package.json b/package.json\n",
         "--- a/package.json\n",
@@ -268,6 +297,45 @@ fn extra_blocked_paths_blocks_renovate_package_json_update() {
         "-\"foo\": \"1.2.2\"\n",
         "+\"foo\": \"1.2.3\"\n",
     );
+    let ordinary_ci = self::required("ci");
+    let ordinary_run = [CheckRun {
+        name: "ci",
+        ..checks[0]
+    }];
+    let no_review = input(
+        &allowed_policy,
+        pull,
+        &files,
+        diff,
+        &ordinary_run,
+        &[],
+        &ordinary_ci,
+    );
+    assert!(matches!(evaluate(&no_review), Verdict::Blocked { .. }));
+    let running = [
+        ordinary_run[0],
+        CheckRun {
+            status: "in_progress",
+            conclusion: None,
+            ..checks[0]
+        },
+    ];
+    assert!(matches!(
+        evaluate(&EvaluationInput {
+            checks: &running,
+            ..no_review
+        }),
+        Verdict::Pending {
+            state: PendingState::ChecksRunning,
+            ..
+        }
+    ));
+    let mut impostor = pull;
+    impostor.author_type = Some("User");
+    assert!(!impostor.is_renovate());
+    let mut unrelated = pull;
+    unrelated.author_login = Some("another[bot]");
+    assert!(!unrelated.is_renovate());
     assert_eq!(
         evaluate(&input(
             &allowed_policy,
@@ -293,7 +361,7 @@ fn extra_blocked_paths_blocks_renovate_package_json_update() {
     )) {
         Verdict::Blocked { reasons } => reasons,
         Verdict::Pending { .. } | Verdict::Eligible { .. } => {
-            panic!("expected extra_blocked_paths to block Renovate")
+            panic!("expected blocked_paths to block Renovate")
         }
     };
     assert!(
@@ -304,10 +372,10 @@ fn extra_blocked_paths_blocks_renovate_package_json_update() {
 }
 
 #[test]
-fn extra_blocked_paths_blocks_renovate_previous_path_on_rename() {
+fn blocked_paths_blocks_renovate_previous_path_on_rename() {
     let allowed_policy = allowed_policy();
     let blocked_policy = loaded_policy(
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"],"extra_blocked_paths":["package.json"]}"#,
+        r#"{"enabled":true,"allowed_pr_types":["docs","test","refactor","renovate"],"blocked_paths":["package.json"]}"#,
     );
     let mut pull = facts("chore(deps): update dependency foo to v1.2.3", "");
     pull.author_login = Some("renovate[bot]");
@@ -317,11 +385,12 @@ fn extra_blocked_paths_blocks_renovate_previous_path_on_rename() {
         Some(NonEmptyText::try_from("package.json".to_owned()).unwrap_or_else(|_| panic!("prev")));
     let files = [renamed];
     let checks = [CheckRun {
-        name: "ci",
+        app_id: None,
+        name: "dependency-review",
         status: "completed",
         conclusion: Some("success"),
     }];
-    let required = required("ci");
+    let required = required("dependency-review");
     let diff = concat!(
         "diff --git a/package.json b/pnpm-lock.yaml\n",
         "--- a/package.json\n",

@@ -1,4 +1,4 @@
-//! Pure decision engine for `pr.auto_merge`: combines the hard-coded floors, repository policy,
+//! Pure decision engine for `pr.auto_merge`: combines the hard-coded floors, trusted policy,
 //! diff scan, change limits, required checks, mergeability, and review-thread state into one
 //! fail-closed verdict.
 
@@ -8,7 +8,7 @@ use github_gateway_protocol::{
 
 use super::floors::AllowedCommitType;
 use super::limits::LimitViolation;
-use super::policy::{Policy, PolicyLoad};
+use super::policy::Policy;
 
 mod checks;
 mod decisions;
@@ -21,6 +21,7 @@ const REASONS_MAX: usize = 64;
 /// One check run reported for the inspected head commit.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CheckRun<'a> {
+    pub(crate) app_id: Option<u64>,
     /// The check name.
     pub(crate) name: &'a str,
     /// GitHub's check-run status (`completed`, `in_progress`, `queued`, ...).
@@ -43,6 +44,7 @@ pub(crate) struct CommitStatus<'a> {
 pub(crate) struct RequiredChecks {
     /// Required context names; an empty list is blocked as missing rules.
     pub(crate) contexts: Vec<String>,
+    pub(crate) integrations: Vec<(String, u64)>,
 }
 
 /// Pull request facts read from GitHub's pull request metadata.
@@ -62,7 +64,7 @@ pub(crate) struct PullRequestFacts<'a> {
     pub(crate) author_type: Option<&'a str>,
     /// The base branch name.
     pub(crate) base_ref: &'a str,
-    /// The base commit SHA the policy was read from.
+    /// The base commit SHA at the start of inspection.
     pub(crate) base_sha: &'a str,
     /// The inspected head commit SHA.
     pub(crate) head_sha: &'a str,
@@ -74,13 +76,22 @@ pub(crate) struct PullRequestFacts<'a> {
     pub(crate) changed_files: u64,
 }
 
+impl PullRequestFacts<'_> {
+    pub(crate) fn is_renovate(self) -> bool {
+        self.author_type == Some("Bot")
+            && self
+                .author_login
+                .is_some_and(|login| login.eq_ignore_ascii_case("renovate[bot]"))
+    }
+}
+
 /// Every input `evaluate` needs.
 #[derive(Debug)]
 pub(crate) struct EvaluationInput<'a> {
-    /// Repository policy loaded strictly from the base commit.
-    pub(crate) policy: &'a PolicyLoad,
-    /// Kinds allowed by Gateway configuration (intersected with repository policy).
-    pub(crate) gateway_allow: &'a [AutoMergeKind],
+    /// Trusted local policy.
+    pub(crate) policy: &'a Policy,
+    pub(crate) repository: &'a str,
+    pub(crate) labels: &'a [String],
     /// Pull request metadata.
     pub(crate) pull: PullRequestFacts<'a>,
     /// Changed files from GitHub's paginated files endpoint.
@@ -131,11 +142,19 @@ struct Analysis<'i, 'a> {
 
 /// Evaluates one pull request using only its fetched facts and the pure policy core.
 pub(crate) fn evaluate(input: &EvaluationInput<'_>) -> Verdict {
-    let policy = match load_policy(input.policy) {
-        Ok(policy) => policy,
-        Err(verdict) => return verdict,
-    };
-    let analysis = Analysis {
+    analyze(input, true)
+}
+
+pub(crate) fn evaluate_static(input: &EvaluationInput<'_>) -> Verdict {
+    analyze(input, false)
+}
+
+fn analyze(input: &EvaluationInput<'_>, full: bool) -> Verdict {
+    let policy = input.policy;
+    if let Some(reason) = policy.exclusion(input.repository, input.labels) {
+        return blocked_one(AutoMergeCategory::Eligibility, reason);
+    }
+    let mut analysis = Analysis {
         input,
         policy,
         kind: None,
@@ -144,35 +163,17 @@ pub(crate) fn evaluate(input: &EvaluationInput<'_>) -> Verdict {
         reasons: Reasons::default(),
         pending: Vec::new(),
     };
-    run_analysis(analysis)
-}
 
-fn load_policy(policy: &PolicyLoad) -> Result<&Policy, Verdict> {
-    match policy {
-        PolicyLoad::Loaded(policy) => Ok(policy),
-        PolicyLoad::Missing => Err(blocked_one(
-            AutoMergeCategory::Eligibility,
-            format!(
-                "auto-merge policy {} is missing at the base commit",
-                super::policy::POLICY_PATH
-            ),
-        )),
-        PolicyLoad::Invalid(detail) => Err(blocked_one(
-            AutoMergeCategory::Eligibility,
-            format!("auto-merge policy is invalid: {detail}"),
-        )),
-    }
-}
-
-fn run_analysis(mut analysis: Analysis<'_, '_>) -> Verdict {
     decisions::evaluate_pull_state(&mut analysis);
     decisions::analyze_commit_type(&mut analysis);
     decisions::analyze_renovate(&mut analysis);
     decisions::analyze_paths(&mut analysis);
     decisions::analyze_diff_and_limits(&mut analysis);
-    checks::analyze_checks(&mut analysis);
-    checks::analyze_mergeability(&mut analysis);
-    checks::analyze_waiting(&mut analysis);
+    if full {
+        checks::analyze_checks(&mut analysis);
+        checks::analyze_mergeability(&mut analysis);
+        checks::analyze_waiting(&mut analysis);
+    }
     finish_analysis(analysis)
 }
 
@@ -209,7 +210,7 @@ fn blocked_one(category: AutoMergeCategory, detail: impl AsRef<str>) -> Verdict 
 mod tests;
 fn choose_pending(pending: &[PendingState]) -> Option<PendingState> {
     const ORDER: [PendingState; 4] = [
-        PendingState::BranchUpdated,
+        PendingState::Behind,
         PendingState::MergeabilityUnknown,
         PendingState::ChecksRunning,
         PendingState::ReviewThreadsUnresolved,
@@ -221,7 +222,10 @@ fn choose_pending(pending: &[PendingState]) -> Option<PendingState> {
 
 fn retry_after(state: PendingState) -> u64 {
     match state {
-        PendingState::BranchUpdated | PendingState::ReviewThreadsUnresolved => 60,
+        PendingState::Behind
+        | PendingState::PullChanged
+        | PendingState::BranchUpdated
+        | PendingState::ReviewThreadsUnresolved => 60,
         PendingState::ChecksRunning => 30,
         PendingState::MergeabilityUnknown => 10,
         PendingState::Busy => 15,
@@ -229,7 +233,7 @@ fn retry_after(state: PendingState) -> u64 {
 }
 
 fn kind_enabled(analysis: &Analysis<'_, '_>, kind: AutoMergeKind) -> bool {
-    analysis.policy.allows(kind) && analysis.input.gateway_allow.contains(&kind)
+    analysis.policy.allows(kind)
 }
 
 fn category_label(category: AutoMergeCategory) -> &'static str {

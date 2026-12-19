@@ -1,4 +1,4 @@
-//! Path classification against the hard-coded A/B/C floors and repository `extra_blocked_paths`.
+//! Path classification against the hard-coded A/B/C floors and repository `blocked_paths`.
 
 use github_gateway_protocol::AutoMergeCategory;
 
@@ -22,9 +22,9 @@ pub(crate) fn classify_floor(path: &str) -> Option<AutoMergeCategory> {
     None
 }
 
-/// Classifies `path` against the hard-coded floors first, then `extra_blocked_paths`.
+/// Classifies `path` against the hard-coded floors first, then `blocked_paths`.
 ///
-/// Because floors run first, adding `extra_blocked_paths` can only add blocks and never weaken or
+/// Because floors run first, adding `blocked_paths` can only add blocks and never weaken or
 /// reclassify a floor block.
 pub(crate) fn classify_path(path: &str, extra_blocked: &[Glob]) -> Option<AutoMergeCategory> {
     if let Some(category) = classify_floor(path) {
@@ -217,7 +217,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn extra_blocked_paths_never_weaken_floor_blocks(
+        fn blocked_paths_never_weaken_floor_blocks(
             path in "[a-zA-Z0-9._/-]{1,64}",
             extra in proptest::collection::vec("[a-z0-9*/._-]{1,24}", 0..8),
         ) {

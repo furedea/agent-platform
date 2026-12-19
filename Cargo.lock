@@ -445,6 +445,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gh-auto-merge"
+version = "0.5.0"
+dependencies = [
+ "clap",
+ "github-gateway",
+ "github-gateway-protocol",
+ "github-gateway-test-support",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "gh-gw"
 version = "0.5.0"
 dependencies = [

@@ -47,6 +47,16 @@ fn summary(response: &Response) -> Result<String, Failure> {
 /// The summary of `pr.auto_merge`: what was merged, blocked, or deferred.
 fn auto_merge(outcome: &AutoMergeOutcome) -> String {
     match outcome {
+        AutoMergeOutcome::Eligible {
+            number,
+            head_sha,
+            kind,
+        } => line(&format!(
+            "eligible pull request #{} as {} at {}",
+            number.get(),
+            kind.as_str(),
+            head_sha.as_str()
+        )),
         AutoMergeOutcome::Merged(merged) => line(&format!(
             "merged pull request #{} as {}: {} -> {} ({})",
             merged.number.get(),

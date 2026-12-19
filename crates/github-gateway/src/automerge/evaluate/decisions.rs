@@ -9,7 +9,7 @@ use crate::automerge::diff_scan::scan_added_suppressions;
 use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible, is_test_path};
 use crate::automerge::limits::{FileChurn, check_limits};
 use crate::automerge::policy::{FLOOR_LIMITS, Limits};
-use crate::automerge::version_bump::all_bumps_are_patch_or_minor_or_ghsa;
+use crate::automerge::version_bump::all_bumps_are_patch_or_minor;
 
 pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
     let pull = analysis.input.pull;
@@ -60,7 +60,7 @@ fn analyze_allowed_commit_type(analysis: &mut Analysis<'_, '_>, commit_type: All
         &mut analysis.reasons,
         AutoMergeCategory::Eligibility,
         format!(
-            "{}: pull requests are not allowed by both repository and Gateway auto-merge policy",
+            "{}: pull requests are not allowed by auto-merge policy",
             commit_label(commit_type)
         ),
     );
@@ -69,26 +69,25 @@ fn analyze_allowed_commit_type(analysis: &mut Analysis<'_, '_>, commit_type: All
 pub(super) fn analyze_renovate(analysis: &mut Analysis<'_, '_>) {
     let renovate_ok = renovate_allowed(analysis);
     analysis.renovate_ok = renovate_ok;
-    if analysis.commit_type == Some(AllowedCommitType::Chore) && !renovate_ok {
+    if (analysis.commit_type == Some(AllowedCommitType::Chore) || analysis.input.pull.is_renovate())
+        && !renovate_ok
+    {
         push_reason(
             &mut analysis.reasons,
             AutoMergeCategory::Eligibility,
-            "chore: pull requests require an allowed Renovate patch/minor or GHSA update",
+            "chore: pull requests require an allowed Renovate patch/minor update",
         );
     }
 }
 
 fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
     let pull = analysis.input.pull;
-    let author_ok = pull.author_type == Some("Bot")
-        && pull
-            .author_login
-            .is_some_and(|login| login.eq_ignore_ascii_case("renovate[bot]"));
+    let author_ok = pull.is_renovate();
     let c_paths_eligible = analysis.input.files.iter().all(renovate_path_eligible);
     kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)
         && author_ok
-        && all_bumps_are_patch_or_minor_or_ghsa(analysis.input.diff, pull.body)
+        && all_bumps_are_patch_or_minor(analysis.input.diff)
         && c_paths_eligible
 }
 
@@ -115,7 +114,7 @@ pub(super) fn analyze_paths(analysis: &mut Analysis<'_, '_>) {
 
 fn check_classified_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, policy: &Policy) {
     let previous = file.previous_path.as_ref().map(BoundedText::as_str);
-    let classification = classify_change(file.path.as_str(), previous, &policy.extra_blocked_paths);
+    let classification = classify_change(file.path.as_str(), previous, policy.blocked_paths());
     if let Some(category) = classification {
         check_floor_path(analysis, file, category);
     }
@@ -150,7 +149,7 @@ fn check_floor_path(analysis: &mut Analysis<'_, '_>, file: &PrFile, category: Au
 }
 
 fn matches_extra_blocked(path: &str, previous: Option<&str>, policy: &Policy) -> bool {
-    let extra = &policy.extra_blocked_paths;
+    let extra = policy.blocked_paths();
     let current_blocked = extra.iter().any(|glob| glob.matches(path));
     let previous_blocked = previous.is_some_and(|prev| extra.iter().any(|glob| glob.matches(prev)));
     current_blocked || previous_blocked

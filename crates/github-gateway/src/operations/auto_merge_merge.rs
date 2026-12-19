@@ -42,6 +42,22 @@ pub(super) async fn finish(
             };
             finish_pending_verdict(target, pending).await
         }
+        Verdict::Eligible { kind } if target.params.dry_run => {
+            record_audit(
+                target,
+                AuditDetails {
+                    verdict: AutoMergeVerdict::Eligible,
+                    kind: Some(kind),
+                    state: None,
+                    reasons: &[],
+                },
+            );
+            Ok(AutoMergeOutcome::Eligible {
+                number: target.params.number,
+                head_sha: target.pull.head_oid.clone(),
+                kind,
+            })
+        }
         Verdict::Eligible { kind } => put_merge(target, kind).await,
     }
 }
@@ -66,18 +82,18 @@ async fn finish_pending_verdict(
 }
 
 fn needs_branch_update(target: &MergeTarget<'_>, state: PendingState) -> bool {
-    state == PendingState::BranchUpdated && target.pull.mergeable_state.as_deref() == Some("behind")
+    state == PendingState::Behind && !target.params.dry_run && !target.pull.facts().is_renovate()
 }
 
 /// Updates a behind branch with the inspected head pinned as `expected_head_sha`.
-async fn put_update_branch(target: &MergeTarget<'_>) -> Outcome<AutoMergeOutcome> {
+pub(super) async fn put_update_branch(target: &MergeTarget<'_>) -> Outcome<AutoMergeOutcome> {
     let number = target.params.number.get();
     let path = repo_path(
         &target.params.repository,
         &format!("/pulls/{}/update-branch", number.get()),
     );
     let body = json!({ "expected_head_sha": target.pull.head_oid.as_str() });
-    match target.ops.github.put(&path, &body).await {
+    match target.runner.github.put(&path, &body).await {
         Ok(_) => Ok(finish_pending(
             target,
             PendingState::BranchUpdated,
@@ -111,7 +127,7 @@ async fn put_merge(target: &MergeTarget<'_>, kind: AutoMergeKind) -> Outcome<Aut
         "sha": target.pull.head_oid.as_str(),
         "merge_method": "squash",
     });
-    match target.ops.github.put(&path, &body).await {
+    match target.runner.github.put(&path, &body).await {
         Ok(answer) => finish_merge_answer(target, kind, &answer),
         Err(refusal) => refuse_or_block(
             target,
@@ -156,6 +172,9 @@ fn finish_merge_answer(
     kind: AutoMergeKind,
     answer: &Value,
 ) -> Outcome<AutoMergeOutcome> {
+    if answer.get("merged") != Some(&Value::Bool(true)) {
+        return finish_blocked_one(target, "GitHub did not confirm the merge");
+    }
     let Some(merge_sha) = answer
         .get("sha")
         .and_then(Value::as_str)
@@ -262,7 +281,10 @@ fn audit_reason(reason: &AutoMergeReason) -> String {
 }
 
 fn record_audit(target: &MergeTarget<'_>, details: AuditDetails<'_>) {
-    target.ops.audit_auto_merge(&AutoMergeAudit {
+    let Some(ops) = target.runner.audit else {
+        return;
+    };
+    ops.audit_auto_merge(&AutoMergeAudit {
         repository: target.params.repository.as_str(),
         number: target.params.number.get().get(),
         head_sha: target.pull.head_oid.as_str(),
@@ -285,7 +307,9 @@ fn category_wire(category: AutoMergeCategory) -> &'static str {
 
 fn pending_state_name(state: PendingState) -> &'static str {
     match state {
+        PendingState::Behind => "behind",
         PendingState::BranchUpdated => "branch_updated",
+        PendingState::PullChanged => "pull_changed",
         PendingState::ChecksRunning => "checks_running",
         PendingState::MergeabilityUnknown => "mergeability_unknown",
         PendingState::ReviewThreadsUnresolved => "review_threads_unresolved",

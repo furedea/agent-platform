@@ -1,19 +1,14 @@
-//! Repository auto-merge policy (`.github/auto_merge.json`), read from the base commit.
-//!
-//! Policy may only narrow the hard-coded floors by listing the kinds it allows and adding
-//! `extra_blocked_paths`; an empty or duplicate `allow` list fails parsing (fail-closed).
+//! Trusted auto-merge settings shared by the Gateway and the standalone runner.
 
 use std::collections::BTreeSet;
 
-use github_gateway_protocol::AutoMergeKind;
-use serde::Deserialize;
+use github_gateway_protocol::{AutoMergeKind, Repository};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-use super::glob::{Glob, GlobError};
+use super::glob::{Glob, MAX_PATTERN_BYTES};
 
-/// The repository-relative path where a repository declares its auto-merge policy.
-pub(crate) const POLICY_PATH: &str = ".github/auto_merge.json";
-/// Maximum number of `extra_blocked_paths` entries a policy may declare.
-pub(crate) const MAX_EXTRA_BLOCKED_PATHS: usize = 64;
+const MAX_BLOCKED_PATHS: usize = 64;
 
 /// Hard-coded size limits for every kind except `docs`.
 pub(crate) const FLOOR_LIMITS: Limits = Limits {
@@ -28,14 +23,6 @@ pub(crate) const DOCS_LIMITS: Limits = Limits {
     changed_files: 5,
     deleted_files: 0,
 };
-
-/// Supported schema identifiers for `.github/auto_merge.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub(crate) enum PolicySchema {
-    /// Version 1 of the auto-merge policy schema.
-    #[serde(rename = "agent-platform/auto-merge-policy/v1")]
-    V1,
-}
 
 /// Hard-coded change-size limits for one auto-merge kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,186 +45,196 @@ impl Limits {
     }
 }
 
-/// Validated repository auto-merge policy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Policy {
-    /// Kinds the repository explicitly allows (empty is invalid).
-    pub(crate) allow: Vec<AutoMergeKind>,
-    /// Additional repository-specific glob patterns that always block auto-merge.
-    pub(crate) extra_blocked_paths: Vec<Glob>,
+/// The validated contents of `auto_merge.json`. An omitted setting never enables a merge.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(try_from = "Settings")]
+pub struct Policy(Settings);
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    enabled: bool,
+    allowed_pr_types: Vec<AutoMergeKind>,
+    required_labels: Vec<String>,
+    blocked_labels: Vec<String>,
+    blocked_repositories: Vec<Repository>,
+    blocked_paths: Vec<Glob>,
 }
 
-/// The result of reading `.github/auto_merge.json` from the base commit.
-#[derive(Debug)]
-pub(crate) enum PolicyLoad {
-    /// The policy file does not exist at the base commit.
-    Missing,
-    /// The policy file exists but could not be decoded or failed validation.
-    Invalid(String),
-    /// The validated repository policy.
-    Loaded(Policy),
+impl TryFrom<Settings> for Policy {
+    type Error = &'static str;
+
+    fn try_from(settings: Settings) -> Result<Self, Self::Error> {
+        validate(&settings)?;
+        Ok(Self(settings))
+    }
 }
 
-/// Why `.github/auto_merge.json` failed validation.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum PolicyError {
-    /// The JSON failed to parse or contained an unknown field or schema version.
-    #[error("invalid auto-merge policy JSON: {0}")]
-    Json(#[from] serde_json::Error),
-    /// The `allow` list declared no kinds.
-    #[error("auto-merge policy allow list must not be empty")]
-    EmptyAllow,
-    /// The `allow` list repeated a kind.
-    #[error("auto-merge policy allow list repeats `{0}`")]
-    DuplicateAllow(&'static str),
-    /// Too many entries in `extra_blocked_paths`.
-    #[error("policy declares {count} extra_blocked_paths; maximum is {MAX_EXTRA_BLOCKED_PATHS}")]
-    TooManyBlockedPaths {
-        /// The declared entry count.
-        count: usize,
-    },
-    /// An entry in `extra_blocked_paths` is not a valid glob.
-    #[error("invalid extra_blocked_paths entry: {0}")]
-    InvalidGlob(#[from] GlobError),
+fn validate(settings: &Settings) -> Result<(), &'static str> {
+    let kinds = &settings.allowed_pr_types;
+    if settings.enabled && kinds.is_empty() {
+        return Err("enabled requires non-empty allowed_pr_types");
+    }
+    if settings.blocked_paths.len() > MAX_BLOCKED_PATHS {
+        return Err("too many blocked_paths");
+    }
+    validate_labels(&settings.required_labels)?;
+    validate_labels(&settings.blocked_labels)?;
+    unique(kinds.iter())?;
+    unique(settings.blocked_paths.iter())?;
+    unique(
+        settings
+            .blocked_repositories
+            .iter()
+            .map(|repo| repo.as_str().to_ascii_lowercase()),
+    )?;
+    Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPolicy {
-    #[expect(
-        dead_code,
-        reason = "deserialization enforces the exact schema identifier"
-    )]
-    schema: PolicySchema,
-    allow: Vec<AutoMergeKind>,
-    #[serde(default)]
-    extra_blocked_paths: Vec<String>,
+fn unique<T: Ord>(items: impl IntoIterator<Item = T>) -> Result<(), &'static str> {
+    let mut seen = BTreeSet::new();
+    if items.into_iter().any(|item| !seen.insert(item)) {
+        return Err("duplicate policy entry");
+    }
+    Ok(())
+}
+
+fn validate_labels(labels: &[String]) -> Result<(), &'static str> {
+    if labels
+        .iter()
+        .any(|label| label.trim().is_empty() || label.chars().any(char::is_control))
+    {
+        return Err("invalid label");
+    }
+    unique(labels.iter().map(|label| label.to_lowercase()))
 }
 
 impl Policy {
-    /// Parses and validates `.github/auto_merge.json` bytes.
-    pub(crate) fn parse_json(bytes: &[u8]) -> Result<Self, PolicyError> {
-        parse_policy_json(bytes)
+    pub(crate) fn enabled(&self) -> bool {
+        self.0.enabled
     }
 
-    /// Whether the repository policy includes `kind`.
     pub(crate) fn allows(&self, kind: AutoMergeKind) -> bool {
-        self.allow.contains(&kind)
+        self.0.allowed_pr_types.contains(&kind)
+    }
+
+    pub(crate) fn blocked_paths(&self) -> &[Glob] {
+        &self.0.blocked_paths
+    }
+
+    pub(crate) fn exclusion(&self, repository: &str, labels: &[String]) -> Option<&'static str> {
+        exclusion(&self.0, repository, labels)
+    }
+
+    /// JSON Schema for both the standalone file and `gateway.auto_merge`.
+    #[must_use]
+    pub fn schema() -> Value {
+        let array =
+            |items: Value| json!({"type":"array","items":items,"uniqueItems":true,"default":[]});
+        let labels =
+            array(json!({"type":"string","pattern":r"^(?!.*[\u0000-\u001f\u007f-\u009f]).*\S"}));
+        let paths = json!({"type":"string","minLength":1,"maxLength":MAX_PATTERN_BYTES,
+            "pattern":r"^(?![!/])(?!.*(?:^|/)\.{1,2}(?:/|$))(?!.*//)(?!.*\/$)[^\\\[\]{}\u0000-\u001f\u007f-\u009f]+$"});
+        json!({
+            "$schema":"https://json-schema.org/draft/2020-12/schema",
+            "type":"object","additionalProperties":false,
+            "properties":{
+                "enabled":{"type":"boolean","default":false},
+                "allowed_pr_types":array(json!({"enum":[AutoMergeKind::Docs, AutoMergeKind::Test, AutoMergeKind::Refactor, AutoMergeKind::Renovate]})),
+                "required_labels":labels,"blocked_labels":labels,
+                "blocked_repositories":array(json!({"type":"string","pattern":r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,100}$"})),
+                "blocked_paths":{"type":"array","items":paths,"maxItems":MAX_BLOCKED_PATHS,"default":[],"uniqueItems":true}
+            },
+            "if":{"required":["enabled"],"properties":{"enabled":{"const":true}}},
+            "then":{"required":["allowed_pr_types"],"properties":{"allowed_pr_types":{"minItems":1}}}
+        })
     }
 }
 
-fn parse_policy_json(bytes: &[u8]) -> Result<Policy, PolicyError> {
-    let raw: RawPolicy = serde_json::from_slice(bytes)?;
-    validate_allow(&raw.allow)?;
-    if raw.extra_blocked_paths.len() > MAX_EXTRA_BLOCKED_PATHS {
-        return Err(PolicyError::TooManyBlockedPaths {
-            count: raw.extra_blocked_paths.len(),
-        });
+fn exclusion(settings: &Settings, repository: &str, labels: &[String]) -> Option<&'static str> {
+    if !settings.enabled {
+        return Some("auto-merge is disabled");
     }
-    let extra_blocked_paths = raw
-        .extra_blocked_paths
-        .into_iter()
-        .map(Glob::parse)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Policy {
-        allow: raw.allow,
-        extra_blocked_paths,
-    })
-}
-
-fn validate_allow(allow: &[AutoMergeKind]) -> Result<(), PolicyError> {
-    if allow.is_empty() {
-        return Err(PolicyError::EmptyAllow);
+    if settings
+        .blocked_repositories
+        .iter()
+        .any(|r| r.as_str().eq_ignore_ascii_case(repository))
+    {
+        return Some("repository is blocked");
     }
-    let mut seen = BTreeSet::new();
-    if let Some(kind) = allow.iter().copied().find(|kind| !seen.insert(*kind)) {
-        return Err(PolicyError::DuplicateAllow(kind.as_str()));
+    let names: BTreeSet<_> = labels.iter().map(|s| s.to_lowercase()).collect();
+    if settings
+        .blocked_labels
+        .iter()
+        .any(|label| names.contains(&label.to_lowercase()))
+    {
+        return Some("a blocked label is present");
     }
-    Ok(())
+    if !settings
+        .required_labels
+        .iter()
+        .all(|label| names.contains(&label.to_lowercase()))
+    {
+        return Some("a required label is missing");
+    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
-    fn policy(json: &str) -> Result<Policy, PolicyError> {
-        Policy::parse_json(json.as_bytes())
-    }
-
-    fn assert_old_field_rejected(old_field: &str) {
-        let json = format!(
-            r#"{{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],{old_field}}}"#
-        );
+    #[test]
+    fn defaults_disable_all_kinds_and_omit_no_keys() {
+        let policy: Policy = serde_json::from_str("{}").unwrap();
+        let defaults = json!({"enabled":false,"allowed_pr_types":[],"required_labels":[],
+            "blocked_labels":[],"blocked_repositories":[],"blocked_paths":[]});
+        assert_eq!(serde_json::to_value(&policy).unwrap(), defaults);
+        let schema = Policy::schema();
         assert!(
-            matches!(policy(&json), Err(PolicyError::Json(_))),
-            "{old_field}"
+            defaults
+                .as_object()
+                .unwrap()
+                .iter()
+                .all(|(key, value)| &schema["properties"][key]["default"] == value)
         );
+        assert!(!policy.enabled());
+        assert!(policy.exclusion("o/r", &[]).is_some());
     }
 
     #[test]
-    fn parses_explicit_allow_list_and_defaults_extra_blocked_paths() -> Result<(), PolicyError> {
-        let policy = policy(
-            r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","test","refactor","renovate"]}"#,
-        )?;
-        assert_eq!(
-            policy.allow,
-            vec![
-                AutoMergeKind::Docs,
-                AutoMergeKind::Test,
-                AutoMergeKind::Refactor,
-                AutoMergeKind::Renovate,
-            ]
-        );
-        assert!(policy.allows(AutoMergeKind::Docs));
-        assert!(policy.allows(AutoMergeKind::Test));
-        assert!(policy.extra_blocked_paths.is_empty());
-        Ok(())
+    fn path_limit_is_inclusive() {
+        let paths: Vec<_> = (0..64).map(|i| format!("path{i}")).collect();
+        assert!(serde_json::from_value::<Policy>(json!({"blocked_paths":paths})).is_ok());
+        let mut too_many = paths;
+        too_many.push("other".to_owned());
+        assert!(serde_json::from_value::<Policy>(json!({"blocked_paths":too_many})).is_err());
     }
 
-    #[test]
-    fn rejects_empty_duplicate_or_unknown_allow_entries_and_old_fields() {
-        assert!(matches!(
-            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":[]}"#),
-            Err(PolicyError::EmptyAllow)
-        ));
-        assert!(matches!(
-            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs","docs"]}"#),
-            Err(PolicyError::DuplicateAllow("docs"))
-        ));
-        assert!(matches!(
-            policy(r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["release"]}"#),
-            Err(PolicyError::Json(_))
-        ));
+    proptest! {
+        #[test]
+        fn required_labels_are_conjunctive_and_blocks_win(name in "[a-z]{1,12}") {
+            let config = json!({"enabled":true,"allowed_pr_types":["docs"],
+                "blocked_paths":["docs/**"],"required_labels":["one",format!("two-{name}")],
+                "blocked_labels":[format!("stop-{name}")],
+                "blocked_repositories":[format!("org/{name}")]});
+            let policy: Policy = serde_json::from_value(config.clone()).unwrap();
+            prop_assert!(policy.enabled());
+            prop_assert_eq!(serde_json::to_value(&policy).unwrap(),config);
+            let mut labels = vec!["ONE".to_owned()];
+            prop_assert!(policy.exclusion("another/r",&labels).is_some());
+            labels.push(format!("TWO-{name}"));
+            prop_assert_eq!(policy.exclusion("another/r",&labels),None);
+            let repository = format!("Org/{}",name.to_uppercase());
+            prop_assert!(policy.exclusion(&repository,&labels).is_some());
+            labels.push(format!("Stop-{name}"));
+            prop_assert!(policy.exclusion("another/r",&labels).is_some());
+        }
 
-        [
-            r#""level":"L1""#,
-            r#""limits":{"changed_lines":300}"#,
-            r#""renovate":{"allow_lockfile_updates":true}"#,
-            r#""update_branch":false"#,
-            r#""allow_paths":["src/**"]"#,
-        ]
-        .into_iter()
-        .for_each(assert_old_field_rejected);
-
-        let bad_schema = r#"{"schema":"agent-platform/auto-merge-policy/v2","allow":["docs"]}"#;
-        assert!(matches!(policy(bad_schema), Err(PolicyError::Json(_))));
-    }
-
-    #[test]
-    fn extra_blocked_paths_are_capped_and_validated() {
-        let too_many: Vec<String> = (0..=MAX_EXTRA_BLOCKED_PATHS)
-            .map(|n| format!("\"path-{n}.md\""))
-            .collect();
-        let json = format!(
-            r#"{{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],"extra_blocked_paths":[{}]}}"#,
-            too_many.join(",")
-        );
-        assert!(matches!(
-            policy(&json),
-            Err(PolicyError::TooManyBlockedPaths { .. })
-        ));
-
-        let bad_glob = r#"{"schema":"agent-platform/auto-merge-policy/v1","allow":["docs"],"extra_blocked_paths":["/absolute"]}"#;
-        assert!(matches!(policy(bad_glob), Err(PolicyError::InvalidGlob(_))));
+        #[test]
+        fn unknown_fields_fail_closed(key in "unknown_[a-z]+") {
+            prop_assert!(serde_json::from_value::<Policy>(json!({(key):false})).is_err(), "unexpected key accepted");
+        }
     }
 }

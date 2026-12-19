@@ -8,8 +8,6 @@ use crate::support::harness::{Harness, REPO};
 const BASE_SHA: &str = "1111111111111111111111111111111111111111";
 const HEAD_SHA: &str = "2222222222222222222222222222222222222222";
 const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
-const POLICY_BASE64: &str = "eyJzY2hlbWEiOiJhZ2VudC1wbGF0Zm9ybS9hdXRvLW1lcmdlLXBvbGljeS92MSIsImFsbG93IjpbImRvY3MiLCJ0ZXN0IiwicmVmYWN0b3IiLCJyZW5vdmF0ZSJdfQ==";
-
 fn pull_path() -> String {
     format!("/repos/{REPO}/pulls/7")
 }
@@ -19,7 +17,7 @@ fn pull_metadata(title: &str) -> Value {
         "number": 7,
         "html_url": "https://github.com/furedea/platform/pull/7",
         "state": "open",
-        "draft": false,
+        "draft": false, "labels": [],
         "title": title,
         "body": "",
         "user": { "login": "kaito", "type": "User" },
@@ -31,23 +29,6 @@ fn pull_metadata(title: &str) -> Value {
         "deletions": 0,
         "changed_files": 1,
     })
-}
-
-fn stub_policy(harness: &Harness) {
-    stub_policy_with(harness, POLICY_BASE64);
-}
-
-fn stub_policy_with(harness: &Harness, content: &str) {
-    harness.github.on(
-        Route::get(&format!("/repos/{REPO}/contents/.github/auto_merge.json"))
-            .with_param("ref", BASE_SHA),
-        Answer::ok(&json!({
-            "type": "file",
-            "encoding": "base64",
-            "content": content,
-            "size": 94,
-        })),
-    );
 }
 
 fn stub_files_and_diff(harness: &Harness) {
@@ -115,7 +96,6 @@ async fn scenario(title: &str, check_status: &str, conclusion: Option<&str>) -> 
     harness
         .github
         .on(Route::get(&pull_path()), Answer::ok(&pull_metadata(title)));
-    stub_policy(&harness);
     stub_files_and_diff(&harness);
     stub_checks_and_rules(&harness, check_status, conclusion);
     harness
@@ -235,15 +215,11 @@ async fn a_pending_checks_running_pull_request_is_summarised_and_not_merged() {
 }
 
 #[tokio::test]
-async fn a_docs_only_repository_policy_blocks_a_refactor_pr() {
-    let harness = Harness::start_auto_merge().await;
+async fn a_docs_only_policy_blocks_a_refactor_pr() {
+    let harness = Harness::start_inner(false, Some(&["docs"])).await;
     harness.github.on(
         Route::get(&pull_path()),
         Answer::ok(&pull_metadata("refactor: tidy helper")),
-    );
-    stub_policy_with(
-        &harness,
-        "eyJzY2hlbWEiOiJhZ2VudC1wbGF0Zm9ybS9hdXRvLW1lcmdlLXBvbGljeS92MSIsImFsbG93IjpbImRvY3MiXX0=",
     );
     stub_files_and_diff(&harness);
     stub_checks_and_rules(&harness, "completed", Some("success"));
@@ -259,4 +235,35 @@ async fn a_docs_only_repository_policy_blocks_a_refactor_pr() {
     assert!(run.stdout.contains("blocked"), "{run:?}");
     assert!(run.stdout.contains("eligibility"), "{run:?}");
     assert!(harness.github.calls_to(&merge_route()).is_empty());
+}
+
+#[tokio::test]
+async fn dry_run_reports_eligibility_without_merging() {
+    let harness = scenario("docs: typo", "completed", Some("success")).await;
+    let run = harness
+        .gh_gw(
+            harness.dir.path(),
+            &[
+                "pr",
+                "auto-merge",
+                "--repo",
+                REPO,
+                "--number",
+                "7",
+                "--dry-run",
+                "--json",
+            ],
+        )
+        .await;
+    assert!(run.is_success(), "{run:?}");
+    let printed: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(printed["result"]["outcome"], "eligible");
+    assert_eq!(printed["result"]["head_sha"], HEAD_SHA);
+    assert!(
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| call.method != "PUT")
+    );
 }
