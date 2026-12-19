@@ -377,6 +377,7 @@ async fn verify_changed_fields() {
         let (code, out) = invoke(&github, policy(), &["merge"]).await;
         assert_eq!(code, 0, "{pointer} {out}");
         assert_eq!(out["outcome"], "pending", "{pointer}");
+        assert_eq!(out["state"], "pull_changed", "{pointer}");
         assert!(github.calls().iter().all(|c| c.method != "PUT"));
     }
 }

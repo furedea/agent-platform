@@ -223,6 +223,7 @@ fn choose_pending(pending: &[PendingState]) -> Option<PendingState> {
 fn retry_after(state: PendingState) -> u64 {
     match state {
         PendingState::Behind
+        | PendingState::PullChanged
         | PendingState::BranchUpdated
         | PendingState::ReviewThreadsUnresolved => 60,
         PendingState::ChecksRunning => 30,

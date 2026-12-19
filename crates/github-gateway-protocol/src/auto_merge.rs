@@ -153,8 +153,10 @@ pub struct AutoMergePending {
 pub enum PendingState {
     /// Behind the base branch, with no update requested.
     Behind,
-    /// The Gateway updated the branch onto the base branch; waiting for CI to re-run.
+    /// The branch was updated or one of the branch tips moved during inspection.
     BranchUpdated,
+    /// Metadata changed while inspecting an otherwise unchanged pair of commits.
+    PullChanged,
     /// One or more required checks are still running or queued.
     ChecksRunning,
     /// GitHub has not finished computing mergeability yet.

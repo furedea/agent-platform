@@ -239,7 +239,10 @@ async fn eligible_sibling(target: &MergeTarget<'_>, base: &str) -> Outcome<bool>
     {
         return Ok(false);
     }
-    let eligible = matches!(inspect(target,Inspection::Static).await?,Verdict::Eligible{kind} if kind!=AutoMergeKind::Renovate);
+    let eligible = matches!(
+        inspect(target, Inspection::Static).await?,
+        Verdict::Eligible { kind } if kind != AutoMergeKind::Renovate
+    );
     let refreshed = fetch_pull(target.runner, target.params).await?;
     Ok(eligible
         && !moved(target, &refreshed)

@@ -309,6 +309,7 @@ fn pending_state_name(state: PendingState) -> &'static str {
     match state {
         PendingState::Behind => "behind",
         PendingState::BranchUpdated => "branch_updated",
+        PendingState::PullChanged => "pull_changed",
         PendingState::ChecksRunning => "checks_running",
         PendingState::MergeabilityUnknown => "mergeability_unknown",
         PendingState::ReviewThreadsUnresolved => "review_threads_unresolved",

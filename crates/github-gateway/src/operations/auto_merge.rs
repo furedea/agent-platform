@@ -148,10 +148,8 @@ async fn execute(
             params,
             pull: &refreshed,
         };
-        return Ok((
-            merge::finish_pending(&updated_target, PendingState::BranchUpdated, 60),
-            refreshed,
-        ));
+        let state = movement_state(&pull, &refreshed);
+        return Ok((merge::finish_pending(&updated_target, state, 60), refreshed));
     }
     let result = merge::finish(&target, verdict).await?;
     Ok((result, pull))
@@ -235,9 +233,20 @@ async fn full_evaluation(
     Ok(verdict)
 }
 
+fn tips_changed(previous: &ParsedPull, refreshed: &ParsedPull) -> bool {
+    previous.head_oid != refreshed.head_oid || previous.base_sha != refreshed.base_sha
+}
+
+fn movement_state(previous: &ParsedPull, refreshed: &ParsedPull) -> PendingState {
+    if tips_changed(previous, refreshed) {
+        PendingState::BranchUpdated
+    } else {
+        PendingState::PullChanged
+    }
+}
+
 fn moved(target: &MergeTarget<'_>, refreshed: &ParsedPull) -> bool {
-    refreshed.head_oid != target.pull.head_oid
-        || refreshed.base_sha != target.pull.base_sha
+    tips_changed(target.pull, refreshed)
         || refreshed.base_ref != target.pull.base_ref
         || refreshed.labels != target.pull.labels
         || refreshed.state != target.pull.state
