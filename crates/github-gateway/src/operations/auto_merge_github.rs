@@ -121,17 +121,8 @@ pub(super) async fn fetch_statuses(
         repository,
         &format!("/commits/{}/status", pull.head_oid.as_str()),
     );
-    let answer = ops.github.get(&path).await?;
-    if !answer.is_object() {
-        return Err(Refusal::internal(
-            "GitHub's combined commit status is not an object",
-        ));
-    }
-    let statuses = answer
-        .get("statuses")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Refusal::internal("GitHub's combined commit status has no statuses"))?;
-    statuses.iter().map(parse_status).collect()
+    let raw = get_pages(&ops.github, &path, Some("statuses")).await?;
+    raw.iter().map(parse_status).collect()
 }
 
 fn parse_status(value: &Value) -> Outcome<OwnedCommitStatus> {

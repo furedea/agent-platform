@@ -381,3 +381,36 @@ async fn a_base_change_during_fetch_returns_pending_without_evaluating_stale_pol
     assert_no_merge_call(&harness);
     assert_eq!(evaluation_audit(&harness)["verdict"], "pending");
 }
+
+#[tokio::test]
+async fn paginated_commit_statuses_find_required_context_on_second_page() {
+    let harness = auto_merge_harness().await;
+    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
+    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
+    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    harness.github.on(
+        Route::get(&check_runs_path()),
+        Answer::ok(&json!({ "total_count": 0, "check_runs": [] })),
+    );
+    let page1: Vec<_> = (0..100)
+        .map(|i| json!({ "context": format!("other-{i}"), "state": "success" }))
+        .collect();
+    harness.github.on(
+        Route::get(&status_path()).with_param("page", "1"),
+        Answer::ok(&json!({ "state": "success", "total_count": 101, "statuses": page1 })),
+    );
+    harness.github.on(
+        Route::get(&status_path()).with_param("page", "2"),
+        Answer::ok(&json!({
+            "state": "success",
+            "total_count": 101,
+            "statuses": [{ "context": "ci", "state": "success" }],
+        })),
+    );
+
+    let reply = harness.send(&request()).await;
+
+    assert_eq!(reply.code(), "internal", "{}", reply.json);
+    assert!(reply.message().contains("eligible"), "{}", reply.message());
+    assert_no_merge_call(&harness);
+}

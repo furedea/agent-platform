@@ -82,28 +82,35 @@ pub(crate) fn scan_added_suppressions(diff: &str) -> Vec<SuppressionHit> {
     for line in diff.lines() {
         process_diff_line(line, &mut state, &mut hits);
     }
+    flush_unterminated_cfg_attr(&mut state, &mut hits);
     hits
 }
 
 fn process_diff_line<'a>(line: &'a str, state: &mut ScanState<'a>, hits: &mut Vec<SuppressionHit>) {
     if line.starts_with("diff --git ") {
+        flush_unterminated_cfg_attr(state, hits);
         state.current_path = None;
         state.in_hunk = false;
-        state.cfg_attr = None;
         return;
     }
     if line.starts_with("@@ ") {
+        flush_unterminated_cfg_attr(state, hits);
         state.in_hunk = true;
-        state.cfg_attr = None;
         return;
     }
     if !state.in_hunk {
-        state.cfg_attr = None;
+        flush_unterminated_cfg_attr(state, hits);
         update_header_path(line, state);
         return;
     }
     if let Some(hit) = match_added_line(line, state) {
         hits.push(hit);
+    }
+}
+
+fn flush_unterminated_cfg_attr(state: &mut ScanState<'_>, hits: &mut Vec<SuppressionHit>) {
+    if let Some(buffer) = state.cfg_attr.take() {
+        hits.push(hit_for(&buffer.path, CFG_ATTR_DIRECTIVE));
     }
 }
 
@@ -144,37 +151,42 @@ fn match_added_line(line: &str, state: &mut ScanState<'_>) -> Option<Suppression
         state.cfg_attr = None;
         return Some(hit_for(path, CFG_ATTR_DIRECTIVE));
     }
-    remember_cfg_attr(compact, path, state);
-    None
+    remember_cfg_attr(compact, path, state)
 }
 
-fn remember_cfg_attr(compact: String, path: &str, state: &mut ScanState<'_>) {
+fn remember_cfg_attr(
+    compact: String,
+    path: &str,
+    state: &mut ScanState<'_>,
+) -> Option<SuppressionHit> {
     if compact.contains(")]") {
-        return;
+        return None;
+    }
+    if compact.len() > CFG_ATTR_MAX_CHARS {
+        return Some(hit_for(path, CFG_ATTR_DIRECTIVE));
     }
     state.cfg_attr = Some(CfgAttrBuffer {
         path: path.to_owned(),
         text: compact,
         lines: 1,
     });
+    None
 }
 
 fn continue_cfg_attr(compact: &str, state: &mut ScanState<'_>) -> Option<SuppressionHit> {
-    let buffer = state.cfg_attr.take()?;
-    if compact.is_empty() {
-        return None;
-    }
-    let mut next = buffer;
+    let mut next = state.cfg_attr.take()?;
     next.text.push_str(compact);
     next.lines += 1;
     if contains_cfg_attr_suppression(&next.text) {
         return Some(hit_for(&next.path, CFG_ATTR_DIRECTIVE));
     }
-    let closed = next.text.contains(")]");
-    let too_long = next.text.len() > CFG_ATTR_MAX_CHARS || next.lines >= CFG_ATTR_MAX_LINES;
-    if !closed && !too_long {
-        state.cfg_attr = Some(next);
+    if next.text.contains(")]") {
+        return None;
     }
+    if next.text.len() > CFG_ATTR_MAX_CHARS || next.lines >= CFG_ATTR_MAX_LINES {
+        return Some(hit_for(&next.path, CFG_ATTR_DIRECTIVE));
+    }
+    state.cfg_attr = Some(next);
     None
 }
 
@@ -343,6 +355,50 @@ diff --git a/src/app.js b/src/app.js
 
         let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,4 @@\n+#[cfg_attr(\n+    test,\n+    derive(Debug)\n+)]\n";
         assert!(scan_added_suppressions(benign).is_empty());
+    }
+
+    #[test]
+    fn detects_cfg_attr_suppression_across_blank_added_line() {
+        let suppression = ["allow", "(dead_code)"].concat();
+        let diff = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,5 @@\n+#[cfg_attr(\n+    test,\n+\n+    {suppression}\n+)]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&diff),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+
+        let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,5 @@\n+#[cfg_attr(\n+    test,\n+\n+    derive(Debug)\n+)]\n";
+        assert!(scan_added_suppressions(benign).is_empty());
+    }
+
+    #[test]
+    fn fails_closed_on_padded_or_unterminated_cfg_attr() {
+        let suppression = ["allow", "(dead_code)"].concat();
+        let padding = "+    // padding\n".repeat(CFG_ATTR_MAX_LINES + 2);
+        let padded = format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,24 @@\n+#[cfg_attr(\n+    test,\n{padding}+    {suppression}\n+)]\n"
+        );
+        assert_eq!(
+            scan_added_suppressions(&padded),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
+
+        let unterminated =
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,2 @@\n+#[cfg_attr(\n+    test,\n";
+        assert_eq!(
+            scan_added_suppressions(unterminated),
+            vec![SuppressionHit {
+                path: "src/file.rs".to_owned(),
+                directive: CFG_ATTR_DIRECTIVE,
+            }]
+        );
     }
 
     #[test]
