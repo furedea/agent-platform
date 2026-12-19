@@ -11,7 +11,7 @@ const rerun = { name: "test", state: "infra", run: 123, job: 7 } as const;
 const pass = { name: "test", state: "success" } as const;
 
 // Simulate T3's durable named steps, shared transactional store and idempotent start.
-function harness(decisions: Check[], heads = ["a", "b", "c", "d"]) {
+function harness(decisions: Check[], heads = ["a", "b", "c", "d"], reportUrl = url) {
   const store = new Map<string, string>();
   const steps = new Map<string, unknown>();
   const starts = new Set<string>();
@@ -77,7 +77,11 @@ function harness(decisions: Check[], heads = ["a", "b", "c", "d"]) {
             calls.push(options);
             steps.set(key, {
               outcome: "done",
-              value: { status: "published", url, head: (head = heads.shift()?.repeat(40) ?? "") },
+              value: {
+                status: "published",
+                url: reportUrl,
+                head: (head = heads.shift()?.repeat(40) ?? ""),
+              },
               thread: { threadId: "worker" },
             });
           }
@@ -222,4 +226,64 @@ it("forwards the superseded job and handles a delayed rollup without extra AI ca
   expect(previous).toEqual([undefined, 7, 7]);
   expect(h.reruns).toEqual([123]);
   expect(h.calls).toHaveLength(1);
+});
+
+it.each([
+  [url.replace("example/", "fork/"), "a"],
+  [url.replace("42", "unknown"), "a"],
+  [url.replace("42", "0"), "a"],
+  [url.replace("42", "1.5"), "a"],
+  [url.replace("42", "0042"), "a"],
+  [url, "g"],
+  [url, "ab"],
+  [url, ""],
+])("rejects an invalid report before inspecting or touching any PR %#", async (reported, head) => {
+  const h = harness([repair], [head], reported);
+  const inspect = vi.spyOn(h.host, "inspect");
+  expect(await h.execute()).toMatchObject({ reason: "invalid_report", threadId: "worker" });
+  expect(inspect).not.toHaveBeenCalled();
+  expect(h.calls).toHaveLength(1);
+  expect(h.reruns).toEqual([]);
+});
+
+describe.each([repair, rerun])("reauthorizes before acting on $state failure", (check) => {
+  it.each(["body", "title", "base", "ineligible"])("stops if %s changes", async (change) => {
+    const h = harness([check]);
+    let calls = 0;
+    h.host.prepare = async () => {
+      if (++calls === 1) return { issue, base: "trunk" };
+      if (change === "ineligible") throw new Error("ineligible");
+      if (change === "base") return { issue, base: "new-base" };
+      return { issue: { ...issue, [change]: "changed" }, base: "trunk" };
+    };
+    expect(await h.execute()).toMatchObject({
+      reason: change === "ineligible" ? "ineligible" : "issue_changed",
+      url,
+    });
+    expect(h.calls).toHaveLength(1);
+    expect(h.reruns).toEqual([]);
+  });
+});
+it("accepts its own durable claim when only the step receipt is missing", async () => {
+  const h = harness([pass]);
+  const result = await h.execute();
+  h.steps.delete("first/claim");
+  expect(await h.execute()).toEqual(result);
+  expect(h.calls).toHaveLength(1);
+});
+
+it("accepts the first PR of a repository", async () => {
+  const first = url.replace("42", "1");
+  const h = harness([pass], ["a"], first);
+  expect(await h.execute()).toMatchObject({ url: first, status: "passed" });
+});
+it("does not reuse an earlier repair's authorization after a later revocation", async () => {
+  const h = harness([repair, repair]);
+  let calls = 0;
+  h.host.prepare = async () => {
+    if (++calls > 2) throw new Error("ineligible");
+    return { issue, base: "trunk" };
+  };
+  expect(await h.execute()).toMatchObject({ reason: "ineligible", repairs: ["test"] });
+  expect(h.calls).toHaveLength(2);
 });
