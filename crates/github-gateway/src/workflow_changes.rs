@@ -5,6 +5,8 @@
 //! addition. A change to `.github` or `.github/workflows` themselves, such as replacing the
 //! directory with a symbolic link, counts too.
 
+use std::collections::BTreeSet;
+
 use github_gateway_protocol::{GitPushParams, ObjectId, PushLease};
 
 use crate::bundle_import::invalid;
@@ -53,18 +55,58 @@ enum WorkflowChangeKind {
     Deleted,
 }
 
+/// Maximum unique workflow paths shown verbatim in an owner confirmation prompt.
+const MAX_PROMPT_PATHS: usize = 5;
+/// Maximum byte length of a single workflow path shown in an owner confirmation prompt.
+const MAX_PROMPT_PATH_BYTES: usize = 80;
+
 impl WorkflowReview {
     pub(crate) fn requires_step_up(&self) -> bool {
         !self.changes.is_empty()
     }
 
     pub(crate) fn paths(&self) -> String {
-        self.changes
-            .iter()
-            .map(|change| change.path.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        format_prompt_paths(&self.changes)
     }
+}
+
+fn format_prompt_paths(changes: &[WorkflowChange]) -> String {
+    let unique: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let shown = unique
+        .iter()
+        .take(MAX_PROMPT_PATHS)
+        .map(|path| format_prompt_path(path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let remaining = unique.len().saturating_sub(MAX_PROMPT_PATHS);
+    if remaining == 0 {
+        shown
+    } else {
+        format!("{shown} (+{remaining} more)")
+    }
+}
+
+fn format_prompt_path(path: &str) -> String {
+    if path.len() <= MAX_PROMPT_PATH_BYTES && path.chars().all(is_safe_prompt_char) {
+        return path.to_owned();
+    }
+    let truncated = truncate_utf8(path, MAX_PROMPT_PATH_BYTES);
+    format!("{truncated:?}")
+}
+
+fn is_safe_prompt_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/')
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
 }
 
 /// The lease has already been checked against the mirror, so it gives the old branch tip.
@@ -359,6 +401,52 @@ mod tests {
 
         assert!(parse_raw_changes(&raw(&[&entry, ".github/workflows/x.yml"])).is_err());
         assert!(parse_raw_changes(&raw(&[A, &entry])).is_err());
+    }
+
+    fn review_for_paths(paths: &[&str]) -> WorkflowReview {
+        let commit = ObjectId::try_from(A.to_owned()).unwrap();
+        let changes = paths
+            .iter()
+            .map(|path| WorkflowChange {
+                commit: commit.clone(),
+                path: (*path).to_owned(),
+                change: WorkflowChangeKind::Modified,
+            })
+            .collect();
+        WorkflowReview {
+            commits: vec![commit],
+            changes,
+        }
+    }
+
+    #[test]
+    fn prompt_paths_are_deduplicated_sorted_and_capped() {
+        let review = review_for_paths(&[
+            ".github/workflows/z.yml",
+            ".github/workflows/a.yml",
+            ".github/workflows/a.yml",
+            ".github/workflows/b.yml",
+            ".github/workflows/c.yml",
+            ".github/workflows/d.yml",
+            ".github/workflows/e.yml",
+            ".github/workflows/f.yml",
+        ]);
+        let rendered = review.paths();
+        assert_eq!(
+            rendered,
+            ".github/workflows/a.yml, .github/workflows/b.yml, .github/workflows/c.yml, .github/workflows/d.yml, .github/workflows/e.yml (+2 more)"
+        );
+    }
+
+    #[test]
+    fn prompt_paths_quote_prose_characters_and_truncate_long_names() {
+        let crafted = ".github/workflows/ci.yml) and nothing else (x";
+        let long_name = format!(".github/workflows/{}.yml", "a".repeat(120));
+        let review = review_for_paths(&[crafted, &long_name]);
+        let rendered = review.paths();
+        assert!(rendered.contains(&format!("{crafted:?}")), "{rendered}");
+        assert!(rendered.contains("...\""), "{rendered}");
+        assert!(rendered.len() < 200, "{rendered}");
     }
 
     fn arbitrary_path() -> impl Strategy<Value = String> {

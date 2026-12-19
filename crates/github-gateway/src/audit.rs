@@ -48,6 +48,7 @@ pub(crate) struct AuditEvent<'a> {
 pub(crate) enum PushStep {
     Requested,
     Approved,
+    Busy(ErrorCause),
     Denied(ErrorCause),
     Executed(AuditOutcome),
 }
@@ -68,6 +69,7 @@ struct PushRecord<'a> {
 pub(crate) enum DispatchDecision {
     RefusedOnCreate(ErrorCause),
     Approved(u64),
+    Busy(u64, ErrorCause),
     Denied(u64, ErrorCause),
 }
 
@@ -173,6 +175,7 @@ impl AuditLog {
         let (op, outcome) = match step {
             PushStep::Requested => ("push.approval_requested", AuditOutcome::Done),
             PushStep::Approved => ("approval.approved", AuditOutcome::Done),
+            PushStep::Busy(cause) => ("approval.busy", AuditOutcome::Refused(cause)),
             PushStep::Denied(cause) => ("approval.denied", AuditOutcome::Refused(cause)),
             PushStep::Executed(outcome) => ("approval.executed", outcome),
         };
@@ -199,6 +202,11 @@ impl AuditLog {
                 "issue.agent_run.approved",
                 Some(Target::Number(number)),
                 AuditOutcome::Done,
+            ),
+            DispatchDecision::Busy(number, cause) => (
+                "issue.agent_run.busy",
+                Some(Target::Number(number)),
+                AuditOutcome::Refused(cause),
             ),
             DispatchDecision::Denied(number, cause) => (
                 "issue.agent_run.denied",

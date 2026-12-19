@@ -61,6 +61,24 @@ impl OwnerVerifier for NoOwnerVerifier {
     }
 }
 
+/// Why an owner confirmation did not succeed.
+#[derive(Debug)]
+pub(crate) enum VerificationFailure {
+    /// Another confirmation prompt is already open.
+    Busy(Refusal),
+    /// The owner denied, timed out, or could not be asked.
+    Denied(Refusal),
+}
+
+#[cfg(test)]
+impl VerificationFailure {
+    pub(crate) fn into_refusal(self) -> Refusal {
+        match self {
+            Self::Busy(refusal) | Self::Denied(refusal) => refusal,
+        }
+    }
+}
+
 /// Serializes owner confirmation prompts so at most one prompt is in flight at a time.
 ///
 /// Holding the single permit inside the blocking prompt task prevents concurrent or
@@ -81,9 +99,11 @@ impl OwnerGate {
 
     /// Asks the owner, on a thread that may block until they answer, or refuses immediately when
     /// another prompt is already open.
-    pub(crate) async fn verify(&self, reason: String) -> Outcome<()> {
-        let permit = acquire_prompt_permit(&self.in_flight)?;
-        run_blocking_prompt(Arc::clone(&self.verifier), permit, reason).await
+    pub(crate) async fn verify(&self, reason: String) -> Result<(), VerificationFailure> {
+        let permit = acquire_prompt_permit(&self.in_flight).map_err(VerificationFailure::Busy)?;
+        run_blocking_prompt(Arc::clone(&self.verifier), permit, reason)
+            .await
+            .map_err(VerificationFailure::Denied)
     }
 }
 

@@ -4,7 +4,7 @@ use std::sync::mpsc;
 
 use github_gateway_protocol::{ErrorCause, ErrorCode};
 
-use super::{OwnerGate, OwnerNotVerified, OwnerVerifier};
+use super::{OwnerGate, OwnerNotVerified, OwnerVerifier, VerificationFailure};
 
 #[derive(Debug)]
 struct BlockingVerifier {
@@ -22,7 +22,10 @@ impl OwnerVerifier for BlockingVerifier {
     }
 }
 
-async fn verify_owned(gate: Arc<OwnerGate>, reason: &'static str) -> crate::error::Outcome<()> {
+async fn verify_owned(
+    gate: Arc<OwnerGate>,
+    reason: &'static str,
+) -> Result<(), VerificationFailure> {
     gate.verify(reason.to_owned()).await
 }
 
@@ -43,7 +46,8 @@ async fn concurrent_owner_prompts_are_refused_without_stacking_dialogs() {
         .unwrap();
 
     let second = gate.verify("second".to_owned()).await.unwrap_err();
-    let response = second.into_response().unwrap();
+    assert!(matches!(second, VerificationFailure::Busy(_)));
+    let response = second.into_refusal().into_response().unwrap();
     assert_eq!(
         response.cause,
         ErrorCause::Gateway(ErrorCode::OwnerNotVerified)

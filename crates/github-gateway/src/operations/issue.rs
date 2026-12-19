@@ -13,6 +13,7 @@ use super::{
 use crate::audit::DispatchDecision;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{encode_segment, repo_path};
+use crate::owner_verification::VerificationFailure;
 
 pub(super) async fn create(ops: &Operations, params: &IssueCreateParams) -> Outcome<IssueRef> {
     if includes_agent_run(params.labels.as_ref()) {
@@ -220,12 +221,19 @@ async fn confirm_dispatch(ops: &Operations, params: &IssueEditParams) -> Outcome
         params.repository.as_str()
     );
     let result = ops.owner.verify(reason).await;
-    let decision = match &result {
-        Ok(()) => DispatchDecision::Approved(number.into()),
-        Err(refusal) => DispatchDecision::Denied(number.into(), refusal.cause()),
+    let (decision, outcome) = match result {
+        Ok(()) => (DispatchDecision::Approved(number.into()), Ok(())),
+        Err(VerificationFailure::Busy(refusal)) => (
+            DispatchDecision::Busy(number.into(), refusal.cause()),
+            Err(refusal),
+        ),
+        Err(VerificationFailure::Denied(refusal)) => (
+            DispatchDecision::Denied(number.into(), refusal.cause()),
+            Err(refusal),
+        ),
     };
     ops.audit.record_dispatch(&params.repository, decision);
-    result
+    outcome
 }
 
 fn modifies_issue_content(changes: &IssueChangesFields) -> bool {
