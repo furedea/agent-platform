@@ -35,7 +35,10 @@
     {
       formatter = forAllSystems treefmtFor;
 
+      homeManagerModules.default = import ./nix/home_manager.nix { inherit self; };
+
       checks = forAllSystems (pkgs: {
+        home-manager = import ./nix/check_home_manager.nix { inherit self pkgs; };
         formatting = (treefmtFor pkgs).check self;
       });
 
@@ -74,6 +77,25 @@
             };
         in
         {
+          gh-auto-merge = workspaceBinary "gh-auto-merge" "Inspect and squash-merge eligible pull requests with a GitHub token";
+          t3-workflows =
+            let
+              source = lib.fileset.toSource {
+                root = ./packages/t3-workflows;
+                fileset = lib.fileset.unions [
+                  ./packages/t3-workflows/issue_to_pr.ts
+                  ./packages/t3-workflows/src/brief.ts
+                  ./packages/t3-workflows/src/ci_failure.ts
+                  ./packages/t3-workflows/src/github.ts
+                  ./packages/t3-workflows/src/github_api.ts
+                  ./packages/t3-workflows/src/issue_guard.ts
+                  ./packages/t3-workflows/src/workflow.ts
+                ];
+              };
+            in
+            pkgs.runCommand "t3-workflows" { } ''
+              cp -R ${source} "$out"
+            '';
           github-gateway = workspaceBinary "github-gateway" "The GitHub Gateway: the resident process that alone holds the GitHub write credential";
           gh-gw = workspaceBinary "gh-gw" "The thin client agents use to ask the GitHub Gateway for GitHub operations";
         }
