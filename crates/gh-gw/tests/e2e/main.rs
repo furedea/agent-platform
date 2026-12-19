@@ -10,6 +10,7 @@
 #![cfg(test)]
 
 mod approvals;
+mod auto_merge;
 mod cli;
 mod fetch;
 mod issues;

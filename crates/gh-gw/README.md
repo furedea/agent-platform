@@ -19,6 +19,7 @@ One subcommand per operation of the protocol, and nothing else:
 | `gh-gw pr edit --repo R --number N [--title] [--body …] [--base] [--draft\|--ready]`                                        | `pr.edit`                                  |
 | `gh-gw pr comment --repo R --number N --body …`                                                                             | `pr.comment`                               |
 | `gh-gw pr read --repo R --number N [--include diff,files,reviews,review-comments,checks]`                                   | `pr.read`                                  |
+| `gh-gw pr auto-merge --repo R --number N`                                                                                   | `pr.auto_merge`                            |
 | `gh-gw issue create --repo R --title T --body … [--label L]... [--parent N]`                                                | `issue.create`                             |
 | `gh-gw issue edit --repo R --number N [--title] [--body …] [--add-label L]... [--remove-label L]... [--add-sub-issue N]...` | `issue.edit`                               |
 | `gh-gw issue comment --repo R --number N --body …`                                                                          | `issue.comment`                            |

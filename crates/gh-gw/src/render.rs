@@ -1,8 +1,9 @@
 //! What gh-gw prints: a short summary for people, or JSON for programs.
 
 use github_gateway_protocol::{
-    ApprovalPending, ApprovalStatusResult, ErrorCause, ErrorResponse, GitPushOutcome,
-    GitPushResult, JobLog, ObjectId, RepoFetchResult, Response, RunLogsResult,
+    ApprovalPending, ApprovalStatusResult, AutoMergeOutcome, AutoMergePending, AutoMergeReason,
+    ErrorCause, ErrorResponse, GitPushOutcome, GitPushResult, JobLog, ObjectId, RepoFetchResult,
+    Response, RunLogsResult,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -42,7 +43,63 @@ fn summary(response: &Response) -> Result<String, Failure> {
         Response::PrRead(result) => pretty(result),
         Response::RunList(result) => pretty(result),
         Response::RunView(result) => pretty(result),
-        Response::PrAutoMerge(outcome) => pretty(outcome),
+        Response::PrAutoMerge(outcome) => Ok(auto_merge(outcome)),
+    }
+}
+
+/// The summary of `pr.auto_merge`: what was merged, blocked, or deferred.
+fn auto_merge(outcome: &AutoMergeOutcome) -> String {
+    match outcome {
+        AutoMergeOutcome::Merged(merged) => line(&format!(
+            "merged pull request #{} at {}: {} -> {} ({})",
+            merged.number.get(),
+            level_label(merged.level),
+            merged.head_sha.as_str(),
+            merged.merge_sha.as_str(),
+            merged.url,
+        )),
+        AutoMergeOutcome::Blocked(blocked) => {
+            let header = line(&format!(
+                "blocked pull request #{} at {}",
+                blocked.number.get(),
+                blocked.head_sha.as_str(),
+            ));
+            let reasons: String = blocked
+                .reasons
+                .as_slice()
+                .iter()
+                .map(blocked_reason)
+                .collect();
+            header + &reasons
+        }
+        AutoMergeOutcome::Pending(pending) => pending_summary(pending),
+    }
+}
+
+fn blocked_reason(reason: &AutoMergeReason) -> String {
+    let category = serde_json::to_value(reason.category).unwrap_or_default();
+    line(&format!(
+        "  {}: {}",
+        category.as_str().unwrap_or("unknown"),
+        reason.detail.as_str(),
+    ))
+}
+
+fn pending_summary(pending: &AutoMergePending) -> String {
+    let state = serde_json::to_value(pending.state).unwrap_or_default();
+    line(&format!(
+        "pending pull request #{} at {}: {} (retry after {}s)",
+        pending.number.get(),
+        pending.head_sha.as_str(),
+        state.as_str().unwrap_or("unknown"),
+        pending.retry_after_seconds,
+    ))
+}
+
+fn level_label(level: github_gateway_protocol::AutoMergeLevel) -> &'static str {
+    match level {
+        github_gateway_protocol::AutoMergeLevel::L0 => "L0",
+        github_gateway_protocol::AutoMergeLevel::L1 => "L1",
     }
 }
 

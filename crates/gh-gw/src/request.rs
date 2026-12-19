@@ -7,8 +7,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{
     AgentBranchName, ApprovalRef, Body, Bundle, CommentEditParams, GitPushParams, IssueChanges,
-    IssueChangesFields, IssueCreateParams, IssueEditParams, NumberedComment, PrChanges,
-    PrChangesFields, PrCreateParams, PrEditParams, PrReadParams, PrReadPart, PushLease,
+    IssueChangesFields, IssueCreateParams, IssueEditParams, NumberedComment, PrAutoMergeParams,
+    PrChanges, PrChangesFields, PrCreateParams, PrEditParams, PrReadParams, PrReadPart, PushLease,
     RepoFetchParams, Request, ReviewThreadRef, ReviewThreadReplyParams, RunListParams, RunRef,
     UniqueList,
 };
@@ -16,8 +16,8 @@ use github_gateway_protocol::{
 use crate::cli::{
     ApprovalCommand, BodyArg, Command, CommentCommand, CommentEditArgs, GitCommand, GitPushArgs,
     IssueCommand, IssueCreateArgs, IssueEditArgs, LeaseArg, NumberedCommentArgs, PartArg,
-    PrCommand, PrCreateArgs, PrEditArgs, PrReadArgs, RepoCommand, RepoFetchArgs, ReviewThreadArgs,
-    ReviewThreadCommand, RunArgs, RunCommand, RunListArgs,
+    PrAutoMergeArgs, PrCommand, PrCreateArgs, PrEditArgs, PrReadArgs, RepoCommand, RepoFetchArgs,
+    ReviewThreadArgs, ReviewThreadCommand, RunArgs, RunCommand, RunListArgs,
 };
 use crate::failure::Failure;
 use crate::git::{Remote, Worktree};
@@ -185,7 +185,15 @@ fn pull_request(command: PrCommand, sources: &mut Sources<'_>) -> Result<Request
         PrCommand::Edit(args) => pr_edit(args, sources),
         PrCommand::Comment(args) => numbered_comment(args, sources).map(Request::PrComment),
         PrCommand::Read(args) => pr_read(args),
+        PrCommand::AutoMerge(args) => Ok(pr_auto_merge(args)),
     }
+}
+
+fn pr_auto_merge(args: PrAutoMergeArgs) -> Request {
+    Request::PrAutoMerge(PrAutoMergeParams {
+        repository: args.repository.repository,
+        number: args.number,
+    })
 }
 
 fn pr_create(args: PrCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
