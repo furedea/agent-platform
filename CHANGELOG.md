@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/furedea/agent-platform/compare/v0.4.0...v0.5.0) (2026-12-19)
+
+
+### Features
+
+* **auto-merge:** enforce static test-integrity rules in Category D ([#42](https://github.com/furedea/agent-platform/issues/42)) ([c891be4](https://github.com/furedea/agent-platform/commit/c891be4c542bbd13d1833811516bc73aedc4b084))
+
 ## [0.4.0](https://github.com/furedea/agent-platform/compare/v0.3.0...v0.4.0) (2026-12-19)
 
 
