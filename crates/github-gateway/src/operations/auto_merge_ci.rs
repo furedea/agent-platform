@@ -178,16 +178,15 @@ fn live_approval(reviews: &[Value], approver: &str, head: &str) -> bool {
             .pointer("/user/login")
             .and_then(Value::as_str)
             .is_some_and(|login| login.eq_ignore_ascii_case(approver))
-            && review.get("commit_id").and_then(Value::as_str) == Some(head)
             && review
                 .get("state")
                 .and_then(Value::as_str)
                 .is_some_and(is_review_decision)
     });
-    latest
-        .and_then(|review| review.get("state"))
-        .and_then(Value::as_str)
-        == Some("APPROVED")
+    latest.is_some_and(|review| {
+        review.get("state").and_then(Value::as_str) == Some("APPROVED")
+            && review.get("commit_id").and_then(Value::as_str) == Some(head)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -209,20 +208,33 @@ async fn update_next(
     let iter = candidates
         .iter()
         .filter_map(|pr| candidate(pr, merged, base.branch));
+    let mut first_error = None;
     for params in iter {
-        let pull = fetch_pull(runner, &params).await?;
-        let target = MergeTarget {
-            runner,
-            params: &params,
-            pull: &pull,
-        };
-        match try_sibling(&target, base).await {
+        match try_candidate(runner, &params, base).await {
             Ok(Some(result)) => return Ok(result),
-            Err(error) => return Ok(update_error(&error, params.number)),
+            Err(error) => record_first_error(&mut first_error, &error, params.number),
             Ok(None) => (),
         }
     }
-    Ok(json!({"outcome":"none"}))
+    Ok(first_error.unwrap_or_else(|| json!({"outcome":"none"})))
+}
+
+fn record_first_error(slot: &mut Option<Value>, error: &Refusal, number: IssueNumber) {
+    slot.get_or_insert_with(|| update_error(error, number));
+}
+
+async fn try_candidate(
+    runner: &Runner<'_>,
+    params: &PrAutoMergeParams,
+    base: MergedBase<'_>,
+) -> Outcome<Option<Value>> {
+    let pull = fetch_pull(runner, params).await?;
+    let target = MergeTarget {
+        runner,
+        params,
+        pull: &pull,
+    };
+    try_sibling(&target, base).await
 }
 
 fn update_error(error: &Refusal, number: IssueNumber) -> Value {
@@ -293,21 +305,24 @@ mod tests {
 
     proptest! {
         #[test]
-        fn only_the_last_deciding_review_by_the_approver_on_this_commit_matters(
-            states in prop::collection::vec(0u8..5, 1..32),
+        fn only_the_last_deciding_review_by_the_approver_across_commits_matters(
+            entries in prop::collection::vec((0u8..5, any::<bool>()), 1..32),
         ) {
             let names = ["APPROVED", "DISMISSED", "CHANGES_REQUESTED", "COMMENTED", "PENDING"];
-            let mut reviews: Vec<_> = states
+            let mut reviews: Vec<_> = entries
                 .iter()
-                .map(|i| json!({"user":{"login":"Owner"},"commit_id":"current","state":names[*i as usize]}))
+                .map(|(state, on_head)| json!({
+                    "user": {"login": "Owner"},
+                    "commit_id": if *on_head { "current" } else { "other" },
+                    "state": names[*state as usize]
+                }))
                 .collect();
-            reviews.push(json!({"user":{"login":"owner"},"commit_id":"stale","state":"APPROVED"}));
             reviews.push(json!({"user":{"login":"other"},"commit_id":"current","state":"APPROVED"}));
-            let expected = states
+            let expected = entries
                 .iter()
                 .rev()
-                .find(|i| **i <= 2)
-                .is_some_and(|i| *i == 0);
+                .find(|(state, _)| *state <= 2)
+                .is_some_and(|(state, on_head)| *state == 0 && *on_head);
             prop_assert_eq!(live_approval(&reviews, "owner", "current"), expected);
         }
     }

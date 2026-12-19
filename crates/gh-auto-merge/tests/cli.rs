@@ -403,6 +403,55 @@ async fn a_commented_review_after_approval_keeps_the_gate_green() {
     let (code, out) = gate(&github, changes_requested, policy()).await;
     assert_eq!(code, 1, "{out}");
     assert_eq!(out["passed"], false);
+
+    let later_change_request_on_other_commit = json!([
+        review("owner", HEAD, "APPROVED"),
+        review("owner", OTHER, "CHANGES_REQUESTED"),
+    ]);
+    let (code, out) = gate(&github, later_change_request_on_other_commit, policy()).await;
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["passed"], false);
+}
+
+#[tokio::test]
+async fn update_next_behind_skips_uninspectable_sibling_and_updates_next_eligible() {
+    let github = FakeGithub::start().await;
+    stub(&github, &pull("docs: tidy"), "docs/a.md");
+    checks(&github, None);
+    github.on(
+        Route::put(&format!("{PULL}/merge")),
+        Answer::ok(&json!({"merged":true,"sha":OTHER})),
+    );
+    let mut oversized = pull("docs: huge");
+    oversized["number"] = json!(30);
+    oversized["mergeable_state"] = json!("behind");
+    oversized["head"]["sha"] = json!(OTHER);
+    stub(&github, &oversized, "docs/b.md");
+    github.on(
+        Route::get("/repos/org/repo/pulls/30/files"),
+        Answer::status(406, &json!({"message":"diff too large"})),
+    );
+    let mut eligible = pull("docs: small");
+    eligible["number"] = json!(31);
+    eligible["mergeable_state"] = json!("behind");
+    eligible["head"]["sha"] = json!(OTHER);
+    stub(&github, &eligible, "docs/c.md");
+    github.on(
+        Route::get("/repos/org/repo/pulls")
+            .with_param("base", "main")
+            .with_param("state", "open"),
+        Answer::ok(&json!([oversized, eligible])),
+    );
+    github.on(
+        Route::put("/repos/org/repo/pulls/31/update-branch"),
+        Answer::status(202, &json!({})),
+    );
+
+    let (code, out) = invoke(&github, policy(), &["merge", "--update-next-behind"]).await;
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["outcome"], "merged");
+    assert_eq!(out["updated_pr"], 31);
+    assert_eq!(out["next_update"]["outcome"], "updated");
 }
 
 #[tokio::test]
