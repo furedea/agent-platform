@@ -14,6 +14,9 @@ export const command: Command = async (tool, args) => {
 const issueFields = `number url state title body lastEditedAt
   author { ... on Node { id } } editor { ... on Node { id } }
   labels(first:100) { nodes { name } }
+  renames: timelineItems(last:1, itemTypes:[RENAMED_TITLE_EVENT]) {
+    nodes { ... on RenamedTitleEvent { currentTitle actor { ... on Node { id } } } }
+  }
   timelineItems(last:100, itemTypes:[LABELED_EVENT,UNLABELED_EVENT]) {
     nodes {
       __typename

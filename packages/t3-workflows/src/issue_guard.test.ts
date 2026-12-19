@@ -123,3 +123,21 @@ it.each([
 ])("rejects malformed authorization records at the boundary %#", (change) => {
   expect(Option.isNone(Schema.decodeUnknownOption(Issue)({ ...issue, ...change }))).toBe(true);
 });
+
+it.each([
+  [{ actor: { id: "external" }, currentTitle: issue.title }, false],
+  [{ actor: null, currentTitle: issue.title }, false],
+  [{ actor: issue.author, currentTitle: "previous title" }, false],
+  [{ actor: issue.author, currentTitle: issue.title }, true],
+] as const)(
+  "requires the current title to come from a trusted rename even without a body edit %#",
+  (rename, expected) => {
+    expect(eligible(policy, target, { ...issue, renames: { nodes: [rename] } })).toBe(expected);
+  },
+);
+it("requires a complete rename history response", () => {
+  expect(
+    Option.isNone(Schema.decodeUnknownOption(Issue)({ ...issue, renames: { nodes: [{}] } })),
+  ).toBe(true);
+  expect(Option.isNone(Schema.decodeUnknownOption(Issue)({ ...issue, renames: {} }))).toBe(true);
+});

@@ -51,6 +51,9 @@ export const Issue = Schema.Struct({
   author: actor,
   editor: actor,
   lastEditedAt: Schema.NullOr(Schema.String),
+  renames: Schema.Struct({
+    nodes: Schema.Array(Schema.Struct({ currentTitle: Schema.String, actor })),
+  }),
   labels: Schema.Struct({ nodes: Schema.Array(label) }),
   timelineItems: Schema.Struct({
     nodes: Schema.Array(
@@ -72,11 +75,15 @@ export function eligible(policy: Policy, target: Target, issue: Issue): boolean 
   const isRun = (label: { readonly name: string }) => label.name === "agent:run";
   // An old trusted label must not authorize a later re-application by another actor.
   const last = issue.timelineItems.nodes.findLast((event) => isRun(event.label));
+  // GitHub records title changes separately from body edits.
+  const rename = issue.renames.nodes.at(-1);
   return (
     issue.state === "OPEN" &&
     issue.url === `https://github.com/${target.repository}/issues/${issue.number}` &&
     issue.labels.nodes.some(isRun) &&
     trusted(issue.author, policy.trusted_authors) &&
+    (!rename ||
+      (rename.currentTitle === issue.title && trusted(rename.actor, policy.trusted_authors))) &&
     (issue.lastEditedAt === null || trusted(issue.editor, policy.trusted_authors)) &&
     last?.__typename === "LabeledEvent" &&
     trusted(last.actor, policy.trusted_labelers)

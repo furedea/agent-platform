@@ -26,6 +26,7 @@ export const issue = {
   author: { id: "author" },
   editor: null,
   lastEditedAt: null,
+  renames: { nodes: [] },
   labels: { nodes: [label] },
   timelineItems: { nodes: [event] },
 };
