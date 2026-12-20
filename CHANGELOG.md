@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.0](https://github.com/furedea/agent-platform/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* share auto-merge policy between CI and the Gateway ([#48](https://github.com/furedea/agent-platform/issues/48))
+* **gateway:** verify workflow pushes and agent dispatch inline ([#46](https://github.com/furedea/agent-platform/issues/46))
+
+### Features
+
+* share auto-merge policy between CI and the Gateway ([#48](https://github.com/furedea/agent-platform/issues/48)) ([08a470f](https://github.com/furedea/agent-platform/commit/08a470f0086379e3e91c4348b52d195b963279b9))
+* **workflows:** dispatch trusted issues and repair CI ([#45](https://github.com/furedea/agent-platform/issues/45)) ([d96275c](https://github.com/furedea/agent-platform/commit/d96275c1bc13f6460f936e34bdcdcb25d8fd2908))
+
+
+### Code Refactoring
+
+* **gateway:** verify workflow pushes and agent dispatch inline ([#46](https://github.com/furedea/agent-platform/issues/46)) ([dc250ee](https://github.com/furedea/agent-platform/commit/dc250eef89fee21cd0fb612fba44d04b358cf405))
+
 ## [0.5.0](https://github.com/furedea/agent-platform/compare/v0.4.0...v0.5.0) (2026-12-19)
 
 
