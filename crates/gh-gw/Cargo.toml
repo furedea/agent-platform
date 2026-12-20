@@ -9,13 +9,13 @@ description = "gh-gw: the thin client agents use to ask the GitHub Gateway for G
 [dependencies]
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+github-gateway = { path = "../github-gateway" }
 github-gateway-protocol = { path = "../github-gateway-protocol" }
 serde = "1"
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-github-gateway = { path = "../github-gateway" }
 github-gateway-test-support = { path = "../github-gateway-test-support" }
 proptest.workspace = true
 tempfile = "3"

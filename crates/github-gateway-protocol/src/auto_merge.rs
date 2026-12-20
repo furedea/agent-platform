@@ -22,6 +22,9 @@ pub type AutoMergeDetail = BoundedText<DETAIL_MAX>;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrAutoMergeParams {
+    /// Suppress both GitHub writes, including branch updates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
     /// The repository of the pull request.
     pub repository: Repository,
     /// The pull request to evaluate and, if eligible, squash-merge.
@@ -38,7 +41,7 @@ pub enum AutoMergeKind {
     Test,
     /// `refactor:` small non-breaking refactors.
     Refactor,
-    /// Renovate `chore:` patch/minor or GHSA dependency updates.
+    /// Renovate `chore:` patch/minor dependency updates.
     Renovate,
 }
 
@@ -85,6 +88,15 @@ pub struct AutoMergeReason {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AutoMergeOutcome {
+    /// A dry run found the inspected commit eligible.
+    Eligible {
+        /// The pull request.
+        number: IssueNumber,
+        /// The inspected head commit.
+        head_sha: ObjectId,
+        /// The eligible PR type.
+        kind: AutoMergeKind,
+    },
     /// The pull request was squash-merged at the inspected head commit.
     Merged(AutoMergeMerged),
     /// The pull request was not merged and requires human review or fixes.
@@ -139,8 +151,12 @@ pub struct AutoMergePending {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PendingState {
-    /// The Gateway updated the branch onto the base branch; waiting for CI to re-run.
+    /// Behind the base branch, with no update requested.
+    Behind,
+    /// The branch was updated or one of the branch tips moved during inspection.
     BranchUpdated,
+    /// Metadata changed while inspecting an otherwise unchanged pair of commits.
+    PullChanged,
     /// One or more required checks are still running or queued.
     ChecksRunning,
     /// GitHub has not finished computing mergeability yet.

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::config::MintCommand;
 use crate::error::{Outcome, Refusal};
 use crate::github_client::GithubClient;
-use crate::token::{Token, TokenFile};
+use crate::token::{Token, TokenSource};
 
 /// How long the mint command may run.
 const MINT_TIMEOUT: Duration = Duration::from_mins(2);
@@ -126,7 +126,7 @@ async fn run_mint(request: &MintRequest<'_>) -> Outcome<Token> {
     if !status.success() {
         return Err(mint_failed(&format!("it exited with {status}")));
     }
-    TokenFile::at(token_dir.join(TOKEN_FILE)).read().await
+    TokenSource::at(token_dir.join(TOKEN_FILE)).read().await
 }
 
 /// Refuses a token that reaches any repository but `repository`.

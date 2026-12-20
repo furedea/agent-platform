@@ -8,6 +8,7 @@
 
 mod app;
 mod cli;
+mod config;
 mod failure;
 mod git;
 mod pr_body;

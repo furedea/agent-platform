@@ -56,7 +56,7 @@ impl Harness {
         Self::start_inner(false, Some(&["docs", "test", "refactor", "renovate"])).await
     }
 
-    async fn start_inner(step_up: bool, auto_merge_allow: Option<&[&str]>) -> Self {
+    pub(crate) async fn start_inner(step_up: bool, auto_merge_allow: Option<&[&str]>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let github = FakeGithub::start().await;
         let remotes = Remotes::new(dir.path().join("remotes"));
@@ -152,7 +152,7 @@ fn listen(socket: &Path, gateway: &Arc<Gateway>) -> Mode {
 /// Verification must fail before minting when the owner cannot be prompted.
 fn enable_auto_merge(config: &mut Value, allow: Option<&[&str]>) {
     if let Some(allow) = allow {
-        config["auto_merge"] = json!({ "allow": allow });
+        config["auto_merge"] = json!({ "enabled":true,"allowed_pr_types": allow });
     }
 }
 

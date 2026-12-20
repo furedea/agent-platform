@@ -5,26 +5,36 @@ use std::path::PathBuf;
 
 use crate::error::{Outcome, Refusal};
 
-/// The file holding the write token. It is read again for every use, so a token the launcher
-/// rotates takes effect without restarting the Gateway.
+/// The Gateway reads its rotating file on every request. CI keeps its token in memory.
 #[derive(Debug, Clone)]
-pub(crate) struct TokenFile {
-    path: PathBuf,
+pub(crate) enum TokenSource {
+    File(PathBuf),
+    Environment(Token),
 }
 
 /// A GitHub token. It never appears in `Debug` output or in an error message.
 #[derive(Clone)]
 pub(crate) struct Token(String);
 
-impl TokenFile {
+impl TokenSource {
     /// The token stored at `path`.
     pub(crate) fn at(path: PathBuf) -> Self {
-        Self { path }
+        Self::File(path)
+    }
+
+    pub(crate) fn environment() -> Outcome<Self> {
+        let text = std::env::var("GITHUB_TOKEN")
+            .map_err(|_| Refusal::internal("GITHUB_TOKEN is required"))?;
+        token_in(&text).map(Self::Environment)
     }
 
     /// Reads the current token.
     pub(crate) async fn read(&self) -> Outcome<Token> {
-        let text = tokio::fs::read_to_string(&self.path)
+        let path = match self {
+            Self::Environment(token) => return Ok(token.clone()),
+            Self::File(path) => path,
+        };
+        let text = tokio::fs::read_to_string(path)
             .await
             .map_err(|error| Refusal::internal(format!("cannot read the write token: {error}")))?;
         token_in(&text)
@@ -66,7 +76,7 @@ mod tests {
     async fn read_after_writes(first: &str, second: &str) -> (String, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("token");
-        let file = TokenFile::at(path.clone());
+        let file = TokenSource::at(path.clone());
         std::fs::write(&path, first).unwrap();
         let before = file.read().await.unwrap().reveal().to_owned();
         std::fs::write(&path, second).unwrap();
@@ -86,7 +96,7 @@ mod tests {
 
     #[test]
     fn a_missing_token_file_is_an_internal_failure() {
-        let file = TokenFile::at(PathBuf::from("/nonexistent/token"));
+        let file = TokenSource::at(PathBuf::from("/nonexistent/token"));
 
         assert!(block_on(file.read()).is_err());
     }

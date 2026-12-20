@@ -1,31 +1,24 @@
-//! Gateway operation for `pr.auto_merge` (Phase 2-2 PR 3).
-//!
-//! Every decision input comes from GitHub and is evaluated by the pure `automerge::evaluate`
-//! core. Requests are serialized per repository, an eligible pull request is squash-merged with
-//! its inspected head commit pinned as the merge `sha`, and a behind branch is updated with its
-//! inspected head pinned as `expected_head_sha`.
+//! Shared inspection and execution for trusted CI and the serialised Gateway operation.
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use github_gateway_protocol::{
-    AutoMergeOutcome, ErrorCause, ErrorCode, ObjectId, PendingState, PrAutoMergeParams, PrFile,
-    Repository,
+    AutoMergeOutcome, ErrorCode, ObjectId, PendingState, PrAutoMergeParams,
 };
 use serde_json::Value;
 
 use super::{Operations, number_at, text_at};
-use crate::automerge::policy::{POLICY_PATH, Policy, PolicyLoad};
-use crate::automerge::{
-    self, CheckRun, CommitStatus, EvaluationInput, PullRequestFacts, RequiredChecks,
-};
+
+use crate::AutoMergeConfig;
+use crate::automerge::Verdict;
+use crate::automerge::{self, CheckRun, CommitStatus, EvaluationInput, PullRequestFacts};
 use crate::error::{Outcome, Refusal};
-use crate::github_client::repo_path;
+use crate::github_client::{GithubClient, repo_path};
+
+#[path = "auto_merge_ci.rs"]
+mod ci;
+pub use ci::{AutoMergeAction, AutoMergeRequest, run_auto_merge};
 
 /// The largest pull request diff the Gateway evaluates; larger diffs fail closed.
 const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
-/// The largest `.github/auto_merge.json` the Gateway decodes.
-const MAX_POLICY_BYTES: usize = 64 * 1024;
-
 #[path = "auto_merge_github.rs"]
 mod github;
 #[path = "auto_merge_merge.rs"]
@@ -38,6 +31,7 @@ use github::{
 
 /// The parsed pull request metadata the evaluation and audit need.
 struct ParsedPull {
+    labels: Vec<String>,
     state: String,
     draft: bool,
     title: String,
@@ -53,8 +47,15 @@ struct ParsedPull {
     changed_files: u64,
 }
 
+struct Runner<'a> {
+    github: &'a GithubClient,
+    audit: Option<&'a Operations>,
+    policy: &'a AutoMergeConfig,
+    max_bytes: usize,
+}
+
 struct MergeTarget<'a> {
-    ops: &'a Operations,
+    runner: &'a Runner<'a>,
     params: &'a PrAutoMergeParams,
     pull: &'a ParsedPull,
 }
@@ -82,74 +83,135 @@ pub(super) async fn auto_merge(
     ops: &Operations,
     params: &PrAutoMergeParams,
 ) -> Outcome<AutoMergeOutcome> {
-    let Some(config) = ops.auto_merge.as_ref() else {
+    let Some(policy) = ops.auto_merge.as_ref().filter(|p| p.enabled()) else {
         return Err(Refusal::gateway(
             ErrorCode::AutoMergeDisabled,
             "pr.auto_merge is disabled in the Gateway configuration",
         ));
     };
-    let number = params.number.get();
-    let path = repo_path(&params.repository, &format!("/pulls/{number}"));
-    let raw_pull = ops.github.get(&path).await?;
-    let pull = parse_pull(&raw_pull, number.get())?;
-    let Some(_lock) = ops.try_lock_auto_merge(&params.repository) else {
-        let busy_target = MergeTarget {
-            ops,
-            params,
-            pull: &pull,
-        };
-        return Ok(merge::finish_pending(&busy_target, PendingState::Busy, 15));
+    let runner = Runner {
+        github: &ops.github,
+        audit: Some(ops),
+        policy,
+        max_bytes: ops.max_payload_bytes.min(MAX_DIFF_BYTES),
     };
-    let policy = load_policy(ops, &params.repository, &pull.base_sha).await?;
+    let lock = ops.try_lock_auto_merge(&params.repository);
+    let pull = fetch_pull(&runner, params).await?;
+    let Some(_lock) = lock else {
+        return Ok(merge::finish_pending(
+            &MergeTarget {
+                runner: &runner,
+                params,
+                pull: &pull,
+            },
+            PendingState::Busy,
+            15,
+        ));
+    };
+    execute(&runner, params, pull)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+fn pull_path(params: &PrAutoMergeParams) -> String {
+    repo_path(
+        &params.repository,
+        &format!("/pulls/{}", params.number.get()),
+    )
+}
+
+async fn fetch_pull(runner: &Runner<'_>, params: &PrAutoMergeParams) -> Outcome<ParsedPull> {
+    parse_pull(
+        &runner.github.get(&pull_path(params)).await?,
+        params.number.get().get(),
+    )
+}
+
+async fn execute(
+    runner: &Runner<'_>,
+    params: &PrAutoMergeParams,
+    pull: ParsedPull,
+) -> Outcome<(AutoMergeOutcome, ParsedPull)> {
     let target = MergeTarget {
-        ops,
+        runner,
         params,
         pull: &pull,
     };
-    if !matches!(policy, PolicyLoad::Loaded(_)) {
-        let empty_files: [PrFile; 0] = [];
-        let required = RequiredChecks::default();
-        let verdict = automerge::evaluate(&EvaluationInput {
-            policy: &policy,
-            gateway_allow: &config.allow,
-            pull: pull.facts(),
-            files: &empty_files,
-            diff: "",
-            checks: &[],
-            statuses: &[],
-            required_checks: &required,
-            unresolved_threads: 0,
-        });
-        return merge::finish(&target, verdict).await;
-    }
-    let files = fetch_files(ops, &path, &pull).await?;
-    let diff = ops
-        .github
-        .get_diff(&path, ops.max_payload_bytes.min(MAX_DIFF_BYTES))
-        .await?;
-    if let Some(updated_pull) = detect_pull_movement(&target, &path).await? {
+    let verdict = inspect(&target, Inspection::Full).await?;
+    let refreshed = fetch_pull(runner, params).await?;
+    if moved(&target, &refreshed)
+        || pull.mergeable != refreshed.mergeable
+        || pull.mergeable_state != refreshed.mergeable_state
+    {
         let updated_target = MergeTarget {
-            ops,
+            runner,
             params,
-            pull: &updated_pull,
+            pull: &refreshed,
         };
-        return Ok(merge::finish_pending(
-            &updated_target,
-            PendingState::BranchUpdated,
-            60,
-        ));
+        let state = movement_state(&pull, &refreshed);
+        return Ok((merge::finish_pending(&updated_target, state, 60), refreshed));
     }
+    let result = merge::finish(&target, verdict).await?;
+    Ok((result, pull))
+}
+
+#[derive(PartialEq, Eq)]
+enum Inspection {
+    Static,
+    Full,
+}
+
+async fn inspect(target: &MergeTarget<'_>, scope: Inspection) -> Outcome<Verdict> {
+    let MergeTarget {
+        runner,
+        params,
+        pull,
+    } = *target;
+    let path = pull_path(params);
+    let files = fetch_files(runner.github, &path, pull).await?;
+    let diff = runner.github.get_diff(&path, runner.max_bytes).await?;
     validate_diff_complete(&diff, &files)?;
-    let owned_checks = fetch_checks(ops, &params.repository, &pull).await?;
-    let owned_statuses = fetch_statuses(ops, &params.repository, &pull).await?;
-    let rules = fetch_rules(ops, &params.repository, &pull.base_ref).await?;
+    let empty = automerge::RequiredChecks::default();
+    let input = EvaluationInput {
+        policy: runner.policy,
+        repository: params.repository.as_str(),
+        labels: &pull.labels,
+        pull: pull.facts(),
+        files: &files,
+        diff: &diff,
+        checks: &[],
+        statuses: &[],
+        required_checks: &empty,
+        unresolved_threads: 0,
+    };
+    let preliminary = automerge::evaluate::evaluate_static(&input);
+    if scope == Inspection::Static || matches!(preliminary, automerge::Verdict::Blocked { .. }) {
+        return Ok(preliminary);
+    }
+    full_evaluation(target, &input).await
+}
+
+async fn full_evaluation(
+    target: &MergeTarget<'_>,
+    input: &EvaluationInput<'_>,
+) -> Outcome<Verdict> {
+    let MergeTarget {
+        runner,
+        params,
+        pull,
+    } = *target;
+    let github = runner.github;
+    let owned_checks = fetch_checks(github, &params.repository, pull).await?;
+    let owned_statuses = fetch_statuses(github, &params.repository, pull).await?;
+    let rules = fetch_rules(github, &params.repository, &pull.base_ref).await?;
     let required_checks = parse_required_checks(&rules)?;
     let unresolved_threads =
-        fetch_unresolved_threads(ops, &params.repository, number.get()).await?;
+        fetch_unresolved_threads(github, &params.repository, params.number.get().get()).await?;
     let checks: Vec<CheckRun<'_>> = owned_checks
         .iter()
         .map(|check| CheckRun {
             name: &check.name,
+            app_id: check.app_id,
             status: &check.status,
             conclusion: check.conclusion.as_deref(),
         })
@@ -162,26 +224,37 @@ pub(super) async fn auto_merge(
         })
         .collect();
     let verdict = automerge::evaluate(&EvaluationInput {
-        policy: &policy,
-        gateway_allow: &config.allow,
-        pull: pull.facts(),
-        files: &files,
-        diff: &diff,
         checks: &checks,
         statuses: &statuses,
         required_checks: &required_checks,
         unresolved_threads,
+        ..*input
     });
-    merge::finish(&target, verdict).await
+    Ok(verdict)
 }
 
-async fn detect_pull_movement(target: &MergeTarget<'_>, path: &str) -> Outcome<Option<ParsedPull>> {
-    let number = target.params.number.get().get();
-    let refreshed = parse_pull(&target.ops.github.get(path).await?, number)?;
-    let moved = refreshed.head_oid != target.pull.head_oid
-        || refreshed.base_sha != target.pull.base_sha
-        || refreshed.base_ref != target.pull.base_ref;
-    if moved { Ok(Some(refreshed)) } else { Ok(None) }
+fn tips_changed(previous: &ParsedPull, refreshed: &ParsedPull) -> bool {
+    previous.head_oid != refreshed.head_oid || previous.base_sha != refreshed.base_sha
+}
+
+fn movement_state(previous: &ParsedPull, refreshed: &ParsedPull) -> PendingState {
+    if tips_changed(previous, refreshed) {
+        PendingState::BranchUpdated
+    } else {
+        PendingState::PullChanged
+    }
+}
+
+fn moved(target: &MergeTarget<'_>, refreshed: &ParsedPull) -> bool {
+    tips_changed(target.pull, refreshed)
+        || refreshed.base_ref != target.pull.base_ref
+        || refreshed.labels != target.pull.labels
+        || refreshed.state != target.pull.state
+        || refreshed.draft != target.pull.draft
+        || refreshed.title != target.pull.title
+        || refreshed.body != target.pull.body
+        || refreshed.author_login != target.pull.author_login
+        || refreshed.author_type != target.pull.author_type
 }
 
 fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {
@@ -210,7 +283,15 @@ fn parse_pull(value: &Value, expected_number: u64) -> Outcome<ParsedPull> {
     let changed_files = number_at(value, "/changed_files")?;
     let _additions = number_at(value, "/additions")?;
     let _deletions = number_at(value, "/deletions")?;
+    let labels = value
+        .get("labels")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Refusal::internal("GitHub did not report pull request labels"))?
+        .iter()
+        .map(|label| nonempty_string_at(label, "/name"))
+        .collect::<Outcome<_>>()?;
     Ok(ParsedPull {
+        labels,
         state,
         draft,
         title,
@@ -277,76 +358,4 @@ fn optional_string_at(value: &Value, pointer: &str) -> Outcome<Option<String>> {
             "GitHub's answer at {pointer} is not a string"
         ))),
     }
-}
-
-async fn load_policy(
-    ops: &Operations,
-    repository: &Repository,
-    base_sha: &str,
-) -> Outcome<PolicyLoad> {
-    let path = repo_path(repository, &format!("/contents/{POLICY_PATH}"));
-    let answer = match ops.github.get_with_query(&path, &[("ref", base_sha)]).await {
-        Ok(answer) => answer,
-        Err(refusal) if is_not_found(&refusal) => return Ok(PolicyLoad::Missing),
-        Err(refusal) => return Err(refusal),
-    };
-    Ok(policy_from_contents(&answer))
-}
-
-fn is_not_found(refusal: &Refusal) -> bool {
-    matches!(refusal.cause(), ErrorCause::Gateway(ErrorCode::NotFound))
-}
-
-fn policy_from_contents(value: &Value) -> PolicyLoad {
-    let bytes = match decode_policy_contents(value) {
-        Ok(bytes) => bytes,
-        Err(detail) => return PolicyLoad::Invalid(detail),
-    };
-    match Policy::parse_json(&bytes) {
-        Ok(policy) => PolicyLoad::Loaded(policy),
-        Err(error) => PolicyLoad::Invalid(error.to_string()),
-    }
-}
-
-fn decode_policy_contents(value: &Value) -> Result<Vec<u8>, String> {
-    if let Some(kind) = value.get("type").and_then(Value::as_str)
-        && kind != "file"
-    {
-        return Err(format!("contents response is a {kind}, not a file"));
-    }
-    if let Some(size) = value.get("size").and_then(Value::as_u64)
-        && size > MAX_POLICY_BYTES as u64
-    {
-        return Err(format!("policy file exceeds {MAX_POLICY_BYTES} bytes"));
-    }
-    let encoding = value
-        .get("encoding")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "contents response has no encoding".to_owned())?;
-    if encoding != "base64" {
-        return Err(format!(
-            "contents response encoding is {encoding}, not base64"
-        ));
-    }
-    let content = value
-        .get("content")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "contents response has no content".to_owned())?;
-    let compact: String = content
-        .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
-        .collect();
-    if compact.is_empty() {
-        return Err("policy content is empty".to_owned());
-    }
-    if compact.len() > MAX_POLICY_BYTES * 2 {
-        return Err(format!("policy file exceeds {MAX_POLICY_BYTES} bytes"));
-    }
-    let bytes = STANDARD
-        .decode(compact.as_bytes())
-        .map_err(|_| "policy content is not base64".to_owned())?;
-    if bytes.len() > MAX_POLICY_BYTES {
-        return Err(format!("policy file exceeds {MAX_POLICY_BYTES} bytes"));
-    }
-    Ok(bytes)
 }

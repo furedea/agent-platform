@@ -7,7 +7,7 @@
 
 agent-platform は，1 人のオーナーに代わってコーディングエージェントを動かす基盤である．要求を受け付け，隔離した環境でエージェントを実行し，検査を通る gateway だけを経由して外の世界に作用させ，何が起きたかを記録する．「プラットフォーム」は CNCF の意味，つまり利用者に提供する機能の集まり全体で使っている．Interface はその一部である．設計は [furedea/agent-config#181](https://github.com/furedea/agent-config/issues/181) にある．
 
-ここで最初に作る構成要素は GitHub Gateway（[furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)）である．GitHub の write 認証情報を単独で持つ常駐プロセスで，型付きの操作を閉じた一覧として公開する．そのためエージェントはトークンを見ず，merge，approve，任意の API 呼び出しの中継もできない．
+ここで最初に作る構成要素は GitHub Gateway（[furedea/agent-config#291](https://github.com/furedea/agent-config/issues/291)）である．GitHub の write 認証情報を単独で持つ常駐プロセスで，型付きの操作を閉じた一覧として公開する．そのためエージェントはトークンの取得，レビュー承認，マージする SHA の指定，任意の API 呼び出しの中継ができない．
 
 Gateway は workflow ファイルを変更する push と，作成済みの Issue に `agent:run` を追加する編集の際に本人確認する．Issue はまずこのラベルを付けずに作成する．詳しくは [Gateway の本人確認](crates/github-gateway/README.md#step-up-approval) を参照．
 
@@ -64,11 +64,12 @@ cargo test
 
 CI は clippy，rustfmt，テスト（protocol の例，Gateway の統合テスト，`gh-gw` のエンドツーエンドテスト），cargo-deny，cargo-machete，`nix flake check` を実行する．
 
-2 つのバイナリは Nix の package である．
+Nix で Gateway と 2 つの CLI，T3 ワークフローを配布する．CI 用の設定，終了コード，`homeManagerModules.default` の利用例は[自動マージの手引き](docs/auto_merge.md)を参照．
 
 ```sh
 nix build .#github-gateway
 nix build .#gh-gw
+nix build .#gh-auto-merge .#t3-workflows
 ```
 
 ## ライセンス

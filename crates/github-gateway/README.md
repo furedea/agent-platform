@@ -15,7 +15,7 @@ audit log do not depend on the socket or on launchd, so the core moves to the ma
 ## Running
 
 ```sh
-github-gateway --config /path/to/gateway.json
+github-gateway --config /path/to/github_gateway.json
 github-gateway check-owner-auth
 ```
 
@@ -27,8 +27,8 @@ github-gateway check-owner-auth
     "state_dir": "/var/lib/agent-gh-gateway/state",
     "mirrors_dir": "/var/lib/agent-gh-gateway/mirrors",
     "audit_log_path": "/var/lib/agent-gh-gateway/audit.jsonl",
-    "trusted_owners": ["furedea"],
-    "app_login": "furedea-agent[bot]",
+    "trusted_owners": ["example-org"],
+    "app_login": "example-app[bot]",
     "github_api_url": "https://api.github.com",
     "git_remote_template": "https://github.com/{repository}.git",
     "max_payload_bytes": 33554432,
@@ -40,7 +40,7 @@ github-gateway check-owner-auth
         "--repository",
         "{name}",
         "<app id>",
-        "<private key>",
+        "/run/keys/issuer.pem",
         "{token_dir}",
         "contents=write",
         "workflows=write",
@@ -110,34 +110,19 @@ unknown op or field is `invalid_request`.
 
 ## Auto-merge
 
-`pr.auto_merge` is disabled unless Gateway configuration has an `auto_merge` section; when absent it
-returns `auto_merge_disabled` without calling GitHub. When enabled, the Gateway reads the pull
-request metadata, its paginated files, its bounded unified diff, check runs and combined commit
-status for the inspected head commit, base-branch rulesets, unresolved review threads, and
-`.github/auto_merge.json` strictly from the base commit (`ref=<base_sha>`, never the PR head). A
-missing or invalid policy is `blocked`.
+`pr.auto_merge` uses the trusted `gateway.auto_merge` object in the service file.
+Omitting it or leaving `enabled` false returns `auto_merge_disabled` before contacting
+GitHub. The [shared policy and migration guide](../../docs/auto_merge.md) covers the
+settings, fixed limits and CI commands. The Gateway ignores policy files in the target
+repository, including `.github/auto_merge.json`. Move existing restrictions into the
+trusted settings before opting in.
 
-The repository policy lists the allowed kinds (`docs`, `test`, `refactor`, `renovate`) in a
-non-empty, duplicate-free `allow` list plus optional `extra_blocked_paths`; the Gateway
-configuration's `allow` list (default `["docs"]`) and repository list are intersected. Size limits
-are fixed: `docs` allows 100 lines, 5 files, and 0 deletions, while other kinds allow 300 lines, 15
-files, and 3 deletions.
-
-The pure `automerge::evaluate` core combines the A through E floors, the allow intersection, diff
-suppression scan, Renovate exception, required checks, mergeability, and review-thread state into a
-fail-closed `blocked`, `pending`, or eligible verdict. API errors, malformed answers, an incomplete
-diff, or a diff over the evaluation bound fail closed with a refusal. Every evaluation appends a
-`pr.auto_merge.evaluation` audit record with the repository, pull request number, inspected
-`head_sha`, verdict, reasons, and—when merged—the `kind`.
-
-Requests are serialized per repository in-process: a second request for the same repository while
-one is in flight returns `pending` with state `busy` and a 15-second retry delay immediately, while
-requests for different repositories do not block each other. An eligible pull request is
-squash-merged with `PUT /pulls/{n}/merge`, `merge_method: "squash"`, and `sha` pinned to the
-inspected head commit; a 409 (head moved concurrently) or 405 (no longer mergeable) blocks without
-retrying. When the pull request is `behind`, the Gateway always calls
-`PUT /pulls/{n}/update-branch` with `expected_head_sha` pinned to the inspected head and returns
-`pending` (`branch_updated`) on success; a 409 or 422 blocks without merging.
+`gh-gw pr auto-merge --repo OWNER/NAME --number N --dry-run` asks for the full evaluation.
+The Gateway checks the trusted owner, serializes requests per repository and audits
+`pr.auto_merge.evaluation` even during a dry run. An eligible dry run returns `eligible`.
+Without `--dry-run` the Gateway can squash the inspected head or update a behind
+non-Renovate branch with a head pin. A concurrent request returns `pending` with state
+`busy`. The caller cannot supply a policy, merge method, SHA or approval.
 
 ## Step-up approval
 

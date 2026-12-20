@@ -10,38 +10,26 @@ use crate::support::fake_github::{Answer, Route};
 use crate::support::harness::{Harness, Options, REPO};
 
 #[tokio::test]
-async fn policy_is_read_strictly_from_the_base_commit_and_missing_policy_blocks() {
+async fn a_pull_request_cannot_supply_its_own_policy() {
     let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: update", "", &files, diff, "clean");
-    harness.github.on(
-        Route::get(&contents_path()).with_param("ref", BASE_SHA),
-        Answer::status(404, &json!({ "message": "Not Found" })),
+    let files = files_list(&[(".github/auto_merge.json", "modified", "", 1, 0)]);
+    stub_scenario(
+        &harness,
+        "refactor: configure",
+        "",
+        &files,
+        "diff --git a/.github/auto_merge.json b/.github/auto_merge.json\n+{}\n",
+        "clean",
     );
-
     let reply = harness.send(&request()).await;
-
-    assert_eq!(reply_outcome(&reply), "blocked", "{}", reply.json);
-    assert_eq!(reply.result()["reasons"][0]["category"], "eligibility");
+    assert_eq!(reply_outcome(&reply), "blocked");
     assert!(
-        reply.result()["reasons"][0]["detail"]
-            .as_str()
-            .unwrap_or("")
-            .contains("missing"),
-        "{}",
-        reply.json
+        harness
+            .github
+            .calls()
+            .iter()
+            .all(|call| !call.path.contains("/contents/"))
     );
-    let contents_calls = harness
-        .github
-        .calls_to(&Route::get(&contents_path()).with_param("ref", BASE_SHA));
-    assert_eq!(contents_calls.len(), 1);
-    assert!(
-        contents_calls[0].query.contains(&format!("ref={BASE_SHA}")),
-        "{}",
-        contents_calls[0].query
-    );
-    assert!(!contents_calls[0].query.contains(HEAD_SHA));
     assert_no_merge_call(&harness);
     let audit = evaluation_audit(&harness);
     assert_eq!(audit["repository"], REPO);
@@ -49,31 +37,6 @@ async fn policy_is_read_strictly_from_the_base_commit_and_missing_policy_blocks(
     assert_eq!(audit["head_sha"], HEAD_SHA);
     assert_eq!(audit["verdict"], "blocked");
     assert!(!audit["reasons"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn malformed_policy_at_the_base_commit_blocks() {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: update", "", &files, diff, "clean");
-    stub_policy(
-        &harness,
-        "{\"schema\":\"agent-platform/auto-merge-policy/v1\",\"allow\":[]}",
-    );
-
-    let reply = harness.send(&request()).await;
-
-    assert_eq!(reply_outcome(&reply), "blocked", "{}", reply.json);
-    assert!(
-        reply.result()["reasons"][0]["detail"]
-            .as_str()
-            .unwrap_or("")
-            .contains("invalid"),
-        "{}",
-        reply.json
-    );
-    assert_no_merge_call(&harness);
 }
 
 #[tokio::test]
@@ -244,31 +207,6 @@ async fn an_eligible_pull_request_is_squash_merged_with_the_head_pinned() {
 }
 
 #[tokio::test]
-async fn a_legacy_level_policy_is_rejected_as_invalid() {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
-    stub_policy(
-        &harness,
-        r#"{"schema":"agent-platform/auto-merge-policy/v1","level":"L0"}"#,
-    );
-
-    let reply = harness.send(&request()).await;
-
-    assert_eq!(reply_outcome(&reply), "blocked", "{}", reply.json);
-    assert!(
-        reply.result()["reasons"][0]["detail"]
-            .as_str()
-            .unwrap_or("")
-            .contains("invalid"),
-        "{}",
-        reply.json
-    );
-    assert_no_merge_call(&harness);
-}
-
-#[tokio::test]
 async fn a_github_api_error_fails_closed_without_merging() {
     let harness = auto_merge_harness().await;
     let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
@@ -349,7 +287,7 @@ fn stub_pull_movement(harness: &Harness, diff: &str, (base_sha, head_sha): (&str
     let updated_pull = json!({
         "number": 7,
         "state": "open",
-        "draft": false,
+        "draft": false, "labels": [],
         "title": "docs: fix typo",
         "body": "",
         "user": { "login": "kaito", "type": "User" },

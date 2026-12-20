@@ -12,7 +12,7 @@ use github_gateway_protocol::{
     Response,
 };
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Invocation};
 use crate::failure::Failure;
 use crate::git::Worktree;
 use crate::render;
@@ -102,6 +102,12 @@ fn carry_out(
     environment: &mut Environment<'_>,
     transport: &dyn Transport,
 ) -> Result<Report, Failure> {
+    let command = match cli.command {
+        Invocation::Config(local) => {
+            return crate::config::report(local, &environment.working_dir, cli.json);
+        }
+        Invocation::Remote(command) => command,
+    };
     let socket = socket_path(cli.socket, environment.socket_env.clone());
     let worktree = Worktree::new(environment.working_dir.clone());
     let mut sources = Sources {
@@ -109,7 +115,7 @@ fn carry_out(
         working_dir: &environment.working_dir,
         stdin: &mut *environment.stdin,
     };
-    let mut outgoing = outgoing(cli.command, &mut sources)?;
+    let mut outgoing = outgoing(command, &mut sources)?;
     let gateway = Endpoint {
         transport,
         socket: &socket,

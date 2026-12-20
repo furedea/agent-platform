@@ -102,7 +102,7 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
 /// Case-insensitive substrings in any path segment that always trigger Category A.
 pub(crate) const SECRET_SEGMENT_WORDS: &[&str] = &["auth", "secret", "sandbox", "permission"];
 
-/// Category C files eligible for the Renovate patch/minor or GHSA exception.
+/// Category C files eligible for the Renovate patch/minor exception.
 /// Infrastructure files (`flake.lock`, `nix/**`, `Dockerfile*`, `wrangler.*`) are never eligible.
 pub(crate) const RENOVATE_ELIGIBLE_LOCKFILES: &[&str] = &[
     "**/Cargo.lock",

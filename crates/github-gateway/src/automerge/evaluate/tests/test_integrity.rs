@@ -2,6 +2,7 @@ use super::*;
 
 fn success_checks() -> [CheckRun<'static>; 1] {
     [CheckRun {
+        app_id: None,
         name: "ci",
         status: "completed",
         conclusion: Some("success"),
