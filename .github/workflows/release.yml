@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch: # recovery of a stuck draft, run on the tag itself
+    inputs:
+      tag_name:
+        description: Draft release tag to build and publish; run this workflow on the same tag
+        required: true
+        type: string
 
 permissions: {}
 
@@ -13,9 +19,85 @@ concurrency:
 
 jobs:
   release-pr:
-    uses: furedea/reusable-workflows/.github/workflows/release-pr.yml@1a18c887067769099a2ded00f0fe398c7bd371bc # v1.2.0
+    if: github.event_name == 'push'
+    uses: furedea/reusable-workflows/.github/workflows/release-pr.yml@a793686810b5338c406e5b6c054ad83ce95f3326 # v4.0.1
     permissions: {}
     with:
       app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
     secrets:
       app_private_key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+  build:
+    needs: release-pr
+    if: ${{ !cancelled() && (needs.release-pr.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      TAG_NAME: ${{ needs.release-pr.outputs.tag_name || inputs.tag_name }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG_NAME }}
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.95.0
+          target: ${{ env.TARGET }}
+          rustflags: ""
+
+      - name: Install musl build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Build static gh-auto-merge binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          cargo build --release --locked --target "$TARGET" --package gh-auto-merge
+          bin="target/$TARGET/release/gh-auto-merge"
+          file "$bin"
+          elf_info="$(readelf -ld "$bin")"
+          if grep -Eq 'INTERP|NEEDED' <<<"$elf_info"; then
+            echo "Expected a statically linked binary, found dynamic ELF entries." >&2
+            exit 1
+          fi
+          mkdir -p dist
+          archive="gh-auto-merge-${TARGET}.tar.gz"
+          tar -czf "dist/$archive" -C "target/$TARGET/release" gh-auto-merge
+          (cd dist && sha256sum "$archive" >"$archive.sha256")
+
+      - name: Smoke test packaged archive
+        run: |
+          archive="gh-auto-merge-${TARGET}.tar.gz"
+          (cd dist && sha256sum -c "$archive.sha256")
+          tmpdir="$(mktemp -d)"
+          tar -xzf "dist/$archive" -C "$tmpdir"
+          "$tmpdir/gh-auto-merge" --version
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: dist/*
+          if-no-files-found: error
+
+  release-publish:
+    needs: [release-pr, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: furedea/reusable-workflows/.github/workflows/release-publish.yml@a793686810b5338c406e5b6c054ad83ce95f3326 # v4.0.1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag-name: ${{ needs.release-pr.outputs.tag_name || inputs.tag_name }}
