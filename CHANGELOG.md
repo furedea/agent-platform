@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/furedea/agent-platform/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* **release:** publish attested static Linux binary for gh-auto-merge ([#50](https://github.com/furedea/agent-platform/issues/50)) ([cdc9524](https://github.com/furedea/agent-platform/commit/cdc9524a5f9318a570575cdf4a24f11e9f0742fb))
+
 ## [0.6.0](https://github.com/furedea/agent-platform/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
