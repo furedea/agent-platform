@@ -65,7 +65,12 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" --package gh-auto-merge
           bin="target/$TARGET/release/gh-auto-merge"
-          file "$bin" | grep -q "statically linked"
+          file "$bin"
+          elf_info="$(readelf -ld "$bin")"
+          if grep -Eq 'INTERP|NEEDED' <<<"$elf_info"; then
+            echo "Expected a statically linked binary, found dynamic ELF entries." >&2
+            exit 1
+          fi
           mkdir -p dist
           archive="gh-auto-merge-${TARGET}.tar.gz"
           tar -czf "dist/$archive" -C "target/$TARGET/release" gh-auto-merge

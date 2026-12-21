@@ -139,7 +139,12 @@ jobs:
         run: |
           cargo build --release --locked --target "$TARGET" --package gh-auto-merge
           bin="target/$TARGET/release/gh-auto-merge"
-          file "$bin" | grep -q "statically linked"
+          file "$bin"
+          elf_info="$(readelf -ld "$bin")"
+          if grep -Eq 'INTERP|NEEDED' <<<"$elf_info"; then
+            echo "Expected a statically linked binary, found dynamic ELF entries." >&2
+            exit 1
+          fi
           "$bin" --version
 
   gha-audit:
