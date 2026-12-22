@@ -278,13 +278,13 @@ fn collect_manifest_hunk_line(manifest: &str, line: &str, state: &mut BumpCollec
         return true;
     }
     if let Some(rest) = line.strip_prefix('-') {
-        let ok = cargo_change_allowed(manifest, is_cargo, false, state)
+        let ok = cargo_change_allowed(manifest, is_cargo, false, rest, state)
             && insert_named_version(manifest, rest, &mut state.removed);
         state.old_line += 1;
         return ok;
     }
     if let Some(rest) = line.strip_prefix('+') {
-        let ok = cargo_change_allowed(manifest, is_cargo, true, state)
+        let ok = cargo_change_allowed(manifest, is_cargo, true, rest, state)
             && insert_named_version(manifest, rest, &mut state.added);
         state.new_line += 1;
         return ok;
@@ -294,34 +294,27 @@ fn collect_manifest_hunk_line(manifest: &str, line: &str, state: &mut BumpCollec
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "checks manifest path, Cargo flag, side, and collector state together"
+    reason = "checks manifest path, Cargo flag, side, expected line text, and collector state"
 )]
 fn cargo_change_allowed(
     manifest: &str,
     is_cargo: bool,
     is_added: bool,
+    expected_line: &str,
     state: &BumpCollector<'_>,
 ) -> bool {
     if !is_cargo {
         return true;
     }
-    if let Some(pair) = state.cargo_manifests.get(manifest) {
-        return cargo_pair_allows_line(pair, is_added, state);
-    }
-    state.cargo_section_allowed == Some(true)
-}
-
-fn cargo_pair_allows_line(
-    pair: &CargoManifestPair,
-    is_added: bool,
-    state: &BumpCollector<'_>,
-) -> bool {
+    let Some(pair) = state.cargo_manifests.get(manifest) else {
+        return state.cargo_section_allowed == Some(true);
+    };
     let (content, line_no) = if is_added {
         (&pair.head, state.new_line)
     } else {
         (&pair.base, state.old_line)
     };
-    cargo_line_in_allowed_table(content, line_no)
+    cargo_line_in_allowed_table(content, line_no, expected_line)
 }
 
 fn maybe_update_cargo_section(is_cargo: bool, context_line: &str, slot: &mut Option<bool>) {

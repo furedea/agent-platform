@@ -54,18 +54,27 @@ pub(crate) fn parse_hunk_starts(line: &str) -> Option<(usize, usize)> {
     Some((old_start, new_start))
 }
 
-/// Returns whether 1-based `line_no` inside `content` lies inside an allowed Cargo dependency table.
-pub(crate) fn cargo_line_in_allowed_table(content: &str, line_no: usize) -> bool {
+/// Returns whether 1-based `line_no` inside `content` equals `expected_line` and lies inside an
+/// allowed Cargo dependency table.
+pub(crate) fn cargo_line_in_allowed_table(
+    content: &str,
+    line_no: usize,
+    expected_line: &str,
+) -> bool {
     if line_no == 0 {
         return false;
     }
     let mut current: Option<&str> = None;
     let mut seen_lines = 0usize;
+    let mut matched_line: Option<&str> = None;
     for line in content.lines().take(line_no) {
         seen_lines += 1;
         current = next_toml_header(line).or(current);
+        matched_line = Some(line);
     }
-    seen_lines == line_no && current.is_some_and(is_allowed_cargo_table)
+    seen_lines == line_no
+        && matched_line == Some(expected_line.strip_suffix('\r').unwrap_or(expected_line))
+        && current.is_some_and(is_allowed_cargo_table)
 }
 
 fn next_toml_header(line: &str) -> Option<&str> {

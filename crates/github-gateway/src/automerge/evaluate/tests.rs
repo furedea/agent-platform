@@ -10,6 +10,7 @@ static EMPTY_CARGO_MANIFESTS: LazyLock<BTreeMap<String, CargoManifestPair>> =
 
 mod policy;
 mod renovate;
+mod renovate_lockfile;
 mod test_integrity;
 
 const ALL_ALLOW_POLICY: &str =

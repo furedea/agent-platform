@@ -98,13 +98,31 @@ pub(super) async fn fetch_cargo_manifests(
     if !target.pull.facts().is_renovate() {
         return Ok(BTreeMap::new());
     }
+    let cargo_paths: Vec<&str> = files.iter().filter_map(modified_cargo_path).collect();
+    if cargo_paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let merge_base_sha = fetch_merge_base_sha(target).await?;
     let mut manifests = BTreeMap::new();
-    for path in files.iter().filter_map(modified_cargo_path) {
-        let base = fetch_file_text(target, path, &target.pull.base_sha).await?;
+    for path in cargo_paths {
+        let base = fetch_file_text(target, path, &merge_base_sha).await?;
         let head = fetch_file_text(target, path, target.pull.head_oid.as_str()).await?;
         manifests.insert(path.to_owned(), CargoManifestPair { base, head });
     }
     Ok(manifests)
+}
+
+async fn fetch_merge_base_sha(target: &MergeTarget<'_>) -> Outcome<String> {
+    let endpoint = repo_path(
+        &target.params.repository,
+        &format!(
+            "/compare/{}...{}",
+            encode_segment(&target.pull.base_sha),
+            encode_segment(target.pull.head_oid.as_str()),
+        ),
+    );
+    let body = target.runner.github.get(&endpoint).await?;
+    nonempty_string_at(&body, "/merge_base_commit/sha")
 }
 
 fn modified_cargo_path(file: &PrFile) -> Option<&str> {
@@ -351,4 +369,34 @@ fn is_thread_unresolved(node: &Value) -> Outcome<bool> {
         .and_then(Value::as_bool)
         .ok_or_else(|| Refusal::internal("GitHub's review thread has no isResolved"))?;
     Ok(!resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_content_file_validates_encoding_size_and_utf8() {
+        let encoded = STANDARD.encode("[dependencies]\nfoo = \"=1.0.0\"\n");
+        let valid = json!({
+            "type": "file",
+            "encoding": "base64",
+            "content": format!("{encoded}\n")
+        });
+        assert_eq!(
+            decode_content_file(&valid, 1024).unwrap(),
+            "[dependencies]\nfoo = \"=1.0.0\"\n"
+        );
+        assert!(decode_content_file(&valid, 5).is_err());
+        assert!(
+            decode_content_file(
+                &json!({"type": "dir", "encoding": "base64", "content": encoded}),
+                1024
+            )
+            .is_err()
+        );
+        let bad_utf8 =
+            json!({"type": "file", "encoding": "base64", "content": STANDARD.encode([0xff, 0xfe])});
+        assert!(decode_content_file(&bad_utf8, 1024).is_err());
+    }
 }
