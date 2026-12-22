@@ -18,8 +18,8 @@ use github_gateway_protocol::{FileStatus, PrFile};
 use super::floors::{RenovateEcosystem, renovate_lockfile_ecosystem, renovate_manifest_ecosystem};
 use super::lockfile::{self, LockfileRef, LockfileValidator, lockfile_format};
 use super::manifest_parser::{
-    CargoManifestPair, cargo_line_in_allowed_table, extract_named_version, parse_hunk_starts,
-    update_cargo_section,
+    TomlManifestPair, extract_named_version, parse_hunk_starts, toml_line_in_allowed_table,
+    update_toml_section,
 };
 
 /// Simple `major.minor.patch` triple.
@@ -70,11 +70,11 @@ fn parse_semver(raw: &str) -> Option<Semver> {
 struct BumpCollector<'a> {
     in_hunk: bool,
     current_manifest: Option<String>,
-    cargo_section_allowed: Option<bool>,
+    toml_section_allowed: Option<bool>,
     old_line: usize,
     new_line: usize,
     paired_lockfiles: &'a BTreeSet<String>,
-    cargo_manifests: &'a BTreeMap<String, CargoManifestPair>,
+    toml_manifests: &'a BTreeMap<String, TomlManifestPair>,
     lockfile_validator: LockfileValidator,
     removed: BTreeMap<(String, String), Semver>,
     added: BTreeMap<(String, String), Semver>,
@@ -111,16 +111,16 @@ pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
 
 /// Like [`all_bumps_are_patch_or_minor`], while permitting modified lockfiles whose companion
 /// manifest in the same or child directory has verified patch/minor bumps in `diff`, and
-/// resolving exact enclosing `Cargo.toml` dependency tables from `cargo_manifests` (failing closed
-/// when a table cannot be verified).
+/// resolving exact enclosing TOML dependency tables from `toml_manifests` (failing closed when a
+/// table cannot be verified).
 pub(crate) fn all_bumps_are_patch_or_minor_for_files(
     diff: &str,
     files: &[PrFile],
-    cargo_manifests: &BTreeMap<String, CargoManifestPair>,
+    toml_manifests: &BTreeMap<String, TomlManifestPair>,
 ) -> bool {
     let pairs = paired_lockfile_manifests(files);
     let lockfiles: BTreeSet<String> = pairs.keys().cloned().collect();
-    let Some(bumps) = check_bumps(diff, &lockfiles, cargo_manifests) else {
+    let Some(bumps) = check_bumps(diff, &lockfiles, toml_manifests) else {
         return false;
     };
     pairs
@@ -131,9 +131,9 @@ pub(crate) fn all_bumps_are_patch_or_minor_for_files(
 fn check_bumps(
     diff: &str,
     paired_lockfiles: &BTreeSet<String>,
-    cargo_manifests: &BTreeMap<String, CargoManifestPair>,
+    toml_manifests: &BTreeMap<String, TomlManifestPair>,
 ) -> Option<CollectedBumps> {
-    let bumps = collect_bumps(diff, paired_lockfiles, cargo_manifests)?;
+    let bumps = collect_bumps(diff, paired_lockfiles, toml_manifests)?;
     let valid = bumps.same_dependency_set()
         && bumps.removed.iter().all(|(key, old)| {
             bumps
@@ -186,16 +186,16 @@ fn manifest_in_lockfile_scope(lock_path: &str, manifest_path: &str) -> bool {
 fn collect_bumps(
     diff: &str,
     paired_lockfiles: &BTreeSet<String>,
-    cargo_manifests: &BTreeMap<String, CargoManifestPair>,
+    toml_manifests: &BTreeMap<String, TomlManifestPair>,
 ) -> Option<CollectedBumps> {
     let mut state = BumpCollector {
         in_hunk: false,
         current_manifest: None,
-        cargo_section_allowed: None,
+        toml_section_allowed: None,
         old_line: 0,
         new_line: 0,
         paired_lockfiles,
-        cargo_manifests,
+        toml_manifests,
         lockfile_validator: lockfile::new_validator(),
         removed: BTreeMap::new(),
         added: BTreeMap::new(),
@@ -216,7 +216,7 @@ fn collect_bumps(
 fn collect_bump_line(line: &str, state: &mut BumpCollector<'_>) -> bool {
     if line.starts_with("diff --git ") {
         state.in_hunk = false;
-        state.cargo_section_allowed = None;
+        state.toml_section_allowed = None;
         state.old_line = 0;
         state.new_line = 0;
         lockfile::reset_file(&mut state.lockfile_validator);
@@ -244,7 +244,7 @@ fn enter_hunk(line: &str, state: &mut BumpCollector<'_>) -> bool {
         return false;
     };
     state.in_hunk = true;
-    state.cargo_section_allowed = None;
+    state.toml_section_allowed = None;
     state.old_line = old_start;
     state.new_line = new_start;
     lockfile::start_hunk(&mut state.lockfile_validator);
@@ -269,22 +269,27 @@ fn inspect_paired_lockfile(manifest: &str, line: &str, validator: &mut LockfileV
     )
 }
 
+fn toml_manifest_eco(manifest: &str) -> Option<RenovateEcosystem> {
+    renovate_manifest_ecosystem(manifest)
+        .filter(|eco| matches!(eco, RenovateEcosystem::Cargo | RenovateEcosystem::Python))
+}
+
 fn collect_manifest_hunk_line(manifest: &str, line: &str, state: &mut BumpCollector<'_>) -> bool {
-    let is_cargo = renovate_manifest_ecosystem(manifest) == Some(RenovateEcosystem::Cargo);
+    let toml_eco = toml_manifest_eco(manifest);
     if let Some(rest) = line.strip_prefix(' ') {
-        maybe_update_cargo_section(is_cargo, rest, &mut state.cargo_section_allowed);
+        maybe_update_toml_section(toml_eco, rest, &mut state.toml_section_allowed);
         state.old_line += 1;
         state.new_line += 1;
         return true;
     }
     if let Some(rest) = line.strip_prefix('-') {
-        let ok = cargo_change_allowed(manifest, is_cargo, false, rest, state)
+        let ok = toml_change_allowed(manifest, toml_eco, false, rest, state)
             && insert_named_version(manifest, rest, &mut state.removed);
         state.old_line += 1;
         return ok;
     }
     if let Some(rest) = line.strip_prefix('+') {
-        let ok = cargo_change_allowed(manifest, is_cargo, true, rest, state)
+        let ok = toml_change_allowed(manifest, toml_eco, true, rest, state)
             && insert_named_version(manifest, rest, &mut state.added);
         state.new_line += 1;
         return ok;
@@ -294,32 +299,36 @@ fn collect_manifest_hunk_line(manifest: &str, line: &str, state: &mut BumpCollec
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "checks manifest path, Cargo flag, side, expected line text, and collector state"
+    reason = "checks manifest path, TOML ecosystem, side, expected line text, and collector state"
 )]
-fn cargo_change_allowed(
+fn toml_change_allowed(
     manifest: &str,
-    is_cargo: bool,
+    toml_eco: Option<RenovateEcosystem>,
     is_added: bool,
     expected_line: &str,
     state: &BumpCollector<'_>,
 ) -> bool {
-    if !is_cargo {
+    let Some(eco) = toml_eco else {
         return true;
-    }
-    let Some(pair) = state.cargo_manifests.get(manifest) else {
-        return state.cargo_section_allowed == Some(true);
+    };
+    let Some(pair) = state.toml_manifests.get(manifest) else {
+        return state.toml_section_allowed == Some(true);
     };
     let (content, line_no) = if is_added {
         (&pair.head, state.new_line)
     } else {
         (&pair.base, state.old_line)
     };
-    cargo_line_in_allowed_table(content, line_no, expected_line)
+    toml_line_in_allowed_table(eco, content, line_no, expected_line)
 }
 
-fn maybe_update_cargo_section(is_cargo: bool, context_line: &str, slot: &mut Option<bool>) {
-    if is_cargo {
-        update_cargo_section(context_line, slot);
+fn maybe_update_toml_section(
+    toml_eco: Option<RenovateEcosystem>,
+    context_line: &str,
+    slot: &mut Option<bool>,
+) {
+    if let Some(eco) = toml_eco {
+        update_toml_section(eco, context_line, slot);
     }
 }
 

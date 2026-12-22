@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::super::{from_github, without_nulls};
 use super::{MergeTarget, ParsedPull, nonempty_string_at, optional_string_at};
 use crate::automerge::floors::{RenovateEcosystem, renovate_manifest_ecosystem};
-use crate::automerge::{CargoManifestPair, RequiredChecks};
+use crate::automerge::{RequiredChecks, TomlManifestPair};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{GithubClient, encode_segment, get_pages, repo_path};
 
@@ -91,23 +91,23 @@ pub(super) fn validate_diff_complete(diff: &str, files: &[PrFile]) -> Outcome<()
     Ok(())
 }
 
-pub(super) async fn fetch_cargo_manifests(
+pub(super) async fn fetch_toml_manifests(
     target: &MergeTarget<'_>,
     files: &[PrFile],
-) -> Outcome<BTreeMap<String, CargoManifestPair>> {
+) -> Outcome<BTreeMap<String, TomlManifestPair>> {
     if !target.pull.facts().is_renovate() {
         return Ok(BTreeMap::new());
     }
-    let cargo_paths: Vec<&str> = files.iter().filter_map(modified_cargo_path).collect();
-    if cargo_paths.is_empty() {
+    let toml_paths: Vec<&str> = files.iter().filter_map(modified_toml_path).collect();
+    if toml_paths.is_empty() {
         return Ok(BTreeMap::new());
     }
     let merge_base_sha = fetch_merge_base_sha(target).await?;
     let mut manifests = BTreeMap::new();
-    for path in cargo_paths {
+    for path in toml_paths {
         let base = fetch_file_text(target, path, &merge_base_sha).await?;
         let head = fetch_file_text(target, path, target.pull.head_oid.as_str()).await?;
-        manifests.insert(path.to_owned(), CargoManifestPair { base, head });
+        manifests.insert(path.to_owned(), TomlManifestPair { base, head });
     }
     Ok(manifests)
 }
@@ -125,10 +125,12 @@ async fn fetch_merge_base_sha(target: &MergeTarget<'_>) -> Outcome<String> {
     nonempty_string_at(&body, "/merge_base_commit/sha")
 }
 
-fn modified_cargo_path(file: &PrFile) -> Option<&str> {
-    (file.status == FileStatus::Modified
-        && renovate_manifest_ecosystem(file.path.as_str()) == Some(RenovateEcosystem::Cargo))
-    .then_some(file.path.as_str())
+fn modified_toml_path(file: &PrFile) -> Option<&str> {
+    let is_toml = matches!(
+        renovate_manifest_ecosystem(file.path.as_str()),
+        Some(RenovateEcosystem::Cargo | RenovateEcosystem::Python)
+    );
+    (file.status == FileStatus::Modified && is_toml).then_some(file.path.as_str())
 }
 
 async fn fetch_file_text(

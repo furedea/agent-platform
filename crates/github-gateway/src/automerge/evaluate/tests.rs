@@ -1,11 +1,11 @@
 use std::sync::LazyLock;
 
 use super::*;
-use crate::automerge::CargoManifestPair;
+use crate::automerge::TomlManifestPair;
 use crate::automerge::policy::Policy;
 use github_gateway_protocol::{FileStatus, NonEmptyText};
 
-static EMPTY_CARGO_MANIFESTS: LazyLock<BTreeMap<String, CargoManifestPair>> =
+static EMPTY_TOML_MANIFESTS: LazyLock<BTreeMap<String, TomlManifestPair>> =
     LazyLock::new(BTreeMap::new);
 
 mod policy;
@@ -72,7 +72,7 @@ fn input<'a>(
         pull,
         files,
         diff,
-        cargo_manifests: &EMPTY_CARGO_MANIFESTS,
+        toml_manifests: &EMPTY_TOML_MANIFESTS,
         checks,
         statuses,
         required_checks: required,

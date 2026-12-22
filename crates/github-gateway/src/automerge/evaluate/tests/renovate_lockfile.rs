@@ -27,8 +27,8 @@ fn paired_lockfile_attacks_stay_blocked_across_ecosystems() {
         ],
         concat!(
             "diff --git a/pyproject.toml b/pyproject.toml\n",
-            "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1 +1 @@\n",
-            "-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
+            "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependency-groups]\n-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
             "diff --git a/uv.lock b/uv.lock\n",
             "--- a/uv.lock\n+++ b/uv.lock\n@@ -1,2 +1,2 @@\n",
             "-version = \"0.0.87\"\n",
@@ -112,8 +112,8 @@ fn non_semver_lockfile_versions_and_local_file_sources_fail_closed() {
         ],
         concat!(
             "diff --git a/pyproject.toml b/pyproject.toml\n",
-            "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1 +1 @@\n",
-            "-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
+            "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependency-groups]\n-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
             "diff --git a/uv.lock b/uv.lock\n",
             "--- a/uv.lock\n+++ b/uv.lock\n@@ -1,3 +1,3 @@\n",
             " [[package]]\n name = \"packaging\"\n-version = \"24.2\"\n+version = \"25.0\"\n",

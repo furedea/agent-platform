@@ -1,13 +1,13 @@
-//! Strict line-level dependency version parsers and Cargo TOML table lookup for Renovate manifests.
+//! Strict line-level dependency version parsers and TOML table lookup for Renovate manifests.
 
 use super::floors::{RenovateEcosystem, renovate_manifest_ecosystem};
 use super::version_bump::Semver;
 
-/// Full base and head contents of a modified `Cargo.toml`, used to resolve the exact enclosing
-/// TOML table of every changed line instead of relying on diff hunk context.
+/// Full base and head contents of a modified TOML manifest (`Cargo.toml` or `pyproject.toml`),
+/// used to resolve the exact enclosing TOML table of every changed line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CargoManifestPair {
-    /// Content of the manifest at the pull request base SHA.
+pub(crate) struct TomlManifestPair {
+    /// Content of the manifest at the pull request merge-base SHA.
     pub(crate) base: String,
     /// Content of the manifest at the pull request head SHA.
     pub(crate) head: String,
@@ -55,8 +55,13 @@ pub(crate) fn parse_hunk_starts(line: &str) -> Option<(usize, usize)> {
 }
 
 /// Returns whether 1-based `line_no` inside `content` equals `expected_line` and lies inside an
-/// allowed Cargo dependency table.
-pub(crate) fn cargo_line_in_allowed_table(
+/// allowed dependency table for `eco` (`Cargo` or `Python`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "verifies ecosystem, content, line number, and exact line text together"
+)]
+pub(crate) fn toml_line_in_allowed_table(
+    eco: RenovateEcosystem,
     content: &str,
     line_no: usize,
     expected_line: &str,
@@ -74,7 +79,7 @@ pub(crate) fn cargo_line_in_allowed_table(
     }
     seen_lines == line_no
         && matched_line == Some(expected_line.strip_suffix('\r').unwrap_or(expected_line))
-        && current.is_some_and(is_allowed_cargo_table)
+        && current.is_some_and(|header| is_allowed_toml_table(eco, header))
 }
 
 fn next_toml_header(line: &str) -> Option<&str> {
@@ -84,10 +89,14 @@ fn next_toml_header(line: &str) -> Option<&str> {
     is_header.then_some(trimmed)
 }
 
-pub(crate) fn update_cargo_section(context_line: &str, slot: &mut Option<bool>) {
+pub(crate) fn update_toml_section(
+    eco: RenovateEcosystem,
+    context_line: &str,
+    slot: &mut Option<bool>,
+) {
     let trimmed = strip_toml_comment(context_line).trim();
     if is_toml_table_header(trimmed) {
-        *slot = Some(is_allowed_cargo_table(trimmed));
+        *slot = Some(is_allowed_toml_table(eco, trimmed));
     } else if trimmed.starts_with("[[") && trimmed.ends_with("]]") {
         *slot = Some(false);
     }
@@ -99,6 +108,17 @@ fn strip_toml_comment(line: &str) -> &str {
 
 fn is_toml_table_header(trimmed: &str) -> bool {
     trimmed.starts_with('[') && trimmed.ends_with(']') && !trimmed.starts_with("[[")
+}
+
+fn is_allowed_toml_table(eco: RenovateEcosystem, header: &str) -> bool {
+    match eco {
+        RenovateEcosystem::Cargo => is_allowed_cargo_table(header),
+        RenovateEcosystem::Python => matches!(
+            header,
+            "[project]" | "[project.optional-dependencies]" | "[dependency-groups]"
+        ),
+        RenovateEcosystem::Npm | RenovateEcosystem::Go => false,
+    }
 }
 
 fn is_allowed_cargo_table(header: &str) -> bool {

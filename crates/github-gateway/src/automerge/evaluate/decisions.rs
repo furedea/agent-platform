@@ -90,7 +90,7 @@ fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
         && all_bumps_are_patch_or_minor_for_files(
             analysis.input.diff,
             analysis.input.files,
-            analysis.input.cargo_manifests,
+            analysis.input.toml_manifests,
         )
         && c_paths_eligible
 }

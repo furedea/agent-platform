@@ -371,6 +371,9 @@ fn added_line_sources_allowed(eco: RenovateEcosystem, line: &str) -> bool {
     if contains_forbidden_source(&lower) || !required_https_fields_present(&lower) {
         return false;
     }
+    if !is_source_bearing_line(eco, &lower) {
+        return true;
+    }
     lower
         .split("https://")
         .skip(1)
@@ -378,22 +381,58 @@ fn added_line_sources_allowed(eco: RenovateEcosystem, line: &str) -> bool {
         .all(|token| https_authority_allowed(eco, token))
 }
 
+fn is_source_bearing_line(eco: RenovateEcosystem, lower: &str) -> bool {
+    let trimmed = lower.trim();
+    match eco {
+        RenovateEcosystem::Npm => {
+            trimmed.starts_with("\"resolved\":")
+                || trimmed.starts_with("tarball:")
+                || trimmed.starts_with("registry:")
+                || trimmed.starts_with("source:")
+        }
+        RenovateEcosystem::Cargo => trimmed.starts_with("source ="),
+        RenovateEcosystem::Python | RenovateEcosystem::Go => true,
+    }
+}
+
 fn contains_forbidden_source(lower: &str) -> bool {
-    lower.contains("file:")
-        || lower.contains("git+")
-        || lower.contains("git://")
+    const VALUE_SCHEMES: &[&str] = &[
+        "file:",
+        "git+",
+        "git://",
+        "ssh://",
+        "http://",
+        "link:",
+        "github:",
+        "gitlab:",
+        "bitbucket:",
+    ];
+    VALUE_SCHEMES
+        .iter()
+        .any(|scheme| has_value_prefix(lower, scheme))
         || lower.contains("git =")
-        || lower.contains("ssh://")
-        || lower.contains("http://")
-        || lower.contains("link:")
-        || lower.contains("github:")
-        || lower.contains("gitlab:")
-        || lower.contains("bitbucket:")
         || lower.contains("path =")
         || lower.contains("\"path\":")
         || lower.contains("editable =")
         || lower.contains("\"link\": true")
         || lower.contains("\"link\":true")
+}
+
+fn has_value_prefix(lower: &str, scheme: &str) -> bool {
+    lower
+        .match_indices(scheme)
+        .any(|(idx, _)| is_value_boundary(lower, idx))
+}
+
+fn is_value_boundary(lower: &str, idx: usize) -> bool {
+    lower
+        .get(..idx)
+        .and_then(|prefix| prefix.chars().next_back())
+        .is_none_or(is_value_delimiter)
+}
+
+fn is_value_delimiter(prev: char) -> bool {
+    prev.is_ascii_whitespace() || matches!(prev, '"' | '\'' | '=' | '{' | ',' | ':')
 }
 
 fn required_https_fields_present(lower: &str) -> bool {

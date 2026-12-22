@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::automerge::CargoManifestPair;
+use crate::automerge::TomlManifestPair;
 
 fn renovate_pull(title: &str, changed_files: u64) -> PullRequestFacts<'_> {
     let mut pull = facts(title, "");
@@ -47,7 +47,8 @@ fn renovate_pyproject_and_uv_lock_patch_bump_is_eligible_with_reusable_dependenc
     ];
     let diff = concat!(
         "diff --git a/pyproject.toml b/pyproject.toml\n",
-        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -157,1 +157,1 @@\n",
+        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -156,2 +156,2 @@\n",
+        " [dependency-groups]\n",
         "-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
         "diff --git a/uv.lock b/uv.lock\n",
         "--- a/uv.lock\n+++ b/uv.lock\n@@ -449,2 +449,2 @@\n",
@@ -63,6 +64,19 @@ fn renovate_pyproject_and_uv_lock_patch_bump_is_eligible_with_reusable_dependenc
         Verdict::Eligible {
             kind: AutoMergeKind::Renovate
         }
+    );
+
+    // [build-system] requires bump in pyproject.toml stays blocked.
+    let build_sys_diff = concat!(
+        "diff --git a/pyproject.toml b/pyproject.toml\n",
+        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,4 +1,4 @@\n",
+        " [build-system]\n requires = [\n",
+        "-  \"hatchling==1.27.0\",\n+  \"hatchling==1.28.0\",\n",
+    );
+    assert_static_blocked(
+        renovate_pull("chore(deps): update dependency hatchling to v1.28.0", 1),
+        &[file("pyproject.toml", FileStatus::Modified)],
+        build_sys_diff,
     );
 }
 
@@ -103,13 +117,13 @@ fn renovate_cargo_deep_dependencies_needs_verified_table_and_blocks_non_dep_tabl
         .replace("=4.6.10", "=4.7.0");
     let manifests = BTreeMap::from([(
         "packages/app/Cargo.toml".to_owned(),
-        CargoManifestPair {
+        TomlManifestPair {
             base: dep_base.to_owned(),
             head: dep_head,
         },
     )]);
     let mut eval = input(&policy, pull, &files, diff, &checks, &[], &req);
-    eval.cargo_manifests = &manifests;
+    eval.toml_manifests = &manifests;
     assert_eq!(
         evaluate(&eval),
         Verdict::Eligible {
@@ -124,26 +138,26 @@ fn renovate_cargo_deep_dependencies_needs_verified_table_and_blocks_non_dep_tabl
         .replace("=4.6.10", "=4.7.0");
     let build_manifests = BTreeMap::from([(
         "packages/app/Cargo.toml".to_owned(),
-        CargoManifestPair {
+        TomlManifestPair {
             base: build_base,
             head: build_head,
         },
     )]);
-    eval.cargo_manifests = &build_manifests;
+    eval.toml_manifests = &build_manifests;
     assert!(matches!(evaluate_static(&eval), Verdict::Blocked { .. }));
 
     // A drifted base file whose line text does not match the removed diff line fails closed.
     let drifted_base = format!("\n{dep_base}");
     let drifted_manifests = BTreeMap::from([(
         "packages/app/Cargo.toml".to_owned(),
-        CargoManifestPair {
+        TomlManifestPair {
             base: drifted_base,
             head: dep_base
                 .replace("=0.25.21", "=0.25.22")
                 .replace("=4.6.10", "=4.7.0"),
         },
     )]);
-    eval.cargo_manifests = &drifted_manifests;
+    eval.toml_manifests = &drifted_manifests;
     assert!(matches!(evaluate_static(&eval), Verdict::Blocked { .. }));
 }
 
@@ -167,7 +181,8 @@ fn renovate_npm_pnpm_and_go_manifest_lockfile_pairs_are_eligible() {
         "-      \"resolved\": \"https://registry.npmjs.org/foo/-/foo-1.2.3.tgz\",\n",
         "-      \"integrity\": \"sha512-old\"\n",
         "+      \"resolved\": \"https://registry.npmjs.org/foo/-/foo-1.3.0.tgz\",\n",
-        "+      \"integrity\": \"sha512-new\"\n",
+        "+      \"integrity\": \"sha512-new\",\n",
+        "+      \"funding\": { \"url\": \"https://github.com/sponsors/foo\" }\n",
     );
     assert_eq!(
         evaluate(&input(
@@ -198,6 +213,7 @@ fn renovate_npm_pnpm_and_go_manifest_lockfile_pairs_are_eligible() {
         "-        version: 1.2.3(react@18.0.0)\n+        version: 1.3.0(react@18.0.0)\n",
         " packages:\n",
         "-  foo@1.2.3:\n+  foo@1.3.0:\n",
+        "+    dependencies:\n+      vfile: 6.0.3\n+      terminal-link: 3.0.0\n",
     );
     assert_eq!(
         evaluate(&input(
@@ -367,8 +383,8 @@ fn reusable_dependency_review_pending_and_failure_are_honored() {
     let py_files = [file("pyproject.toml", FileStatus::Modified)];
     let py_diff = concat!(
         "diff --git a/pyproject.toml b/pyproject.toml\n",
-        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1 +1 @@\n",
-        "-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
+        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,2 +1,2 @@\n",
+        " [dependency-groups]\n-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
     );
     let pending_checks = [
         checks[0],
