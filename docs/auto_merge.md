@@ -98,9 +98,12 @@ includes `head_sha`, `kind` (null for an unclassified title), `verdict` and `rea
 
 - A–C protect permissions, security-sensitive files, agent rules, infrastructure and
     dependencies. See [the path rules](../crates/github-gateway/src/automerge/floors.rs).
-    Only verified Renovate bot `chore:` updates on eligible paths can qualify for
-    the dependency exception. Every transition must be a patch or minor bump
-    (patch only for 0.x). GHSA text cannot relax this limit. `fix(deps)` needs manual review.
+    Only verified Renovate bot `chore:` or `fix(deps):` updates on eligible manifests
+    (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) and their paired modified
+    lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.lock`, `go.sum`)
+    can qualify for the dependency exception. Every manifest transition must be a patch or
+    minor bump (patch only for 0.x). GHSA text cannot relax this limit. Human `fix:` PRs
+    and lockfile-only maintenance PRs still need manual review.
 - D rejects added suppression directives and test weakening. Refactors cannot touch
     tests. Test changes may only add files or lines. Documentation allows 100 changed
     lines, 5 files and 0 deleted files. Other kinds allow 300 lines, 15 files and
@@ -109,8 +112,9 @@ includes `head_sha`, `kind` (null for an unclassified title), `verdict` and `rea
     SHA, zero unresolved review threads and a mergeable, up-to-date branch. Where
     rules specify a GitHub App integration, a matching check run must come from that
     App. Configure integration IDs to constrain publishers. Every Renovate update
-    also needs a successful `dependency-review` run or status on that SHA. Missing,
-    skipped or neutral results cannot grant eligibility. Running checks can be pending.
+    also needs a successful `dependency-review` (or `dependency-review / Review dependencies`)
+    run or status on that SHA. Missing, skipped or neutral results cannot grant
+    eligibility. Running checks can be pending.
 - A behind branch can receive a pinned `update-branch` with `expected_head_sha`.
     Renovate handles its own rebases. An eligible merge uses squash and the inspected
     `sha`. HTTP 409, merge 405 and update 422 produce `blocked` without retrying.

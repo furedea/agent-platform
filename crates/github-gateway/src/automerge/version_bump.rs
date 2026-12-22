@@ -5,7 +5,11 @@
 //! (no package swaps or reordered mismatches), and every transition must be a non-breaking patch
 //! or minor bump (`0.x` allows patch bumps only).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use github_gateway_protocol::{FileStatus, PrFile};
+
+use super::floors::{RenovateEcosystem, renovate_lockfile_ecosystem, renovate_manifest_ecosystem};
 
 /// Simple `major.minor.patch` triple.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +38,7 @@ impl Semver {
 }
 
 fn parse_semver(raw: &str) -> Option<Semver> {
-    let trimmed = raw.trim().trim_start_matches(['v', '^', '~']);
+    let trimmed = raw.trim().trim_start_matches(['v', '^', '~', '=']);
     if trimmed.contains(['-', '+']) {
         return None;
     }
@@ -52,9 +56,10 @@ fn parse_semver(raw: &str) -> Option<Semver> {
     })
 }
 
-struct BumpCollector {
+struct BumpCollector<'a> {
     in_hunk: bool,
     current_manifest: Option<String>,
+    paired_lockfiles: &'a BTreeSet<String>,
     removed: BTreeMap<(String, String), Semver>,
     added: BTreeMap<(String, String), Semver>,
 }
@@ -72,28 +77,90 @@ impl CollectedBumps {
             && self.removed.len() == self.added.len()
             && self.removed.keys().all(|key| self.added.contains_key(key))
     }
+
+    fn has_manifest(&self, manifest: &str) -> bool {
+        self.removed.keys().any(|(path, _)| path == manifest)
+    }
 }
 
 /// Checks that every added/removed line in `diff` is a parseable `(dependency, version)` line,
 /// that the removed and added dependency sets are identical per manifest (no swaps or duplicate
 /// keys), and that every dependency's transition is a non-breaking patch or minor bump.
+#[cfg(test)]
 pub(crate) fn all_bumps_are_patch_or_minor(diff: &str) -> bool {
-    let Some(bumps) = collect_bumps(diff) else {
+    let empty = BTreeSet::new();
+    check_bumps(diff, &empty).is_some()
+}
+
+/// Like [`all_bumps_are_patch_or_minor`], while permitting modified lockfiles whose companion
+/// manifest in the same or child directory has verified patch/minor bumps in `diff`.
+pub(crate) fn all_bumps_are_patch_or_minor_for_files(diff: &str, files: &[PrFile]) -> bool {
+    let pairs = paired_lockfile_manifests(files);
+    let lockfiles: BTreeSet<String> = pairs.keys().cloned().collect();
+    let Some(bumps) = check_bumps(diff, &lockfiles) else {
         return false;
     };
-    bumps.same_dependency_set()
+    pairs
+        .values()
+        .all(|manifests| manifests.iter().any(|path| bumps.has_manifest(path)))
+}
+
+fn check_bumps(diff: &str, paired_lockfiles: &BTreeSet<String>) -> Option<CollectedBumps> {
+    let bumps = collect_bumps(diff, paired_lockfiles)?;
+    let valid = bumps.same_dependency_set()
         && bumps.removed.iter().all(|(key, old)| {
             bumps
                 .added
                 .get(key)
                 .is_some_and(|new| old.is_patch_or_minor_to(*new))
-        })
+        });
+    valid.then_some(bumps)
 }
 
-fn collect_bumps(diff: &str) -> Option<CollectedBumps> {
+fn paired_lockfile_manifests(files: &[PrFile]) -> BTreeMap<String, Vec<String>> {
+    files
+        .iter()
+        .filter_map(|file| {
+            matching_manifests(file, files)
+                .map(|manifests| (file.path.as_str().to_owned(), manifests))
+        })
+        .collect()
+}
+
+fn matching_manifests(lockfile: &PrFile, files: &[PrFile]) -> Option<Vec<String>> {
+    if lockfile.status != FileStatus::Modified {
+        return None;
+    }
+    let eco = renovate_lockfile_ecosystem(lockfile.path.as_str())?;
+    let manifests: Vec<String> = files
+        .iter()
+        .filter(|candidate| is_matching_manifest(lockfile.path.as_str(), eco, candidate))
+        .map(|candidate| candidate.path.as_str().to_owned())
+        .collect();
+    (!manifests.is_empty()).then_some(manifests)
+}
+
+fn is_matching_manifest(lock_path: &str, eco: RenovateEcosystem, candidate: &PrFile) -> bool {
+    candidate.status == FileStatus::Modified
+        && renovate_manifest_ecosystem(candidate.path.as_str()) == Some(eco)
+        && manifest_in_lockfile_scope(lock_path, candidate.path.as_str())
+}
+
+fn manifest_in_lockfile_scope(lock_path: &str, manifest_path: &str) -> bool {
+    let Some((lock_dir, _)) = lock_path.rsplit_once('/') else {
+        return true;
+    };
+    let Some(rest) = manifest_path.strip_prefix(lock_dir) else {
+        return false;
+    };
+    rest.starts_with('/')
+}
+
+fn collect_bumps(diff: &str, paired_lockfiles: &BTreeSet<String>) -> Option<CollectedBumps> {
     let mut state = BumpCollector {
         in_hunk: false,
         current_manifest: None,
+        paired_lockfiles,
         removed: BTreeMap::new(),
         added: BTreeMap::new(),
     };
@@ -107,7 +174,7 @@ fn collect_bumps(diff: &str) -> Option<CollectedBumps> {
     })
 }
 
-fn collect_bump_line(line: &str, state: &mut BumpCollector) -> bool {
+fn collect_bump_line(line: &str, state: &mut BumpCollector<'_>) -> bool {
     if line.starts_with("diff --git ") {
         state.in_hunk = false;
         state.current_manifest = manifest_from_git_header(line);
@@ -124,6 +191,9 @@ fn collect_bump_line(line: &str, state: &mut BumpCollector) -> bool {
     let Some(manifest) = state.current_manifest.clone() else {
         return false;
     };
+    if state.paired_lockfiles.contains(&manifest) {
+        return true;
+    }
     if let Some(rest) = line.strip_prefix('-') {
         return insert_named_version(&manifest, rest, &mut state.removed);
     }
@@ -140,7 +210,7 @@ fn manifest_from_git_header(line: &str) -> Option<String> {
     Some(destination.to_owned())
 }
 
-fn update_manifest(line: &str, state: &mut BumpCollector) {
+fn update_manifest(line: &str, state: &mut BumpCollector<'_>) {
     if let Some(rest) = line.strip_prefix("+++ b/") {
         state.current_manifest = Some(rest.to_owned());
     } else if line == "+++ /dev/null" {
@@ -153,38 +223,126 @@ fn insert_named_version(
     line: &str,
     target: &mut BTreeMap<(String, String), Semver>,
 ) -> bool {
-    let Some((name, ver)) = extract_named_version(line) else {
+    let Some((name, ver)) = extract_named_version(manifest, line) else {
         return false;
     };
     target.insert((manifest.to_owned(), name), ver).is_none()
 }
 
-fn extract_named_version(line: &str) -> Option<(String, Semver)> {
+fn extract_named_version(manifest: &str, line: &str) -> Option<(String, Semver)> {
     let trimmed = line.trim();
-    if let Some(entry) = extract_json_version(trimmed) {
-        return Some(entry);
+    match renovate_manifest_ecosystem(manifest) {
+        Some(RenovateEcosystem::Npm) => extract_json_version(trimmed),
+        Some(RenovateEcosystem::Go) => extract_go_mod_version(trimmed),
+        Some(RenovateEcosystem::Python) => extract_pyproject_version(trimmed),
+        Some(RenovateEcosystem::Cargo) => extract_cargo_toml_version(trimmed),
+        None => extract_json_version(trimmed).or_else(|| extract_go_mod_version(trimmed)),
     }
-    extract_go_mod_version(trimmed)
 }
 
 fn extract_json_version(trimmed: &str) -> Option<(String, Semver)> {
     let (lhs, rhs) = trimmed.split_once("\": \"")?;
     let name = lhs.strip_prefix('"')?;
     let ver_str = rhs.strip_suffix(',').unwrap_or(rhs).strip_suffix('"')?;
-    if name.is_empty() || name.contains('"') || ver_str.contains(['"', ',', ' ', '\t']) {
+    if name.is_empty()
+        || name == "version"
+        || name.contains('"')
+        || ver_str.contains(['"', ',', ' ', '\t'])
+    {
         return None;
     }
     Semver::parse(ver_str).map(|ver| (name.to_owned(), ver))
 }
 
 fn extract_go_mod_version(trimmed: &str) -> Option<(String, Semver)> {
-    let mut words = trimmed.split_whitespace();
+    let (body, suffix) = match trimmed.split_once("//") {
+        Some((head, comment)) if comment.trim() == "indirect" => (head.trim(), " // indirect"),
+        Some(_) => return None,
+        None => (trimmed, ""),
+    };
+    let mut words = body.split_whitespace();
     let module = words.next()?;
     let maybe_ver = words.next()?;
     if words.next().is_none() && maybe_ver.starts_with('v') {
-        return Semver::parse(maybe_ver).map(|ver| (module.to_owned(), ver));
+        return Semver::parse(maybe_ver).map(|ver| (format!("{module}{suffix}"), ver));
     }
     None
+}
+
+fn extract_pyproject_version(trimmed: &str) -> Option<(String, Semver)> {
+    let (no_comma, comma) = match trimmed.strip_suffix(',') {
+        Some(rest) => (rest, ","),
+        None => (trimmed, ""),
+    };
+    let quote = no_comma
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '"' | '\''))?;
+    let inner = no_comma.strip_prefix(quote)?.strip_suffix(quote)?;
+    if inner.contains(['"', '\'', ' ', '\t', '@', ';']) {
+        return None;
+    }
+    let (name, op, ver_raw) = split_pep508_spec(inner)?;
+    if name.is_empty() {
+        return None;
+    }
+    let ver = Semver::parse(ver_raw)?;
+    Some((format!("{quote}{name}{op}\0{quote}{comma}"), ver))
+}
+
+fn split_pep508_spec(spec: &str) -> Option<(&str, &'static str, &str)> {
+    ["==", ">=", "~=", "^"]
+        .into_iter()
+        .find_map(|op| spec.split_once(op).map(|(name, ver)| (name, op, ver)))
+}
+
+fn extract_cargo_toml_version(trimmed: &str) -> Option<(String, Semver)> {
+    if trimmed.contains(" = {") {
+        return parse_cargo_inline_table(trimmed);
+    }
+    let (lhs, rhs) = trimmed.split_once(" = \"")?;
+    parse_cargo_simple(lhs, rhs)
+}
+
+fn parse_cargo_simple(lhs: &str, rhs: &str) -> Option<(String, Semver)> {
+    let name = lhs.trim();
+    let ver_str = rhs.strip_suffix('"')?;
+    if !is_cargo_dep_key(name) || ver_str.contains(['"', ' ', '\t']) {
+        return None;
+    }
+    let prefix_op = ver_str
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '=' | '^' | '~'));
+    let ver = Semver::parse(ver_str)?;
+    Some((format!("{name}={prefix_op:?}"), ver))
+}
+
+fn parse_cargo_inline_table(trimmed: &str) -> Option<(String, Semver)> {
+    let (dep_lhs, table_rhs) = trimmed.split_once(" = {")?;
+    let name = dep_lhs.trim();
+    if !is_cargo_dep_key(name) || !table_rhs.ends_with('}') {
+        return None;
+    }
+    let (before, after_key) = trimmed.split_once("version = \"")?;
+    let (ver_str, after_ver) = after_key.split_once('"')?;
+    if ver_str.contains([' ', '\t', ',']) {
+        return None;
+    }
+    let prefix_op = ver_str
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '=' | '^' | '~'));
+    let ver = Semver::parse(ver_str)?;
+    Some((format!("{before}\0{prefix_op:?}\0{after_ver}"), ver))
+}
+
+fn is_cargo_dep_key(name: &str) -> bool {
+    !name.is_empty()
+        && name != "version"
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 #[cfg(test)]

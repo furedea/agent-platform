@@ -120,7 +120,8 @@ fn add_update(report: &mut Value, next: Value) {
 }
 
 fn evaluation(outcome: &AutoMergeOutcome, pull: &ParsedPull) -> Value {
-    let kind = AllowedCommitType::from_title(&pull.title, &pull.body).map(AllowedCommitType::kind);
+    let kind = AllowedCommitType::from_pull(&pull.title, &pull.body, pull.facts().is_renovate())
+        .map(AllowedCommitType::kind);
     match outcome {
         AutoMergeOutcome::Eligible { head_sha, kind, .. } => {
             json!({"verdict":"eligible","kind":kind,"head_sha":head_sha,"reasons":[]})

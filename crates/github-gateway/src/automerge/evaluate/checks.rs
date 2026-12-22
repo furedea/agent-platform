@@ -29,9 +29,43 @@ fn check_all_required(analysis: &mut Analysis<'_, '_>) -> bool {
         require_integration(analysis, context, *id);
     }
     if analysis.renovate_ok {
-        pending |= check_required_context(analysis, "dependency-review");
+        pending |= check_dependency_review(analysis);
     }
     pending
+}
+
+const DEPENDENCY_REVIEW_CONTEXTS: &[&str] = &[
+    "dependency-review",
+    "dependency-review / Review dependencies",
+];
+
+fn check_dependency_review(analysis: &mut Analysis<'_, '_>) -> bool {
+    let mut found = false;
+    let mut pending = false;
+    for &context in DEPENDENCY_REVIEW_CONTEXTS {
+        let is_pending = inspect_dependency_review_context(analysis, context);
+        found |= is_pending.is_some();
+        pending |= is_pending.unwrap_or(false);
+    }
+    if !found {
+        record_check_outcome(analysis, "dependency-review", &ContextOutcome::Missing);
+    }
+    pending
+}
+
+fn inspect_dependency_review_context(
+    analysis: &mut Analysis<'_, '_>,
+    context: &str,
+) -> Option<bool> {
+    let outcome = context_outcome(analysis.input, context);
+    match outcome {
+        ContextOutcome::Missing => None,
+        ContextOutcome::Pending => Some(true),
+        ContextOutcome::Failed | ContextOutcome::Success => {
+            record_check_outcome(analysis, context, &outcome);
+            Some(false)
+        }
+    }
 }
 
 fn require_integration(analysis: &mut Analysis<'_, '_>, context: &str, id: u64) {
