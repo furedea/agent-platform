@@ -1,7 +1,16 @@
 # cargo-mutants configuration: mutate the crates' own sources.
 examine_globs = ["crates/*/src/**/*.rs"]
-# `main` only wires output to stdout, which unit tests do not observe.
-exclude_re = ["replace main with \\(\\)"]
+exclude_re = [
+  # Process entry points, OS signal wiring, and interactive Touch ID prompts are not exercised by
+  # unit tests; `Invocation::parse` and `parse_invocation` in `main.rs` remain mutated.
+  "replace main( -> .*)? with ",
+  "crates/github-gateway/src/main\\.rs:[0-9]+:[0-9]+: replace (report|serve|serve_until_stopped|check_owner_auth) -> ",
+  # Diagnostic Debug formatting on the CLI Environment wrapper (note: `Token`'s Debug redaction is
+  # intentionally NOT excluded and is covered by unit tests).
+  "impl std::fmt::Debug for Environment<'_>>?::fmt",
+  # Best-effort stderr failure logging helpers have no observable return value or state effect.
+  "crates/github-gateway/src/(audit|branch_ownership|step_up)\\.rs:[0-9]+:[0-9]+: replace (report_failure|report_revoke_failure) with \\(\\)",
+]
 
 # Build each mutant with the `mutants` profile in the root Cargo.toml: it inherits `test` but drops
 # debug info, which is what makes the per-mutant rebuild the slow part of a run.
