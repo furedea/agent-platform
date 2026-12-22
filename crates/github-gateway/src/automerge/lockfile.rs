@@ -355,10 +355,8 @@ fn classify_go_sum_version(trimmed: &str) -> LockVersionLine {
 }
 
 fn parse_lock_semver(raw: &str) -> Option<Semver> {
-    let trimmed = raw.trim().trim_start_matches('v');
-    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
-    let core = without_build.split('-').next().unwrap_or(without_build);
-    Semver::parse(core)
+    // Build metadata may contain hyphens. Keep prereleases visible to the strict parser.
+    Semver::parse(raw.split('+').next()?)
 }
 
 fn added_line_sources_allowed(lock: LockfileRef<'_>, line: &str) -> bool {

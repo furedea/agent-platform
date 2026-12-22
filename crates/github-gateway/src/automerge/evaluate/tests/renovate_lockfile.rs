@@ -17,6 +17,78 @@ fn assert_static_blocked(pull: PullRequestFacts<'_>, files: &[PrFile], diff: &st
     ));
 }
 
+fn cargo_lock_verdict(old: &str, new: &str) -> Verdict {
+    let pull = renovate_pull("fix(deps): update rust crate foo to v1.2.4", 2);
+    let files = [
+        file("Cargo.toml", FileStatus::Modified),
+        file("Cargo.lock", FileStatus::Modified),
+    ];
+    let diff = format!(
+        concat!(
+            "diff --git a/Cargo.toml b/Cargo.toml\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-foo = \"=1.2.3\"\n+foo = \"=1.2.4\"\n",
+            "diff --git a/Cargo.lock b/Cargo.lock\n",
+            "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,3 +1,3 @@\n",
+            " [[package]]\n name = \"bar\"\n-version = \"{}\"\n+version = \"{}\"\n",
+        ),
+        old, new
+    );
+    let policy = allowed_policy();
+    let req = required("all-green");
+    evaluate_static(&input(&policy, pull, &files, &diff, &[], &[], &req))
+}
+
+#[test]
+fn lockfile_prereleases_block_even_with_an_unchanged_or_compatible_core() {
+    for (old, new) in [
+        ("1.2.3", "1.2.3-rc.1"),
+        ("1.2.3", "1.3.0-beta.1"),
+        ("1.2.3", "1.2.4-rc.1+build"),
+        ("1.2.3-rc.1", "1.2.3"),
+    ] {
+        assert!(
+            matches!(cargo_lock_verdict(old, new), Verdict::Blocked { .. }),
+            "{old} -> {new}"
+        );
+    }
+}
+
+#[test]
+fn cargo_lock_allows_patch_and_minor_updates_with_hyphenated_build_metadata() {
+    for (old, new) in [
+        ("0.25.21+spec-1.1.0", "0.25.22+spec-1.1.0"),
+        ("1.2.3+spec-1.1.0", "1.3.0+spec-1.1.0"),
+    ] {
+        assert_eq!(
+            cargo_lock_verdict(old, new),
+            Verdict::Eligible {
+                kind: AutoMergeKind::Renovate
+            }
+        );
+    }
+}
+
+#[test]
+fn go_sum_pseudo_versions_block_a_stable_manifest_update() {
+    assert_static_blocked(
+        renovate_pull("fix(deps): update module example.com/mod to v1.2.4", 2),
+        &[
+            file("go.mod", FileStatus::Modified),
+            file("go.sum", FileStatus::Modified),
+        ],
+        concat!(
+            "diff --git a/go.mod b/go.mod\n",
+            "--- a/go.mod\n+++ b/go.mod\n@@ -1 +1 @@\n",
+            "-\texample.com/mod v1.2.3\n+\texample.com/mod v1.2.4\n",
+            "diff --git a/go.sum b/go.sum\n",
+            "--- a/go.sum\n+++ b/go.sum\n@@ -1 +1 @@\n",
+            "-example.com/dep v0.0.0-20250101000000-abcdef123456/go.mod h1:old=\n",
+            "+example.com/dep v0.0.0-20250201000000-123456abcdef/go.mod h1:new=\n",
+        ),
+    );
+}
+
 #[test]
 fn paired_lockfile_attacks_stay_blocked_across_ecosystems() {
     assert_static_blocked(
