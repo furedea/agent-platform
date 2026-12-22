@@ -20,7 +20,7 @@ concurrency:
 jobs:
   release-pr:
     if: github.event_name == 'push'
-    uses: furedea/reusable-workflows/.github/workflows/release-pr.yml@a793686810b5338c406e5b6c054ad83ce95f3326 # v4.0.1
+    uses: furedea/reusable-workflows/.github/workflows/release-pr.yml@b0d7109771cf83622e179ca04f4fa905c4add5b9 # v4.1.0
     permissions: {}
     with:
       app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -94,7 +94,7 @@ jobs:
   release-publish:
     needs: [release-pr, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
-    uses: furedea/reusable-workflows/.github/workflows/release-publish.yml@a793686810b5338c406e5b6c054ad83ce95f3326 # v4.0.1
+    uses: furedea/reusable-workflows/.github/workflows/release-publish.yml@b0d7109771cf83622e179ca04f4fa905c4add5b9 # v4.1.0
     permissions:
       contents: write
       id-token: write
