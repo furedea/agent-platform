@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use super::*;
+use crate::automerge::CargoManifestPair;
 
 fn renovate_pull(title: &str, changed_files: u64) -> PullRequestFacts<'_> {
     let mut pull = facts(title, "");
@@ -44,13 +47,10 @@ fn renovate_pyproject_and_uv_lock_patch_bump_is_eligible_with_reusable_dependenc
     ];
     let diff = concat!(
         "diff --git a/pyproject.toml b/pyproject.toml\n",
-        "--- a/pyproject.toml\n+++ b/pyproject.toml\n",
-        "@@ -157,1 +157,1 @@\n",
-        "-  \"ty==0.0.87\",\n",
-        "+  \"ty==0.0.115\",\n",
+        "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -157,1 +157,1 @@\n",
+        "-  \"ty==0.0.87\",\n+  \"ty==0.0.115\",\n",
         "diff --git a/uv.lock b/uv.lock\n",
-        "--- a/uv.lock\n+++ b/uv.lock\n",
-        "@@ -449,2 +449,2 @@\n",
+        "--- a/uv.lock\n+++ b/uv.lock\n@@ -449,2 +449,2 @@\n",
         "-version = \"0.0.87\"\n",
         "-sdist = { url = \"https://files.pythonhosted.org/packages/aa/ty-0.0.87.tar.gz\", hash = \"sha256:aaa\" }\n",
         "+version = \"0.0.115\"\n",
@@ -67,7 +67,7 @@ fn renovate_pyproject_and_uv_lock_patch_bump_is_eligible_with_reusable_dependenc
 }
 
 #[test]
-fn renovate_fix_deps_cargo_toml_and_workspace_lock_is_eligible() {
+fn renovate_cargo_deep_dependencies_needs_verified_table_and_blocks_non_dep_tables() {
     let policy = allowed_policy();
     let pull = renovate_pull("fix(deps): update rust crate toml_edit to v0.25.22", 2);
     let files = [
@@ -76,32 +76,65 @@ fn renovate_fix_deps_cargo_toml_and_workspace_lock_is_eligible() {
     ];
     let diff = concat!(
         "diff --git a/packages/app/Cargo.toml b/packages/app/Cargo.toml\n",
-        "--- a/packages/app/Cargo.toml\n+++ b/packages/app/Cargo.toml\n",
-        "@@ -10,2 +10,2 @@\n",
+        "--- a/packages/app/Cargo.toml\n+++ b/packages/app/Cargo.toml\n@@ -9,2 +9,2 @@\n",
         "-toml_edit = \"=0.25.21\"\n",
         "-clap = { version = \"=4.6.10\", features = [\"derive\"] }\n",
         "+toml_edit = \"=0.25.22\"\n",
         "+clap = { version = \"=4.7.0\", features = [\"derive\"] }\n",
         "diff --git a/Cargo.lock b/Cargo.lock\n",
-        "--- a/Cargo.lock\n+++ b/Cargo.lock\n",
-        "@@ -1,2 +1,2 @@\n",
-        "-version = \"0.25.21+spec-1.1.0\"\n",
-        "-checksum = \"aaaa\"\n",
-        "+version = \"0.25.22+spec-1.1.0\"\n",
-        "+checksum = \"bbbb\"\n",
+        "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,2 +1,2 @@\n",
+        "-version = \"0.25.21+spec-1.1.0\"\n-checksum = \"aaaa\"\n",
+        "+version = \"0.25.22+spec-1.1.0\"\n+checksum = \"bbbb\"\n",
     );
     let checks = reusable_dep_review_checks();
     let req = required("all-green");
+
+    // Without Cargo.toml contents or a visible table header, section verification fails closed.
+    assert_static_blocked(pull, &files, diff);
+
+    let dep_base = concat!(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n",
+        "[dependencies]\na = \"=1.0.0\"\nb = \"=1.0.0\"\nc = \"=1.0.0\"\n",
+        "toml_edit = \"=0.25.21\"\n",
+        "clap = { version = \"=4.6.10\", features = [\"derive\"] }\n",
+    );
+    let dep_head = dep_base
+        .replace("=0.25.21", "=0.25.22")
+        .replace("=4.6.10", "=4.7.0");
+    let manifests = BTreeMap::from([(
+        "packages/app/Cargo.toml".to_owned(),
+        CargoManifestPair {
+            base: dep_base.to_owned(),
+            head: dep_head,
+        },
+    )]);
+    let mut eval = input(&policy, pull, &files, diff, &checks, &[], &req);
+    eval.cargo_manifests = &manifests;
     assert_eq!(
-        evaluate(&input(&policy, pull, &files, diff, &checks, &[], &req)),
+        evaluate(&eval),
         Verdict::Eligible {
             kind: AutoMergeKind::Renovate
         }
     );
+
+    // Same diff lines under [build-dependencies] stay blocked even far below the header.
+    let build_base = dep_base.replace("[dependencies]", "[build-dependencies]");
+    let build_head = build_base
+        .replace("=0.25.21", "=0.25.22")
+        .replace("=4.6.10", "=4.7.0");
+    let build_manifests = BTreeMap::from([(
+        "packages/app/Cargo.toml".to_owned(),
+        CargoManifestPair {
+            base: build_base,
+            head: build_head,
+        },
+    )]);
+    eval.cargo_manifests = &build_manifests;
+    assert!(matches!(evaluate_static(&eval), Verdict::Blocked { .. }));
 }
 
 #[test]
-fn renovate_package_json_with_package_lock_and_go_mod_with_go_sum_are_eligible() {
+fn renovate_npm_pnpm_and_go_manifest_lockfile_pairs_are_eligible() {
     let policy = allowed_policy();
     let checks = reusable_dep_review_checks();
     let req = required("all-green");
@@ -137,6 +170,36 @@ fn renovate_package_json_with_package_lock_and_go_mod_with_go_sum_are_eligible()
         }
     );
 
+    let pnpm_files = [
+        file("package.json", FileStatus::Modified),
+        file("pnpm-lock.yaml", FileStatus::Modified),
+    ];
+    let pnpm_diff = concat!(
+        "diff --git a/package.json b/package.json\n",
+        "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+        "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+        "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+        "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,6 +1,6 @@\n",
+        "       foo:\n",
+        "-        version: 1.2.3(react@18.0.0)\n+        version: 1.3.0(react@18.0.0)\n",
+        " packages:\n",
+        "-  foo@1.2.3:\n+  foo@1.3.0:\n",
+    );
+    assert_eq!(
+        evaluate(&input(
+            &policy,
+            npm_pull,
+            &pnpm_files,
+            pnpm_diff,
+            &checks,
+            &[],
+            &req
+        )),
+        Verdict::Eligible {
+            kind: AutoMergeKind::Renovate
+        }
+    );
+
     let go_pull = renovate_pull("fix(deps): update module example.com/mod to v1.2.4", 2);
     let go_files = [
         file("go.mod", FileStatus::Modified),
@@ -148,9 +211,9 @@ fn renovate_package_json_with_package_lock_and_go_mod_with_go_sum_are_eligible()
         "-\texample.com/mod v1.2.3 // indirect\n",
         "+\texample.com/mod v1.2.4 // indirect\n",
         "diff --git a/go.sum b/go.sum\n",
-        "--- a/go.sum\n+++ b/go.sum\n@@ -1 +1 @@\n",
-        "-example.com/mod v1.2.3 h1:old=\n",
-        "+example.com/mod v1.2.4 h1:new=\n",
+        "--- a/go.sum\n+++ b/go.sum\n@@ -1,2 +1,2 @@\n",
+        "-example.com/mod v1.2.3 h1:old=\n-example.com/mod v1.2.3/go.mod h1:oldm=\n",
+        "+example.com/mod v1.2.4 h1:new=\n+example.com/mod v1.2.4/go.mod h1:newm=\n",
     );
     assert_eq!(
         evaluate(&input(
@@ -169,12 +232,12 @@ fn renovate_package_json_with_package_lock_and_go_mod_with_go_sum_are_eligible()
 }
 
 #[test]
-fn non_renovate_and_unscoped_fix_and_zero_minor_stay_blocked() {
+fn non_renovate_unscoped_fix_zero_minor_and_manifest_smuggling_stay_blocked() {
     let cargo_files = [file("Cargo.toml", FileStatus::Modified)];
     let cargo_diff = concat!(
         "diff --git a/Cargo.toml b/Cargo.toml\n",
-        "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-        "-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+        "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+        " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
     );
     assert_static_blocked(
         facts("fix(deps): update rust crate toml_edit to v0.25.22", ""),
@@ -204,49 +267,30 @@ fn non_renovate_and_unscoped_fix_and_zero_minor_stay_blocked() {
             "-  \"version\": \"0.177.4\"\n+  \"version\": \"0.179.0\"\n",
         ),
     );
-}
 
-#[test]
-fn smuggled_manifest_changes_and_cargo_metadata_stay_blocked() {
-    let cargo_files = [file("Cargo.toml", FileStatus::Modified)];
     let cargo_pull = renovate_pull("fix(deps): update rust crate clap", 1);
     for bad_diff in [
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n",
             "-clap = { version = \"=4.6.10\", features = [\"derive\"] }\n",
             "+clap = { version = \"=4.6.11\", features = [\"derive\", \"evil\"] }\n",
         ),
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-version = \"1.0.0\"\n+version = \"1.0.1\"\n",
-        ),
-        concat!(
-            "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-rust-version = \"1.85.0\"\n+rust-version = \"1.86.0\"\n",
-        ),
-        concat!(
-            "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-package.version = \"1.0.0\"\n+package.version = \"1.1.0\"\n",
-        ),
-        concat!(
-            "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@ [package]\n",
-            "-custom-meta = \"1.0.0\"\n+custom-meta = \"1.0.1\"\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-rust-version = \"1.85.0\"\n+rust-version = \"1.86.0\"\n",
         ),
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
             "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
-            " [build-dependencies]\n",
-            "-cc = \"=1.2.0\"\n+cc = \"=1.2.1\"\n",
+            " [dependencies]\n-package.version = \"1.0.0\"\n+package.version = \"1.1.0\"\n",
         ),
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-toml_edit = \"=0.25.21\"\n+toml_edit = \"^0.25.22\"\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"^0.25.22\"\n",
         ),
     ] {
         assert_static_blocked(cargo_pull, &cargo_files, bad_diff);
@@ -282,10 +326,10 @@ fn unpaired_lockfiles_mismatched_dirs_and_gateway_crates_stay_blocked() {
         ],
         concat!(
             "diff --git a/b/Cargo.toml b/b/Cargo.toml\n",
-            "--- a/b/Cargo.toml\n+++ b/b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+            "--- a/b/Cargo.toml\n+++ b/b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
             "diff --git a/a/Cargo.lock b/a/Cargo.lock\n",
-            "--- a/a/Cargo.lock\n+++ a/a/Cargo.lock\n@@ -1 +1 @@\n",
+            "--- a/a/Cargo.lock\n+++ b/a/Cargo.lock\n@@ -1 +1 @@\n",
             "-checksum = \"aaaa\"\n+checksum = \"bbbb\"\n",
         ),
     );
@@ -294,14 +338,14 @@ fn unpaired_lockfiles_mismatched_dirs_and_gateway_crates_stay_blocked() {
         &[file("crates/app/Cargo.toml", FileStatus::Modified)],
         concat!(
             "diff --git a/crates/app/Cargo.toml b/crates/app/Cargo.toml\n",
-            "--- a/crates/app/Cargo.toml\n+++ b/crates/app/Cargo.toml\n@@ -1 +1 @@\n",
-            "-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+            "--- a/crates/app/Cargo.toml\n+++ b/crates/app/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
         ),
     );
 }
 
 #[test]
-fn paired_lockfile_foreign_host_and_unrelated_major_bump_stay_blocked() {
+fn paired_lockfile_attacks_stay_blocked_across_ecosystems() {
     assert_static_blocked(
         renovate_pull("chore(deps): update dependency ty to v0.0.115", 2),
         &[
@@ -327,20 +371,31 @@ fn paired_lockfile_foreign_host_and_unrelated_major_bump_stay_blocked() {
         file("Cargo.lock", FileStatus::Modified),
     ];
     for bad_lock in [
+        // Unrelated major bump masked by a neighbouring added crate in the same hunk.
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
             "diff --git a/Cargo.lock b/Cargo.lock\n",
-            "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,4 +1,4 @@\n",
-            " [[package]]\n",
-            " name = \"unrelated\"\n",
-            "-version = \"1.2.0\"\n+version = \"2.0.0\"\n",
+            "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,3 +1,7 @@\n",
+            " [[package]]\n name = \"foo\"\n-version = \"1.2.0\"\n+version = \"2.0.0\"\n",
+            "+\n+[[package]]\n+name = \"foo-macros\"\n+version = \"1.2.1\"\n",
         ),
+        // Duplicate crate names: a later patch bump cannot hide an earlier major bump.
         concat!(
             "diff --git a/Cargo.toml b/Cargo.toml\n",
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n",
-            "-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
+            "diff --git a/Cargo.lock b/Cargo.lock\n",
+            "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,6 +1,6 @@\n",
+            " [[package]]\n name = \"bar\"\n-version = \"1.2.0\"\n+version = \"2.0.0\"\n",
+            " [[package]]\n name = \"bar\"\n-version = \"3.0.0\"\n+version = \"3.0.1\"\n",
+        ),
+        // Git source smuggling in Cargo.lock.
+        concat!(
+            "diff --git a/Cargo.toml b/Cargo.toml\n",
+            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,2 @@\n",
+            " [dependencies]\n-toml_edit = \"=0.25.21\"\n+toml_edit = \"=0.25.22\"\n",
             "diff --git a/Cargo.lock b/Cargo.lock\n",
             "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1,2 +1,2 @@\n",
             "-source = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
@@ -348,6 +403,33 @@ fn paired_lockfile_foreign_host_and_unrelated_major_bump_stay_blocked() {
         ),
     ] {
         assert_static_blocked(cargo_pull, &cargo_files, bad_lock);
+    }
+
+    // Unrelated major bump in pnpm-lock.yaml (importers version: and packages key).
+    let pnpm_pull = renovate_pull("chore(deps): update dependency foo to v1.3.0", 2);
+    let pnpm_files = [
+        file("package.json", FileStatus::Modified),
+        file("pnpm-lock.yaml", FileStatus::Modified),
+    ];
+    for bad_pnpm in [
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,3 +1,3 @@\n",
+            "       bar:\n-        version: 1.0.0\n+        version: 2.0.0\n",
+        ),
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
+            " packages:\n-  bar@1.0.0:\n+  bar@2.0.0:\n",
+        ),
+    ] {
+        assert_static_blocked(pnpm_pull, &pnpm_files, bad_pnpm);
     }
 }
 

@@ -1,20 +1,26 @@
 //! Structural verification for paired lockfiles in Renovate pull requests.
 //!
 //! Ensures added lockfile lines never introduce non-canonical registry hosts, `git+` / `http://` /
-//! `file://` / `ssh://` / `path` sources, and that any existing package whose version changes in
-//! the lockfile also transitions by a patch or minor bump only.
+//! `file://` / `ssh://` / `path` sources, and that every bumped package in `Cargo.lock`,
+//! `uv.lock`, `package-lock.json`, `pnpm-lock.yaml`, or `go.sum` transitions by a unique patch or
+//! minor bump (failing closed on ambiguous multi-version updates of the same package).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::floors::RenovateEcosystem;
 use super::version_bump::Semver;
 
-/// Accumulates structural checks across paired lockfile hunks in one pull request diff.
-pub(crate) struct LockfileValidator {
-    hunk_index: usize,
-    current_pkg: Option<String>,
-    removed_versions: BTreeMap<(String, String), Semver>,
-    added_versions: BTreeMap<(String, String), Semver>,
+/// Lockfile serialization format used to parse package identities and versions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockfileFormat {
+    /// TOML lockfiles (`Cargo.lock`, `uv.lock`).
+    Toml,
+    /// npm JSON lockfiles (`package-lock.json`).
+    NpmJson,
+    /// pnpm YAML lockfiles (`pnpm-lock.yaml`).
+    PnpmYaml,
+    /// Go checksum files (`go.sum`).
+    GoSum,
 }
 
 /// Identifies the paired lockfile currently being inspected.
@@ -22,24 +28,70 @@ pub(crate) struct LockfileValidator {
 pub(crate) struct LockfileRef<'a> {
     pub(crate) path: &'a str,
     pub(crate) eco: RenovateEcosystem,
+    pub(crate) format: LockfileFormat,
+}
+
+/// Accumulates structural checks across paired lockfile hunks in one pull request diff.
+pub(crate) struct LockfileValidator {
+    hunk_index: usize,
+    removed_pkg: Option<String>,
+    added_pkg: Option<String>,
+    removed_versions: BTreeMap<(String, String), BTreeSet<Semver>>,
+    added_versions: BTreeMap<(String, String), BTreeSet<Semver>>,
+}
+
+const PNPM_RESERVED_KEYS: &[&str] = &[
+    "cpu",
+    "dependencies",
+    "devDependencies",
+    "engines",
+    "importers",
+    "integrity",
+    "lockfileVersion",
+    "optionalDependencies",
+    "os",
+    "overrides",
+    "packages",
+    "peerDependencies",
+    "peerDependenciesMeta",
+    "resolution",
+    "settings",
+    "snapshots",
+    "specifier",
+    "tarball",
+    "transitivePeerDependencies",
+    "version",
+];
+
+pub(crate) fn lockfile_format(path: &str) -> Option<LockfileFormat> {
+    match path.rsplit('/').next().unwrap_or(path) {
+        "Cargo.lock" | "uv.lock" => Some(LockfileFormat::Toml),
+        "package-lock.json" => Some(LockfileFormat::NpmJson),
+        "pnpm-lock.yaml" => Some(LockfileFormat::PnpmYaml),
+        "go.sum" => Some(LockfileFormat::GoSum),
+        _ => None,
+    }
 }
 
 pub(crate) fn new_validator() -> LockfileValidator {
     LockfileValidator {
         hunk_index: 0,
-        current_pkg: None,
+        removed_pkg: None,
+        added_pkg: None,
         removed_versions: BTreeMap::new(),
         added_versions: BTreeMap::new(),
     }
 }
 
 pub(crate) fn reset_file(state: &mut LockfileValidator) {
-    state.current_pkg = None;
+    state.removed_pkg = None;
+    state.added_pkg = None;
 }
 
 pub(crate) fn start_hunk(state: &mut LockfileValidator) {
     state.hunk_index += 1;
-    state.current_pkg = None;
+    state.removed_pkg = None;
+    state.added_pkg = None;
 }
 
 pub(crate) fn inspect_line(
@@ -48,10 +100,12 @@ pub(crate) fn inspect_line(
     line: &str,
 ) -> bool {
     if let Some(rest) = line.strip_prefix(' ') {
-        update_context(state, lock.eco, rest);
+        update_cursor(&mut state.removed_pkg, lock.format, rest);
+        update_cursor(&mut state.added_pkg, lock.format, rest);
         return true;
     }
     if let Some(rest) = line.strip_prefix('-') {
+        update_cursor(&mut state.removed_pkg, lock.format, rest);
         record_removed(state, lock, rest);
         return true;
     }
@@ -62,78 +116,174 @@ pub(crate) fn inspect_line(
 }
 
 pub(crate) fn finish(state: &LockfileValidator) -> bool {
-    state.removed_versions.iter().all(|(key, old)| {
+    state.removed_versions.iter().all(|(key, removed_set)| {
         state
             .added_versions
             .get(key)
-            .is_none_or(|new| *old == *new || old.is_patch_or_minor_to(*new))
+            .is_none_or(|added_set| unique_patch_or_minor_transition(removed_set, added_set))
     })
+}
+
+fn unique_patch_or_minor_transition(removed: &BTreeSet<Semver>, added: &BTreeSet<Semver>) -> bool {
+    if added.is_empty() {
+        return true;
+    }
+    if removed.len() != 1 || added.len() != 1 {
+        return false;
+    }
+    match (removed.iter().next(), added.iter().next()) {
+        (Some(old), Some(new)) => *old == *new || old.is_patch_or_minor_to(*new),
+        _ => false,
+    }
 }
 
 fn inspect_added_line(state: &mut LockfileValidator, lock: LockfileRef<'_>, rest: &str) -> bool {
     if !added_line_sources_allowed(lock.eco, rest) {
         return false;
     }
+    update_cursor(&mut state.added_pkg, lock.format, rest);
     record_added(state, lock, rest);
     true
 }
 
-fn update_context(state: &mut LockfileValidator, eco: RenovateEcosystem, line: &str) {
+fn update_cursor(cursor: &mut Option<String>, format: LockfileFormat, line: &str) {
     let trimmed = line.trim();
-    if matches!(eco, RenovateEcosystem::Cargo | RenovateEcosystem::Python) {
-        update_toml_context(state, trimmed);
-        return;
-    }
-    if eco == RenovateEcosystem::Npm
-        && let Some(pkg) = parse_npm_lock_pkg(trimmed)
-    {
-        state.current_pkg = Some(pkg.to_owned());
+    match format {
+        LockfileFormat::Toml => update_toml_cursor(cursor, trimmed),
+        LockfileFormat::NpmJson => update_npm_json_cursor(cursor, trimmed),
+        LockfileFormat::PnpmYaml => update_pnpm_cursor(cursor, trimmed),
+        LockfileFormat::GoSum => {}
     }
 }
 
-fn update_toml_context(state: &mut LockfileValidator, trimmed: &str) {
+fn update_toml_cursor(cursor: &mut Option<String>, trimmed: &str) {
     if trimmed == "[[package]]" {
-        state.current_pkg = None;
+        *cursor = None;
     } else if let Some(pkg) = parse_toml_name(trimmed) {
-        state.current_pkg = Some(pkg.to_owned());
+        *cursor = Some(pkg.to_owned());
+    }
+}
+
+fn update_npm_json_cursor(cursor: &mut Option<String>, trimmed: &str) {
+    if let Some(pkg) = parse_npm_lock_pkg(trimmed) {
+        *cursor = Some(pkg.to_owned());
+    }
+}
+
+fn update_pnpm_cursor(cursor: &mut Option<String>, trimmed: &str) {
+    if let Some((pkg, _)) = parse_pnpm_pkg_at_version(trimmed) {
+        *cursor = Some(pkg);
+    } else if let Some(pkg) = parse_pnpm_dep_block_key(trimmed) {
+        *cursor = Some(pkg.to_owned());
     }
 }
 
 fn record_removed(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str) {
-    if let Some((pkg_key, ver)) = extract_lock_version(state, lock.eco, line) {
+    if let Some((pkg_key, ver)) = extract_lock_version(
+        state.hunk_index,
+        state.removed_pkg.as_deref(),
+        lock.format,
+        line,
+    ) {
         state
             .removed_versions
-            .insert((lock.path.to_owned(), pkg_key), ver);
+            .entry((lock.path.to_owned(), pkg_key))
+            .or_default()
+            .insert(ver);
     }
 }
 
 fn record_added(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str) {
-    if let Some((pkg_key, ver)) = extract_lock_version(state, lock.eco, line) {
+    if let Some((pkg_key, ver)) = extract_lock_version(
+        state.hunk_index,
+        state.added_pkg.as_deref(),
+        lock.format,
+        line,
+    ) {
         state
             .added_versions
-            .insert((lock.path.to_owned(), pkg_key), ver);
+            .entry((lock.path.to_owned(), pkg_key))
+            .or_default()
+            .insert(ver);
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "passes hunk fallback, per-side cursor, format, and trimmed line explicitly"
+)]
 fn extract_lock_version(
-    state: &LockfileValidator,
-    eco: RenovateEcosystem,
+    hunk_index: usize,
+    cursor: Option<&str>,
+    format: LockfileFormat,
     line: &str,
 ) -> Option<(String, Semver)> {
     let trimmed = line.trim();
-    if eco == RenovateEcosystem::Go {
-        return parse_go_sum_version(trimmed);
+    match format {
+        LockfileFormat::GoSum => parse_go_sum_version(trimmed),
+        LockfileFormat::PnpmYaml => parse_pnpm_version(hunk_index, cursor, trimmed),
+        LockfileFormat::Toml => {
+            let ver = parse_toml_version(trimmed)?;
+            Some((cursor_key(hunk_index, cursor), ver))
+        }
+        LockfileFormat::NpmJson => {
+            let ver = parse_json_version_field(trimmed)?;
+            Some((cursor_key(hunk_index, cursor), ver))
+        }
     }
-    let ver = match eco {
-        RenovateEcosystem::Cargo | RenovateEcosystem::Python => parse_toml_version(trimmed)?,
-        RenovateEcosystem::Npm => parse_json_version_field(trimmed)?,
-        RenovateEcosystem::Go => return None,
-    };
-    let key = state
-        .current_pkg
-        .clone()
-        .unwrap_or_else(|| format!("hunk#{}", state.hunk_index));
-    Some((key, ver))
+}
+
+fn cursor_key(hunk_index: usize, cursor: Option<&str>) -> String {
+    cursor.map_or_else(|| format!("hunk#{hunk_index}"), str::to_owned)
+}
+
+fn parse_pnpm_version(
+    hunk_index: usize,
+    cursor: Option<&str>,
+    trimmed: &str,
+) -> Option<(String, Semver)> {
+    if let Some(entry) = parse_pnpm_pkg_at_version(trimmed) {
+        return Some(entry);
+    }
+    let rest = trimmed.strip_prefix("version:")?.trim();
+    let unquoted = strip_yaml_quotes(rest);
+    let ver = parse_lock_semver(strip_pnpm_peers(unquoted))?;
+    Some((cursor_key(hunk_index, cursor), ver))
+}
+
+fn parse_pnpm_pkg_at_version(trimmed: &str) -> Option<(String, Semver)> {
+    let key = trimmed.strip_suffix(':')?;
+    let unquoted = strip_yaml_quotes(key).trim_start_matches('/');
+    let without_peers = strip_pnpm_peers(unquoted);
+    let (name, raw_ver) = without_peers.rsplit_once('@')?;
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let ver = parse_lock_semver(raw_ver)?;
+    Some((name.to_owned(), ver))
+}
+
+fn parse_pnpm_dep_block_key(trimmed: &str) -> Option<&str> {
+    let key = trimmed.strip_suffix(':')?;
+    let unquoted = strip_yaml_quotes(key);
+    if unquoted.is_empty()
+        || unquoted.contains(char::is_whitespace)
+        || PNPM_RESERVED_KEYS.contains(&unquoted)
+    {
+        return None;
+    }
+    Some(unquoted)
+}
+
+fn strip_yaml_quotes(raw: &str) -> &str {
+    raw.strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .or_else(|| raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+        .unwrap_or(raw)
+}
+
+fn strip_pnpm_peers(raw: &str) -> &str {
+    raw.split('(').next().unwrap_or(raw)
 }
 
 fn parse_toml_name(trimmed: &str) -> Option<&str> {

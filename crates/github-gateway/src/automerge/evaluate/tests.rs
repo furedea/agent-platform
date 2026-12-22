@@ -1,6 +1,12 @@
+use std::sync::LazyLock;
+
 use super::*;
+use crate::automerge::CargoManifestPair;
 use crate::automerge::policy::Policy;
 use github_gateway_protocol::{FileStatus, NonEmptyText};
+
+static EMPTY_CARGO_MANIFESTS: LazyLock<BTreeMap<String, CargoManifestPair>> =
+    LazyLock::new(BTreeMap::new);
 
 mod policy;
 mod renovate;
@@ -65,6 +71,7 @@ fn input<'a>(
         pull,
         files,
         diff,
+        cargo_manifests: &EMPTY_CARGO_MANIFESTS,
         checks,
         statuses,
         required_checks: required,

@@ -87,7 +87,11 @@ fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
     kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)
         && author_ok
-        && all_bumps_are_patch_or_minor_for_files(analysis.input.diff, analysis.input.files)
+        && all_bumps_are_patch_or_minor_for_files(
+            analysis.input.diff,
+            analysis.input.files,
+            analysis.input.cargo_manifests,
+        )
         && c_paths_eligible
 }
 

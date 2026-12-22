@@ -14,3 +14,4 @@ pub(crate) mod version_bump;
 pub(crate) use evaluate::{
     CheckRun, CommitStatus, EvaluationInput, PullRequestFacts, RequiredChecks, Verdict, evaluate,
 };
+pub(crate) use manifest_parser::CargoManifestPair;

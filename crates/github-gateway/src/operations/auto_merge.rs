@@ -25,8 +25,8 @@ mod github;
 mod merge;
 
 use github::{
-    fetch_checks, fetch_files, fetch_rules, fetch_statuses, fetch_unresolved_threads,
-    parse_required_checks, validate_diff_complete,
+    fetch_cargo_manifests, fetch_checks, fetch_files, fetch_rules, fetch_statuses,
+    fetch_unresolved_threads, parse_required_checks, validate_diff_complete,
 };
 
 /// The parsed pull request metadata the evaluation and audit need.
@@ -171,6 +171,7 @@ async fn inspect(target: &MergeTarget<'_>, scope: Inspection) -> Outcome<Verdict
     let files = fetch_files(runner.github, &path, pull).await?;
     let diff = runner.github.get_diff(&path, runner.max_bytes).await?;
     validate_diff_complete(&diff, &files)?;
+    let cargo_manifests = fetch_cargo_manifests(target, &files).await?;
     let empty = automerge::RequiredChecks::default();
     let input = EvaluationInput {
         policy: runner.policy,
@@ -179,6 +180,7 @@ async fn inspect(target: &MergeTarget<'_>, scope: Inspection) -> Outcome<Verdict
         pull: pull.facts(),
         files: &files,
         diff: &diff,
+        cargo_manifests: &cargo_manifests,
         checks: &[],
         statuses: &[],
         required_checks: &empty,

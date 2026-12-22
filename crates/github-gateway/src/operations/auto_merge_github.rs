@@ -1,9 +1,14 @@
-use github_gateway_protocol::{PrFile, Repository};
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use github_gateway_protocol::{FileStatus, PrFile, Repository};
 use serde_json::{Value, json};
 
 use super::super::{from_github, without_nulls};
-use super::{ParsedPull, nonempty_string_at, optional_string_at};
-use crate::automerge::RequiredChecks;
+use super::{MergeTarget, ParsedPull, nonempty_string_at, optional_string_at};
+use crate::automerge::floors::{RenovateEcosystem, renovate_manifest_ecosystem};
+use crate::automerge::{CargoManifestPair, RequiredChecks};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{GithubClient, encode_segment, get_pages, repo_path};
 
@@ -84,6 +89,67 @@ pub(super) fn validate_diff_complete(diff: &str, files: &[PrFile]) -> Outcome<()
         ));
     }
     Ok(())
+}
+
+pub(super) async fn fetch_cargo_manifests(
+    target: &MergeTarget<'_>,
+    files: &[PrFile],
+) -> Outcome<BTreeMap<String, CargoManifestPair>> {
+    if !target.pull.facts().is_renovate() {
+        return Ok(BTreeMap::new());
+    }
+    let mut manifests = BTreeMap::new();
+    for path in files.iter().filter_map(modified_cargo_path) {
+        let base = fetch_file_text(target, path, &target.pull.base_sha).await?;
+        let head = fetch_file_text(target, path, target.pull.head_oid.as_str()).await?;
+        manifests.insert(path.to_owned(), CargoManifestPair { base, head });
+    }
+    Ok(manifests)
+}
+
+fn modified_cargo_path(file: &PrFile) -> Option<&str> {
+    (file.status == FileStatus::Modified
+        && renovate_manifest_ecosystem(file.path.as_str()) == Some(RenovateEcosystem::Cargo))
+    .then_some(file.path.as_str())
+}
+
+async fn fetch_file_text(
+    target: &MergeTarget<'_>,
+    file_path: &str,
+    git_ref: &str,
+) -> Outcome<String> {
+    let encoded_path = file_path
+        .split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    let endpoint = repo_path(
+        &target.params.repository,
+        &format!("/contents/{encoded_path}?ref={}", encode_segment(git_ref)),
+    );
+    let body = target.runner.github.get(&endpoint).await?;
+    decode_content_file(&body, target.runner.max_bytes)
+}
+
+fn decode_content_file(body: &Value, max_bytes: usize) -> Outcome<String> {
+    if body.get("type").and_then(Value::as_str) != Some("file")
+        || body.get("encoding").and_then(Value::as_str) != Some("base64")
+    {
+        return Err(Refusal::unavailable(
+            "GitHub did not return a base64-encoded manifest file",
+        ));
+    }
+    let raw = nonempty_string_at(body, "/content")?;
+    let compact: String = raw.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
+    let bytes = STANDARD
+        .decode(compact)
+        .map_err(|_| Refusal::internal("GitHub returned invalid base64 for manifest file"))?;
+    if bytes.len() > max_bytes {
+        return Err(Refusal::unavailable(
+            "manifest file exceeds the maximum inspected size",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| Refusal::unavailable("manifest file is not valid UTF-8"))
 }
 
 pub(super) async fn fetch_checks(

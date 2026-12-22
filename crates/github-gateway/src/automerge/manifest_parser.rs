@@ -1,7 +1,17 @@
-//! Strict line-level dependency version parsers for Renovate manifest files.
+//! Strict line-level dependency version parsers and Cargo TOML table lookup for Renovate manifests.
 
 use super::floors::{RenovateEcosystem, renovate_manifest_ecosystem};
 use super::version_bump::Semver;
+
+/// Full base and head contents of a modified `Cargo.toml`, used to resolve the exact enclosing
+/// TOML table of every changed line instead of relying on diff hunk context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CargoManifestPair {
+    /// Content of the manifest at the pull request base SHA.
+    pub(crate) base: String,
+    /// Content of the manifest at the pull request head SHA.
+    pub(crate) head: String,
+}
 
 const CARGO_METADATA_KEYS: &[&str] = &[
     "authors",
@@ -32,18 +42,50 @@ pub(crate) fn extract_named_version(manifest: &str, line: &str) -> Option<(Strin
     }
 }
 
-pub(crate) fn cargo_hunk_section_allowed(line: &str) -> Option<bool> {
+/// Parses `@@ -old_start[,old_len] +new_start[,new_len] @@` into 1-based `(old_start, new_start)`.
+pub(crate) fn parse_hunk_starts(line: &str) -> Option<(usize, usize)> {
     let rest = line.strip_prefix("@@ ")?;
-    let (_, header) = rest.split_once("@@")?;
-    let trimmed = header.trim();
-    is_toml_table_header(trimmed).then(|| is_allowed_cargo_table(trimmed))
+    let (ranges, _) = rest.split_once(" @@")?;
+    let mut parts = ranges.split_whitespace();
+    let old_part = parts.next()?.strip_prefix('-')?;
+    let new_part = parts.next()?.strip_prefix('+')?;
+    let old_start = old_part.split(',').next()?.parse::<usize>().ok()?;
+    let new_start = new_part.split(',').next()?.parse::<usize>().ok()?;
+    Some((old_start, new_start))
+}
+
+/// Returns whether 1-based `line_no` inside `content` lies inside an allowed Cargo dependency table.
+pub(crate) fn cargo_line_in_allowed_table(content: &str, line_no: usize) -> bool {
+    if line_no == 0 {
+        return false;
+    }
+    let mut current: Option<&str> = None;
+    let mut seen_lines = 0usize;
+    for line in content.lines().take(line_no) {
+        seen_lines += 1;
+        current = next_toml_header(line).or(current);
+    }
+    seen_lines == line_no && current.is_some_and(is_allowed_cargo_table)
+}
+
+fn next_toml_header(line: &str) -> Option<&str> {
+    let trimmed = strip_toml_comment(line).trim();
+    let is_header =
+        is_toml_table_header(trimmed) || (trimmed.starts_with("[[") && trimmed.ends_with("]]"));
+    is_header.then_some(trimmed)
 }
 
 pub(crate) fn update_cargo_section(context_line: &str, slot: &mut Option<bool>) {
-    let trimmed = context_line.trim();
+    let trimmed = strip_toml_comment(context_line).trim();
     if is_toml_table_header(trimmed) {
         *slot = Some(is_allowed_cargo_table(trimmed));
+    } else if trimmed.starts_with("[[") && trimmed.ends_with("]]") {
+        *slot = Some(false);
     }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    line.split('#').next().unwrap_or(line)
 }
 
 fn is_toml_table_header(trimmed: &str) -> bool {
