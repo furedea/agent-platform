@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/furedea/agent-platform/compare/v0.7.0...v0.7.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **automerge:** support manifest+lockfile Renovate PRs and reusable dependency-review ([#53](https://github.com/furedea/agent-platform/issues/53)) ([c5f745c](https://github.com/furedea/agent-platform/commit/c5f745c22b222e908273fd37ea65173cd6748a6f))
+
 ## [0.7.0](https://github.com/furedea/agent-platform/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
