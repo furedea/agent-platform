@@ -46,29 +46,6 @@ enum LockVersionLine {
     Invalid,
 }
 
-const PNPM_RESERVED_KEYS: &[&str] = &[
-    "cpu",
-    "dependencies",
-    "devDependencies",
-    "engines",
-    "importers",
-    "integrity",
-    "lockfileVersion",
-    "optionalDependencies",
-    "os",
-    "overrides",
-    "packages",
-    "peerDependencies",
-    "peerDependenciesMeta",
-    "resolution",
-    "settings",
-    "snapshots",
-    "specifier",
-    "tarball",
-    "transitivePeerDependencies",
-    "version",
-];
-
 pub(crate) fn lockfile_format(path: &str) -> Option<LockfileFormat> {
     match path.rsplit('/').next().unwrap_or(path) {
         "Cargo.lock" | "uv.lock" => Some(LockfileFormat::Toml),
@@ -143,7 +120,7 @@ fn unique_patch_or_minor_transition(removed: &BTreeSet<Semver>, added: &BTreeSet
 }
 
 fn inspect_added_line(state: &mut LockfileValidator, lock: LockfileRef<'_>, rest: &str) -> bool {
-    if !added_line_sources_allowed(lock.eco, rest) {
+    if !added_line_sources_allowed(lock, rest) {
         return false;
     }
     update_cursor(&mut state.added_pkg, lock.format, rest);
@@ -314,13 +291,31 @@ fn parse_pnpm_pkg_at_version(trimmed: &str) -> LockVersionLine {
 fn parse_pnpm_dep_block_key(trimmed: &str) -> Option<&str> {
     let key = trimmed.strip_suffix(':')?;
     let unquoted = strip_yaml_quotes(key);
-    if unquoted.is_empty()
-        || unquoted.contains(char::is_whitespace)
-        || PNPM_RESERVED_KEYS.contains(&unquoted)
-    {
-        return None;
-    }
-    Some(unquoted)
+    let reserved = matches!(
+        unquoted,
+        "cpu"
+            | "dependencies"
+            | "devDependencies"
+            | "engines"
+            | "importers"
+            | "integrity"
+            | "lockfileVersion"
+            | "optionalDependencies"
+            | "os"
+            | "overrides"
+            | "packages"
+            | "peerDependencies"
+            | "peerDependenciesMeta"
+            | "resolution"
+            | "settings"
+            | "snapshots"
+            | "specifier"
+            | "tarball"
+            | "transitivePeerDependencies"
+            | "version"
+    );
+    (!unquoted.is_empty() && !unquoted.contains(char::is_whitespace) && !reserved)
+        .then_some(unquoted)
 }
 
 fn strip_yaml_quotes(raw: &str) -> &str {
@@ -366,37 +361,71 @@ fn parse_lock_semver(raw: &str) -> Option<Semver> {
     Semver::parse(core)
 }
 
-fn added_line_sources_allowed(eco: RenovateEcosystem, line: &str) -> bool {
+fn added_line_sources_allowed(lock: LockfileRef<'_>, line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    if contains_forbidden_source(&lower) || !required_https_fields_present(&lower) {
+    if contains_forbidden_source(&lower)
+        || !required_https_fields_present(&lower)
+        || (lock.format == LockfileFormat::PnpmYaml && contains_forbidden_pnpm_resolution(&lower))
+    {
         return false;
     }
-    if !is_source_bearing_line(eco, &lower) {
+    if !is_source_bearing_line(lock, &lower) {
         return true;
     }
     lower
         .split("https://")
         .skip(1)
         .map(extract_url_token)
-        .all(|token| https_authority_allowed(eco, token))
+        .all(|token| https_authority_allowed(lock.eco, token))
 }
 
-fn is_source_bearing_line(eco: RenovateEcosystem, lower: &str) -> bool {
+fn is_source_bearing_line(lock: LockfileRef<'_>, lower: &str) -> bool {
     let trimmed = lower.trim();
-    match eco {
+    match lock.eco {
         RenovateEcosystem::Npm => {
             trimmed.starts_with("\"resolved\":")
-                || trimmed.starts_with("tarball:")
-                || trimmed.starts_with("registry:")
-                || trimmed.starts_with("source:")
+                || ["resolution", "tarball", "repo", "registry", "source"]
+                    .iter()
+                    .any(|key| starts_with_yaml_key(trimmed, key))
         }
         RenovateEcosystem::Cargo => trimmed.starts_with("source ="),
         RenovateEcosystem::Python | RenovateEcosystem::Go => true,
     }
 }
 
+fn contains_forbidden_pnpm_resolution(lower: &str) -> bool {
+    let trimmed = lower.trim();
+    if starts_with_yaml_key(trimmed, "resolution") {
+        return ["repo", "directory", "type"]
+            .iter()
+            .any(|key| has_yaml_mapping_key(trimmed, key));
+    }
+    starts_with_yaml_key(trimmed, "repo") || is_forbidden_pnpm_type(trimmed)
+}
+
+fn is_forbidden_pnpm_type(trimmed: &str) -> bool {
+    starts_with_yaml_key(trimmed, "type")
+        && trimmed
+            .split_once(':')
+            .is_some_and(|(_, val)| matches!(strip_yaml_quotes(val.trim()), "git" | "directory"))
+}
+
+fn starts_with_yaml_key(trimmed: &str, key: &str) -> bool {
+    let stripped = trimmed.strip_prefix(['"', '\'']).unwrap_or(trimmed);
+    stripped
+        .strip_prefix(key)
+        .is_some_and(|rest| rest.trim_start_matches(['"', '\'', ' ']).starts_with(':'))
+}
+
+fn has_yaml_mapping_key(lower: &str, key: &str) -> bool {
+    lower.match_indices(key).any(|(idx, _)| {
+        let after = lower.get(idx + key.len()..).unwrap_or("");
+        is_value_boundary(lower, idx) && after.trim_start_matches(['"', '\'', ' ']).starts_with(':')
+    })
+}
+
 fn contains_forbidden_source(lower: &str) -> bool {
-    const VALUE_SCHEMES: &[&str] = &[
+    [
         "file:",
         "git+",
         "git://",
@@ -406,16 +435,19 @@ fn contains_forbidden_source(lower: &str) -> bool {
         "github:",
         "gitlab:",
         "bitbucket:",
-    ];
-    VALUE_SCHEMES
+    ]
+    .iter()
+    .any(|scheme| has_value_prefix(lower, scheme))
+        || [
+            "git =",
+            "path =",
+            "\"path\":",
+            "editable =",
+            "\"link\": true",
+            "\"link\":true",
+        ]
         .iter()
-        .any(|scheme| has_value_prefix(lower, scheme))
-        || lower.contains("git =")
-        || lower.contains("path =")
-        || lower.contains("\"path\":")
-        || lower.contains("editable =")
-        || lower.contains("\"link\": true")
-        || lower.contains("\"link\":true")
+        .any(|needle| lower.contains(needle))
 }
 
 fn has_value_prefix(lower: &str, scheme: &str) -> bool {
@@ -437,7 +469,10 @@ fn is_value_delimiter(prev: char) -> bool {
 
 fn required_https_fields_present(lower: &str) -> bool {
     let trimmed = lower.trim();
-    let needs_https = trimmed.starts_with("\"resolved\":") || trimmed.starts_with("tarball:");
+    let needs_https = trimmed.starts_with("\"resolved\":")
+        || starts_with_yaml_key(trimmed, "tarball")
+        || (starts_with_yaml_key(trimmed, "resolution")
+            && has_yaml_mapping_key(trimmed, "tarball"));
     !needs_https || trimmed.contains("https://")
 }
 

@@ -213,6 +213,7 @@ fn renovate_npm_pnpm_and_go_manifest_lockfile_pairs_are_eligible() {
         "-        version: 1.2.3(react@18.0.0)\n+        version: 1.3.0(react@18.0.0)\n",
         " packages:\n",
         "-  foo@1.2.3:\n+  foo@1.3.0:\n",
+        "+    resolution: {integrity: sha512-new, tarball: https://registry.npmjs.org/foo/-/foo-1.3.0.tgz}\n",
         "+    dependencies:\n+      vfile: 6.0.3\n+      terminal-link: 3.0.0\n",
     );
     assert_eq!(

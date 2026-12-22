@@ -74,7 +74,10 @@ fn paired_lockfile_attacks_stay_blocked_across_ecosystems() {
     ] {
         assert_static_blocked(cargo_pull, &cargo_files, bad_lock);
     }
+}
 
+#[test]
+fn pnpm_lockfile_attacks_stay_blocked() {
     let pnpm_pull = renovate_pull("chore(deps): update dependency foo to v1.3.0", 2);
     let pnpm_files = [
         file("package.json", FileStatus::Modified),
@@ -96,6 +99,42 @@ fn paired_lockfile_attacks_stay_blocked_across_ecosystems() {
             "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
             "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
             " packages:\n-  bar@1.0.0:\n+  bar@2.0.0:\n",
+        ),
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
+            "   foo@1.3.0:\n",
+            "+    resolution: {integrity: sha512-x, tarball: https://evil.example/foo-1.3.0.tgz}\n",
+        ),
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
+            "   foo@1.3.0:\n",
+            "+    resolution: {commit: abc123, repo: https://github.com/attacker/x.git, type: git}\n",
+        ),
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
+            "   foo@1.3.0:\n",
+            "+    resolution: {tarball: ./evil.tgz}\n",
+        ),
+        concat!(
+            "diff --git a/package.json b/package.json\n",
+            "--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n",
+            "-  \"foo\": \"^1.2.3\"\n+  \"foo\": \"^1.3.0\"\n",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n",
+            "--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1,2 +1,2 @@\n",
+            "   foo@1.3.0:\n",
+            "+    resolution: {directory: ../evil, type: directory}\n",
         ),
     ] {
         assert_static_blocked(pnpm_pull, &pnpm_files, bad_pnpm);
