@@ -6,6 +6,8 @@ pub(crate) mod evaluate;
 pub(crate) mod floors;
 pub(crate) mod glob;
 pub(crate) mod limits;
+mod lockfile;
+mod manifest_parser;
 pub(crate) mod policy;
 pub(crate) mod version_bump;
 

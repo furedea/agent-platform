@@ -1,15 +1,25 @@
 //! Version-bump classifier for the Category C Renovate exception.
 //!
-//! Fails closed: every added or removed line in the diff must carry a recognisable
-//! `(dependency_name, semver)` entry, removed and added sets must match by dependency identity
-//! (no package swaps or reordered mismatches), and every transition must be a non-breaking patch
-//! or minor bump (`0.x` allows patch bumps only).
+//! Fails closed:
+//! - In manifest files (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`), every added or
+//!   removed line must carry a recognisable dependency `(identity, semver)` entry, removed and
+//!   added sets must match 1-to-1 by dependency identity (no swaps, metadata edits, or smuggled
+//!   fields), and every transition must be a non-breaking patch or minor bump (`0.x` allows patch
+//!   bumps only).
+//! - In paired modified lockfiles (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`,
+//!   `go.sum`), every added URL/source must stay on that ecosystem's canonical HTTPS registry host
+//!   (rejecting `git+`, `http://`, `file://`, `ssh://`, `path`, and foreign hosts), and any bumped
+//!   lockfile package version must also be patch or minor.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use github_gateway_protocol::{FileStatus, PrFile};
 
 use super::floors::{RenovateEcosystem, renovate_lockfile_ecosystem, renovate_manifest_ecosystem};
+use super::lockfile::{self, LockfileRef, LockfileValidator};
+use super::manifest_parser::{
+    cargo_hunk_section_allowed, extract_named_version, update_cargo_section,
+};
 
 /// Simple `major.minor.patch` triple.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +69,9 @@ fn parse_semver(raw: &str) -> Option<Semver> {
 struct BumpCollector<'a> {
     in_hunk: bool,
     current_manifest: Option<String>,
+    cargo_section_allowed: Option<bool>,
     paired_lockfiles: &'a BTreeSet<String>,
+    lockfile_validator: LockfileValidator,
     removed: BTreeMap<(String, String), Semver>,
     added: BTreeMap<(String, String), Semver>,
 }
@@ -160,12 +172,17 @@ fn collect_bumps(diff: &str, paired_lockfiles: &BTreeSet<String>) -> Option<Coll
     let mut state = BumpCollector {
         in_hunk: false,
         current_manifest: None,
+        cargo_section_allowed: None,
         paired_lockfiles,
+        lockfile_validator: lockfile::new_validator(),
         removed: BTreeMap::new(),
         added: BTreeMap::new(),
     };
 
     if !diff.lines().all(|line| collect_bump_line(line, &mut state)) {
+        return None;
+    }
+    if !lockfile::finish(&state.lockfile_validator) {
         return None;
     }
     Some(CollectedBumps {
@@ -177,11 +194,15 @@ fn collect_bumps(diff: &str, paired_lockfiles: &BTreeSet<String>) -> Option<Coll
 fn collect_bump_line(line: &str, state: &mut BumpCollector<'_>) -> bool {
     if line.starts_with("diff --git ") {
         state.in_hunk = false;
+        state.cargo_section_allowed = None;
+        lockfile::reset_file(&mut state.lockfile_validator);
         state.current_manifest = manifest_from_git_header(line);
         return true;
     }
     if line.starts_with("@@ ") {
         state.in_hunk = true;
+        state.cargo_section_allowed = cargo_hunk_section_allowed(line);
+        lockfile::start_hunk(&mut state.lockfile_validator);
         return true;
     }
     if !state.in_hunk {
@@ -192,15 +213,47 @@ fn collect_bump_line(line: &str, state: &mut BumpCollector<'_>) -> bool {
         return false;
     };
     if state.paired_lockfiles.contains(&manifest) {
+        return inspect_paired_lockfile(&manifest, line, &mut state.lockfile_validator);
+    }
+    collect_manifest_hunk_line(&manifest, line, state)
+}
+
+fn inspect_paired_lockfile(manifest: &str, line: &str, validator: &mut LockfileValidator) -> bool {
+    let Some(eco) = renovate_lockfile_ecosystem(manifest) else {
+        return false;
+    };
+    lockfile::inspect_line(
+        validator,
+        LockfileRef {
+            path: manifest,
+            eco,
+        },
+        line,
+    )
+}
+
+fn collect_manifest_hunk_line(manifest: &str, line: &str, state: &mut BumpCollector<'_>) -> bool {
+    let is_cargo = renovate_manifest_ecosystem(manifest) == Some(RenovateEcosystem::Cargo);
+    if let Some(rest) = line.strip_prefix(' ') {
+        maybe_update_cargo_section(is_cargo, rest, &mut state.cargo_section_allowed);
         return true;
     }
+    if is_cargo && state.cargo_section_allowed == Some(false) {
+        return false;
+    }
     if let Some(rest) = line.strip_prefix('-') {
-        return insert_named_version(&manifest, rest, &mut state.removed);
+        return insert_named_version(manifest, rest, &mut state.removed);
     }
     if let Some(rest) = line.strip_prefix('+') {
-        return insert_named_version(&manifest, rest, &mut state.added);
+        return insert_named_version(manifest, rest, &mut state.added);
     }
     true
+}
+
+fn maybe_update_cargo_section(is_cargo: bool, context_line: &str, slot: &mut Option<bool>) {
+    if is_cargo {
+        update_cargo_section(context_line, slot);
+    }
 }
 
 /// The destination path of a `diff --git a/<path> b/<path>` header, as a manifest fallback.
@@ -227,122 +280,6 @@ fn insert_named_version(
         return false;
     };
     target.insert((manifest.to_owned(), name), ver).is_none()
-}
-
-fn extract_named_version(manifest: &str, line: &str) -> Option<(String, Semver)> {
-    let trimmed = line.trim();
-    match renovate_manifest_ecosystem(manifest) {
-        Some(RenovateEcosystem::Npm) => extract_json_version(trimmed),
-        Some(RenovateEcosystem::Go) => extract_go_mod_version(trimmed),
-        Some(RenovateEcosystem::Python) => extract_pyproject_version(trimmed),
-        Some(RenovateEcosystem::Cargo) => extract_cargo_toml_version(trimmed),
-        None => extract_json_version(trimmed).or_else(|| extract_go_mod_version(trimmed)),
-    }
-}
-
-fn extract_json_version(trimmed: &str) -> Option<(String, Semver)> {
-    let (lhs, rhs) = trimmed.split_once("\": \"")?;
-    let name = lhs.strip_prefix('"')?;
-    let ver_str = rhs.strip_suffix(',').unwrap_or(rhs).strip_suffix('"')?;
-    if name.is_empty()
-        || name == "version"
-        || name.contains('"')
-        || ver_str.contains(['"', ',', ' ', '\t'])
-    {
-        return None;
-    }
-    Semver::parse(ver_str).map(|ver| (name.to_owned(), ver))
-}
-
-fn extract_go_mod_version(trimmed: &str) -> Option<(String, Semver)> {
-    let (body, suffix) = match trimmed.split_once("//") {
-        Some((head, comment)) if comment.trim() == "indirect" => (head.trim(), " // indirect"),
-        Some(_) => return None,
-        None => (trimmed, ""),
-    };
-    let mut words = body.split_whitespace();
-    let module = words.next()?;
-    let maybe_ver = words.next()?;
-    if words.next().is_none() && maybe_ver.starts_with('v') {
-        return Semver::parse(maybe_ver).map(|ver| (format!("{module}{suffix}"), ver));
-    }
-    None
-}
-
-fn extract_pyproject_version(trimmed: &str) -> Option<(String, Semver)> {
-    let (no_comma, comma) = match trimmed.strip_suffix(',') {
-        Some(rest) => (rest, ","),
-        None => (trimmed, ""),
-    };
-    let quote = no_comma
-        .chars()
-        .next()
-        .filter(|ch| matches!(ch, '"' | '\''))?;
-    let inner = no_comma.strip_prefix(quote)?.strip_suffix(quote)?;
-    if inner.contains(['"', '\'', ' ', '\t', '@', ';']) {
-        return None;
-    }
-    let (name, op, ver_raw) = split_pep508_spec(inner)?;
-    if name.is_empty() {
-        return None;
-    }
-    let ver = Semver::parse(ver_raw)?;
-    Some((format!("{quote}{name}{op}\0{quote}{comma}"), ver))
-}
-
-fn split_pep508_spec(spec: &str) -> Option<(&str, &'static str, &str)> {
-    ["==", ">=", "~=", "^"]
-        .into_iter()
-        .find_map(|op| spec.split_once(op).map(|(name, ver)| (name, op, ver)))
-}
-
-fn extract_cargo_toml_version(trimmed: &str) -> Option<(String, Semver)> {
-    if trimmed.contains(" = {") {
-        return parse_cargo_inline_table(trimmed);
-    }
-    let (lhs, rhs) = trimmed.split_once(" = \"")?;
-    parse_cargo_simple(lhs, rhs)
-}
-
-fn parse_cargo_simple(lhs: &str, rhs: &str) -> Option<(String, Semver)> {
-    let name = lhs.trim();
-    let ver_str = rhs.strip_suffix('"')?;
-    if !is_cargo_dep_key(name) || ver_str.contains(['"', ' ', '\t']) {
-        return None;
-    }
-    let prefix_op = ver_str
-        .chars()
-        .next()
-        .filter(|ch| matches!(ch, '=' | '^' | '~'));
-    let ver = Semver::parse(ver_str)?;
-    Some((format!("{name}={prefix_op:?}"), ver))
-}
-
-fn parse_cargo_inline_table(trimmed: &str) -> Option<(String, Semver)> {
-    let (dep_lhs, table_rhs) = trimmed.split_once(" = {")?;
-    let name = dep_lhs.trim();
-    if !is_cargo_dep_key(name) || !table_rhs.ends_with('}') {
-        return None;
-    }
-    let (before, after_key) = trimmed.split_once("version = \"")?;
-    let (ver_str, after_ver) = after_key.split_once('"')?;
-    if ver_str.contains([' ', '\t', ',']) {
-        return None;
-    }
-    let prefix_op = ver_str
-        .chars()
-        .next()
-        .filter(|ch| matches!(ch, '=' | '^' | '~'));
-    let ver = Semver::parse(ver_str)?;
-    Some((format!("{before}\0{prefix_op:?}\0{after_ver}"), ver))
-}
-
-fn is_cargo_dep_key(name: &str) -> bool {
-    !name.is_empty()
-        && name != "version"
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 #[cfg(test)]
