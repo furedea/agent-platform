@@ -1,9 +1,14 @@
-use github_gateway_protocol::{PrFile, Repository};
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use github_gateway_protocol::{FileStatus, PrFile, Repository};
 use serde_json::{Value, json};
 
 use super::super::{from_github, without_nulls};
-use super::{ParsedPull, nonempty_string_at, optional_string_at};
-use crate::automerge::RequiredChecks;
+use super::{MergeTarget, ParsedPull, nonempty_string_at, optional_string_at};
+use crate::automerge::floors::{RenovateEcosystem, renovate_manifest_ecosystem};
+use crate::automerge::{RequiredChecks, TomlManifestPair};
 use crate::error::{Outcome, Refusal};
 use crate::github_client::{GithubClient, encode_segment, get_pages, repo_path};
 
@@ -84,6 +89,87 @@ pub(super) fn validate_diff_complete(diff: &str, files: &[PrFile]) -> Outcome<()
         ));
     }
     Ok(())
+}
+
+pub(super) async fn fetch_toml_manifests(
+    target: &MergeTarget<'_>,
+    files: &[PrFile],
+) -> Outcome<BTreeMap<String, TomlManifestPair>> {
+    if !target.pull.facts().is_renovate() {
+        return Ok(BTreeMap::new());
+    }
+    let toml_paths: Vec<&str> = files.iter().filter_map(modified_toml_path).collect();
+    if toml_paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let merge_base_sha = fetch_merge_base_sha(target).await?;
+    let mut manifests = BTreeMap::new();
+    for path in toml_paths {
+        let base = fetch_file_text(target, path, &merge_base_sha).await?;
+        let head = fetch_file_text(target, path, target.pull.head_oid.as_str()).await?;
+        manifests.insert(path.to_owned(), TomlManifestPair { base, head });
+    }
+    Ok(manifests)
+}
+
+async fn fetch_merge_base_sha(target: &MergeTarget<'_>) -> Outcome<String> {
+    let endpoint = repo_path(
+        &target.params.repository,
+        &format!(
+            "/compare/{}...{}",
+            encode_segment(&target.pull.base_sha),
+            encode_segment(target.pull.head_oid.as_str()),
+        ),
+    );
+    let body = target.runner.github.get(&endpoint).await?;
+    nonempty_string_at(&body, "/merge_base_commit/sha")
+}
+
+fn modified_toml_path(file: &PrFile) -> Option<&str> {
+    let is_toml = matches!(
+        renovate_manifest_ecosystem(file.path.as_str()),
+        Some(RenovateEcosystem::Cargo | RenovateEcosystem::Python)
+    );
+    (file.status == FileStatus::Modified && is_toml).then_some(file.path.as_str())
+}
+
+async fn fetch_file_text(
+    target: &MergeTarget<'_>,
+    file_path: &str,
+    git_ref: &str,
+) -> Outcome<String> {
+    let encoded_path = file_path
+        .split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    let endpoint = repo_path(
+        &target.params.repository,
+        &format!("/contents/{encoded_path}?ref={}", encode_segment(git_ref)),
+    );
+    let body = target.runner.github.get(&endpoint).await?;
+    decode_content_file(&body, target.runner.max_bytes)
+}
+
+fn decode_content_file(body: &Value, max_bytes: usize) -> Outcome<String> {
+    if body.get("type").and_then(Value::as_str) != Some("file")
+        || body.get("encoding").and_then(Value::as_str) != Some("base64")
+    {
+        return Err(Refusal::unavailable(
+            "GitHub did not return a base64-encoded manifest file",
+        ));
+    }
+    let raw = nonempty_string_at(body, "/content")?;
+    let compact: String = raw.chars().filter(|ch| !ch.is_ascii_whitespace()).collect();
+    let bytes = STANDARD
+        .decode(compact)
+        .map_err(|_| Refusal::internal("GitHub returned invalid base64 for manifest file"))?;
+    if bytes.len() > max_bytes {
+        return Err(Refusal::unavailable(
+            "manifest file exceeds the maximum inspected size",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| Refusal::unavailable("manifest file is not valid UTF-8"))
 }
 
 pub(super) async fn fetch_checks(
@@ -285,4 +371,34 @@ fn is_thread_unresolved(node: &Value) -> Outcome<bool> {
         .and_then(Value::as_bool)
         .ok_or_else(|| Refusal::internal("GitHub's review thread has no isResolved"))?;
     Ok(!resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_content_file_validates_encoding_size_and_utf8() {
+        let encoded = STANDARD.encode("[dependencies]\nfoo = \"=1.0.0\"\n");
+        let valid = json!({
+            "type": "file",
+            "encoding": "base64",
+            "content": format!("{encoded}\n")
+        });
+        assert_eq!(
+            decode_content_file(&valid, 1024).unwrap(),
+            "[dependencies]\nfoo = \"=1.0.0\"\n"
+        );
+        assert!(decode_content_file(&valid, 5).is_err());
+        assert!(
+            decode_content_file(
+                &json!({"type": "dir", "encoding": "base64", "content": encoded}),
+                1024
+            )
+            .is_err()
+        );
+        let bad_utf8 =
+            json!({"type": "file", "encoding": "base64", "content": STANDARD.encode([0xff, 0xfe])});
+        assert!(decode_content_file(&bad_utf8, 1024).is_err());
+    }
 }

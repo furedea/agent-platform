@@ -1,8 +1,16 @@
+use std::sync::LazyLock;
+
 use super::*;
+use crate::automerge::TomlManifestPair;
 use crate::automerge::policy::Policy;
 use github_gateway_protocol::{FileStatus, NonEmptyText};
 
+static EMPTY_TOML_MANIFESTS: LazyLock<BTreeMap<String, TomlManifestPair>> =
+    LazyLock::new(BTreeMap::new);
+
 mod policy;
+mod renovate;
+mod renovate_lockfile;
 mod test_integrity;
 
 const ALL_ALLOW_POLICY: &str =
@@ -64,6 +72,7 @@ fn input<'a>(
         pull,
         files,
         diff,
+        toml_manifests: &EMPTY_TOML_MANIFESTS,
         checks,
         statuses,
         required_checks: required,

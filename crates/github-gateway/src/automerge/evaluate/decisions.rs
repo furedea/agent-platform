@@ -9,7 +9,7 @@ use crate::automerge::diff_scan::scan_added_suppressions;
 use crate::automerge::floors::{AllowedCommitType, is_renovate_eligible, is_test_path};
 use crate::automerge::limits::{FileChurn, check_limits};
 use crate::automerge::policy::{FLOOR_LIMITS, Limits};
-use crate::automerge::version_bump::all_bumps_are_patch_or_minor;
+use crate::automerge::version_bump::all_bumps_are_patch_or_minor_for_files;
 
 pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
     let pull = analysis.input.pull;
@@ -38,7 +38,7 @@ pub(super) fn evaluate_pull_state(analysis: &mut Analysis<'_, '_>) {
 
 pub(super) fn analyze_commit_type(analysis: &mut Analysis<'_, '_>) {
     let pull = analysis.input.pull;
-    let commit_type = AllowedCommitType::from_title(pull.title, pull.body);
+    let commit_type = AllowedCommitType::from_pull(pull.title, pull.body, pull.is_renovate());
     match commit_type {
         Some(commit_type) => analyze_allowed_commit_type(analysis, commit_type),
         None => push_reason(
@@ -87,7 +87,11 @@ fn renovate_allowed(analysis: &Analysis<'_, '_>) -> bool {
     kind_enabled(analysis, AutoMergeKind::Renovate)
         && analysis.commit_type == Some(AllowedCommitType::Chore)
         && author_ok
-        && all_bumps_are_patch_or_minor(analysis.input.diff)
+        && all_bumps_are_patch_or_minor_for_files(
+            analysis.input.diff,
+            analysis.input.files,
+            analysis.input.toml_manifests,
+        )
         && c_paths_eligible
 }
 

@@ -2,12 +2,15 @@
 //! diff scan, change limits, required checks, mergeability, and review-thread state into one
 //! fail-closed verdict.
 
+use std::collections::BTreeMap;
+
 use github_gateway_protocol::{
     AutoMergeCategory, AutoMergeDetail, AutoMergeKind, AutoMergeReason, PendingState, PrFile,
 };
 
 use super::floors::AllowedCommitType;
 use super::limits::LimitViolation;
+use super::manifest_parser::TomlManifestPair;
 use super::policy::Policy;
 
 mod checks;
@@ -98,6 +101,9 @@ pub(crate) struct EvaluationInput<'a> {
     pub(crate) files: &'a [PrFile],
     /// The pull request's unified diff.
     pub(crate) diff: &'a str,
+    /// Full base/head contents of modified TOML manifests (`Cargo.toml`, `pyproject.toml`) for
+    /// exact TOML table resolution.
+    pub(crate) toml_manifests: &'a BTreeMap<String, TomlManifestPair>,
     /// Check runs for the inspected head commit.
     pub(crate) checks: &'a [CheckRun<'a>],
     /// Combined commit statuses for the inspected head commit.

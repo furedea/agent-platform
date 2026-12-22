@@ -102,14 +102,34 @@ pub(crate) const BLOCKED_PATHS: &[(AutoMergeCategory, &str)] = &[
 /// Case-insensitive substrings in any path segment that always trigger Category A.
 pub(crate) const SECRET_SEGMENT_WORDS: &[&str] = &["auth", "secret", "sandbox", "permission"];
 
-/// Category C files eligible for the Renovate patch/minor exception.
-/// Infrastructure files (`flake.lock`, `nix/**`, `Dockerfile*`, `wrangler.*`) are never eligible.
+/// Ecosystems whose manifests and lockfiles participate in the Renovate Category C exception.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenovateEcosystem {
+    /// Rust (`Cargo.toml` / `Cargo.lock`).
+    Cargo,
+    /// JavaScript / TypeScript (`package.json` / `package-lock.json` / `pnpm-lock.yaml`).
+    Npm,
+    /// Python (`pyproject.toml` / `uv.lock`).
+    Python,
+    /// Go (`go.mod` / `go.sum`).
+    Go,
+}
+
+/// Category C manifest files eligible for the Renovate patch/minor exception.
+/// Infrastructure files (`flake.nix`, `flake.lock`, `nix/**`, `Dockerfile*`, `wrangler.*`) are never eligible.
+pub(crate) const RENOVATE_ELIGIBLE_MANIFESTS: &[&str] = &[
+    "**/Cargo.toml",
+    "**/package.json",
+    "**/pyproject.toml",
+    "**/go.mod",
+];
+
+/// Category C lockfiles eligible when paired with an eligible Renovate manifest bump.
 pub(crate) const RENOVATE_ELIGIBLE_LOCKFILES: &[&str] = &[
     "**/Cargo.lock",
-    "**/package.json",
+    "**/package-lock.json",
     "**/pnpm-lock.yaml",
     "**/uv.lock",
-    "**/go.mod",
     "**/go.sum",
 ];
 
@@ -164,8 +184,15 @@ pub(crate) enum AllowedCommitType {
 impl AllowedCommitType {
     /// Parses a Conventional Commits PR title and returns the allowed type.
     /// Rejects breaking changes (`!` or `BREAKING CHANGE`) and unknown types.
+    #[cfg(test)]
     pub(crate) fn from_title(title: &str, body: &str) -> Option<Self> {
-        parse_allowed_commit_type(title, body)
+        parse_allowed_commit_type(title, body, false)
+    }
+
+    /// Parses a PR title with Renovate context so `renovate[bot]` `fix(deps):` updates are
+    /// classified as Renovate while human/agent `fix:` PRs remain blocked.
+    pub(crate) fn from_pull(title: &str, body: &str, is_renovate: bool) -> Option<Self> {
+        parse_allowed_commit_type(title, body, is_renovate)
     }
 
     /// The protocol auto-merge kind corresponding to this commit type.
@@ -200,12 +227,43 @@ pub(crate) fn is_lockfile(path: &str) -> bool {
 
 /// Whether `path` is eligible for the Renovate Category C exception.
 pub(crate) fn is_renovate_eligible(path: &str) -> bool {
-    RENOVATE_ELIGIBLE_LOCKFILES
+    RENOVATE_ELIGIBLE_MANIFESTS
         .iter()
+        .chain(RENOVATE_ELIGIBLE_LOCKFILES)
         .any(|pat| matches_glob(pat, path))
 }
 
-fn parse_allowed_commit_type(title: &str, body: &str) -> Option<AllowedCommitType> {
+/// Returns the ecosystem when `path` is a Renovate-eligible manifest file.
+pub(crate) fn renovate_manifest_ecosystem(path: &str) -> Option<RenovateEcosystem> {
+    match file_name(path) {
+        "Cargo.toml" => Some(RenovateEcosystem::Cargo),
+        "package.json" => Some(RenovateEcosystem::Npm),
+        "pyproject.toml" => Some(RenovateEcosystem::Python),
+        "go.mod" => Some(RenovateEcosystem::Go),
+        _ => None,
+    }
+}
+
+/// Returns the ecosystem when `path` is a Renovate-eligible lockfile.
+pub(crate) fn renovate_lockfile_ecosystem(path: &str) -> Option<RenovateEcosystem> {
+    match file_name(path) {
+        "Cargo.lock" => Some(RenovateEcosystem::Cargo),
+        "package-lock.json" | "pnpm-lock.yaml" => Some(RenovateEcosystem::Npm),
+        "uv.lock" => Some(RenovateEcosystem::Python),
+        "go.sum" => Some(RenovateEcosystem::Go),
+        _ => None,
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn parse_allowed_commit_type(
+    title: &str,
+    body: &str,
+    is_renovate: bool,
+) -> Option<AllowedCommitType> {
     if body.contains("BREAKING CHANGE") || body.contains("BREAKING-CHANGE") {
         return None;
     }
@@ -213,16 +271,16 @@ fn parse_allowed_commit_type(title: &str, body: &str) -> Option<AllowedCommitTyp
     if header.ends_with('!') {
         return None;
     }
-    let kind = match header.split_once('(') {
-        Some((prefix, rest)) if rest.ends_with(')') => prefix,
-        Some(_) => return None,
-        None => header,
+    let (kind, scope) = match header.split_once('(') {
+        Some((prefix, rest)) => (prefix, Some(rest.strip_suffix(')')?)),
+        None => (header, None),
     };
-    match kind {
-        "docs" => Some(AllowedCommitType::Docs),
-        "test" => Some(AllowedCommitType::Test),
-        "chore" => Some(AllowedCommitType::Chore),
-        "refactor" => Some(AllowedCommitType::Refactor),
+    match (kind, scope) {
+        ("docs", _) => Some(AllowedCommitType::Docs),
+        ("test", _) => Some(AllowedCommitType::Test),
+        ("chore", _) => Some(AllowedCommitType::Chore),
+        ("refactor", _) => Some(AllowedCommitType::Refactor),
+        ("fix", Some("deps")) if is_renovate => Some(AllowedCommitType::Chore),
         _ => None,
     }
 }
