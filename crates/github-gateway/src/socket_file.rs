@@ -85,3 +85,7 @@ fn remove_stale_socket(path: &Path) -> Result<(), String> {
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "socket_file_tests.rs"]
+mod tests;
