@@ -125,6 +125,27 @@ fn pnpm_snapshot_edges_cannot_switch_to_an_existing_major() {
 }
 
 #[test]
+fn pnpm_blocks_a_new_url_edge_without_a_dependency_header() {
+    let diff = concat!(
+        "@@ -30,3 +30,4 @@\n",
+        "       aaa: 1.0.0\n",
+        "       abc: 1.0.0\n",
+        "       bar-prev: 1.0.0\n",
+        "+      bar: https://codeload.github.com/org/repo/tar.gz/abc\n",
+    );
+    assert!(matches!(pnpm_verdict(diff), Verdict::Blocked { .. }));
+}
+
+#[test]
+fn pnpm_blocks_an_unparsed_edge_added_before_its_removal_in_a_later_hunk() {
+    let diff = concat!(
+        "@@ -30,0 +31 @@\n+      bar: latest\n",
+        "@@ -60 +60,0 @@\n-      bar: 1.0.0\n",
+    );
+    assert!(matches!(pnpm_verdict(diff), Verdict::Blocked { .. }));
+}
+
+#[test]
 fn pnpm_rejects_unsafe_snapshot_edges_in_partial_hunks() {
     for hunk in [
         "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: 2.0.0\n",
@@ -137,6 +158,8 @@ fn pnpm_rejects_unsafe_snapshot_edges_in_partial_hunks() {
         ),
         "@@ -30,2 +30,2 @@\n     dependencies:\n-      bar: 1.0.0\n+      bar: 1.1.0-rc.1\n",
         "@@ -30,2 +30,2 @@\n     dependencies:\n-      bar: 1.0.0\n+      bar: latest\n",
+        "@@ -30 +30,2 @@\n     dependencies:\n+      tarball: https://registry.npmjs.org/bar/-/bar-1.0.0.tgz\n",
+        "@@ -30,0 +31 @@\n+      tarball: https://evil.example/bar-1.0.0.tgz\n",
         concat!(
             "@@ -12,2 +12,2 @@\n     peerDependencies:\n",
             "-      bar: ^1.0.0\n+      bar: ^2.0.0\n",
@@ -183,6 +206,9 @@ fn pnpm_metadata_and_dependency_block_keys_are_not_snapshot_versions() {
         "@@ -20,2 +23,2 @@\n",
         "     peerDependencies:\n-      bar: 1.0.0\n+      bar: 2.0.0\n",
         "@@ -50 +53 @@\n-      peer: ^1.0.0\n+      peer: ^2.0.0\n",
+        "@@ -60 +63 @@\n-      node: '>=16'\n+      node: '>=18'\n",
+        "@@ -70,0 +74 @@\n+      tarball: https://registry.npmjs.org/bar/-/bar-1.0.0.tgz\n",
+        "@@ -80 +83,0 @@\n-      other: 1.0.0\n",
     );
     assert_eq!(
         pnpm_verdict(diff),

@@ -46,6 +46,7 @@ pub(crate) struct LockfileValidator {
     added_cursor: Cursor,
     removed_versions: BTreeMap<(String, String), BTreeSet<Semver>>,
     added_versions: BTreeMap<(String, String), BTreeSet<Semver>>,
+    added_unparsed_edges: BTreeSet<(String, String)>,
 }
 
 enum LockVersionLine {
@@ -71,6 +72,7 @@ pub(crate) fn new_validator() -> LockfileValidator {
         added_cursor: Cursor::default(),
         removed_versions: BTreeMap::new(),
         added_versions: BTreeMap::new(),
+        added_unparsed_edges: BTreeSet::new(),
     }
 }
 
@@ -106,10 +108,11 @@ pub(crate) fn inspect_line(
 
 pub(crate) fn finish(state: &LockfileValidator) -> bool {
     state.removed_versions.iter().all(|(key, removed_set)| {
-        state
-            .added_versions
-            .get(key)
-            .is_none_or(|added_set| unique_patch_or_minor_transition(removed_set, added_set))
+        !state.added_unparsed_edges.contains(key)
+            && state
+                .added_versions
+                .get(key)
+                .is_none_or(|added_set| unique_patch_or_minor_transition(removed_set, added_set))
     })
 }
 
@@ -175,7 +178,10 @@ fn record_removed(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &s
 
 fn record_added(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str) -> bool {
     match classify_lock_version(state.hunk_index, &state.added_cursor, lock.format, line) {
-        LockVersionLine::NotVersion => !matches_removed_pnpm_edge(state, lock, line),
+        LockVersionLine::NotVersion => {
+            record_unparsed_pnpm_edge(state, lock, line);
+            true
+        }
         LockVersionLine::Invalid => false,
         LockVersionLine::Parsed(pkg_key, ver) => {
             state
@@ -188,16 +194,14 @@ fn record_added(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str
     }
 }
 
-fn matches_removed_pnpm_edge(state: &LockfileValidator, lock: LockfileRef<'_>, line: &str) -> bool {
-    if lock.format != LockfileFormat::PnpmYaml {
-        return false;
+fn record_unparsed_pnpm_edge(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str) {
+    if lock.format == LockfileFormat::PnpmYaml
+        && let Some(key) = pnpm::unparsed_edge_key(&state.added_cursor, line)
+    {
+        state
+            .added_unparsed_edges
+            .insert((lock.path.to_owned(), key));
     }
-    let Some(edge_key) = pnpm::unparsed_edge_key(&state.added_cursor, line) else {
-        return false;
-    };
-    state
-        .removed_versions
-        .contains_key(&(lock.path.to_owned(), edge_key))
 }
 
 #[expect(

@@ -60,6 +60,13 @@ fn classify_edge(block: &Block, line: &str) -> LockVersionLine {
     if raw.is_empty() || matches!(block, Block::Metadata) {
         return LockVersionLine::NotVersion;
     }
+    if raw.contains("://") {
+        return match (block, name) {
+            // The source check validates registry tarballs even without a resolution header.
+            (Block::Unknown, "tarball") => LockVersionLine::NotVersion,
+            _ => LockVersionLine::Invalid,
+        };
+    }
     let value = strip_pnpm_peers(strip_yaml_quotes(raw));
     if matches!(block, Block::Unknown) && !looks_like_edge_value(value) {
         return LockVersionLine::NotVersion;
