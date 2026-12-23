@@ -93,12 +93,15 @@ mod tests {
     #[test]
     fn a_request_goes_out_as_one_line_and_the_response_line_comes_back() {
         let (client, mut server) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let gateway = std::thread::spawn(move || answer_once(&mut server));
 
         let response = exchange_over(&client, b"{\"op\":\"run.list\"}").unwrap();
 
-        assert_eq!(gateway.join().unwrap(), b"{\"op\":\"run.list\"}\n");
         assert_eq!(response, b"{\"op\":\"x\"}");
+        assert_eq!(gateway.join().unwrap(), b"{\"op\":\"run.list\"}\n");
     }
 
     /// Reads a whole request and answers it with one line.

@@ -293,18 +293,20 @@ async fn check_runs_that_github_counts_but_does_not_list_are_refused() {
 }
 
 #[tokio::test]
-async fn a_pull_request_with_endless_review_threads_costs_a_bounded_number_of_calls() {
+async fn review_threads_are_refused_before_the_101st_call() {
     let harness = Harness::start().await;
     harness
         .github
         .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
-    let endless = threads_page(&[thread("T", &[1], false)], true);
-    harness.github.on_graphql("reviewThreads", &endless);
+    let mut pages = vec![threads_page(&[thread("T", &[1], false)], true); 100];
+    // A missing call limit must finish with the wrong result instead of paging forever.
+    pages.push(threads_page(&[], false));
+    harness.github.on_graphql_pages("reviewThreads", &pages);
 
     let reply = harness.send(&read_request("review_comments")).await;
 
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
-    assert!(harness.github.graphql_calls("reviewThreads").len() <= 101);
+    assert_eq!(harness.github.graphql_calls("reviewThreads").len(), 100);
 }
 
 #[tokio::test]
