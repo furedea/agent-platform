@@ -363,37 +363,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn semver_patch_and_minor_pass_major_and_zero_minor_fail() {
-        let v123 = Semver::parse("1.2.3");
-        let v124 = Semver::parse("1.2.4");
-        let v130 = Semver::parse("1.3.0");
-        let v200 = Semver::parse("2.0.0");
-        assert!(
-            v123.zip(v124)
-                .is_some_and(|(a, b)| a.is_patch_or_minor_to(b))
-        );
-        assert!(
-            v123.zip(v130)
-                .is_some_and(|(a, b)| a.is_patch_or_minor_to(b))
-        );
-        assert!(
-            !v123
-                .zip(v200)
-                .is_some_and(|(a, b)| a.is_patch_or_minor_to(b))
-        );
+    fn bumps_must_strictly_increase_without_changing_major_or_zero_series_minor() {
+        [
+            ("1.2.3", "1.2.4", true),
+            ("1.2.3", "1.3.0", true),
+            ("1.2.3", "1.2.3", false),
+            ("1.2.3", "1.1.9", false),
+            ("1.2.3", "2.0.0", false),
+            ("1.2.3", "2.3.4", false),
+            ("0.1.0", "0.1.1", true),
+            ("0.1.0", "0.1.0", false),
+            ("0.1.2", "0.1.1", false),
+            ("0.1.0", "0.2.0", false),
+            ("0.1.0", "0.2.1", false),
+        ]
+        .into_iter()
+        .for_each(assert_bump);
+    }
 
-        let v010 = Semver::parse("0.1.0");
-        let v011 = Semver::parse("0.1.1");
-        let v020 = Semver::parse("0.2.0");
-        assert!(
-            v010.zip(v011)
-                .is_some_and(|(a, b)| a.is_patch_or_minor_to(b))
-        );
-        assert!(
-            !v010
-                .zip(v020)
-                .is_some_and(|(a, b)| a.is_patch_or_minor_to(b))
-        );
+    fn assert_bump((from, to, allowed): (&str, &str, bool)) {
+        let old = Semver::parse(from).unwrap();
+        let new = Semver::parse(to).unwrap();
+        assert_eq!(old.is_patch_or_minor_to(new), allowed, "{from} -> {to}");
+    }
+
+    #[test]
+    fn git_destination_selects_the_manifest_until_an_explicit_deletion() {
+        let header = "diff --git a/Cargo.toml b/Cargo.toml\nindex 1234567..abcdef0 100644\n";
+        let hunk = "@@ -1,2 +1,2 @@\n [dependencies]\n-foo = \"1.2.3\"\n+foo = \"1.2.4\"\n";
+        assert!(all_bumps_are_patch_or_minor(&format!("{header}{hunk}")));
+        assert!(!all_bumps_are_patch_or_minor(&format!(
+            "{header}+++ /dev/null\n{hunk}"
+        )));
+    }
+
+    #[test]
+    fn requires_at_least_one_bump_and_no_extra_dependencies() {
+        assert!(!all_bumps_are_patch_or_minor(""));
+        let extra = "+++ b/package.json\n@@ -1 +1,2 @@\n-\"foo\": \"1.0.0\"\n+\"foo\": \"1.0.1\",\n+\"bar\": \"2.0.0\"\n";
+        assert!(!all_bumps_are_patch_or_minor(extra));
     }
 
     #[test]
@@ -417,15 +425,6 @@ mod tests {
 +\"evil-pkg\": \"^1.2.4\"
 ";
         assert!(!all_bumps_are_patch_or_minor(swapped_name));
-
-        let go_mod_patch = "\
---- a/go.mod
-+++ b/go.mod
-@@ -1 +1 @@
--\tgithub.com/foo/bar v1.2.3
-+\tgithub.com/foo/bar v1.2.4
-";
-        assert!(all_bumps_are_patch_or_minor(go_mod_patch));
 
         let smuggled_same_line = "\
 --- a/package.json

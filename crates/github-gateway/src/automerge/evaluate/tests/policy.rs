@@ -23,18 +23,14 @@ fn assert_docs_only_blocks(title: &str, path: &str) {
         &[],
         &required,
     );
-    let reasons = match evaluate(&eval) {
-        Verdict::Blocked { reasons } => reasons,
-        Verdict::Pending { .. } | Verdict::Eligible { .. } => {
-            panic!("expected {title} to be blocked by repository allow list")
-        }
-    };
+    let reason = only_block(evaluate(&eval));
+    let (kind, _) = title.split_once(':').unwrap();
+    assert_eq!(reason.category, AutoMergeCategory::Eligibility);
     assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.detail.as_str().contains("not allowed")),
-        "{title}: {reasons:?}"
+        reason.detail.as_str().contains(&format!("{kind}:")),
+        "{reason:?}"
     );
+    assert!(reason.detail.as_str().contains("not allowed"), "{reason:?}");
 }
 
 #[test]
@@ -163,4 +159,85 @@ fn a_chore_from_an_unrelated_author_and_a_retitled_renovate_are_blocked() {
             Verdict::Blocked { .. }
         ));
     }
+}
+
+#[test]
+fn closed_draft_and_unchanged_heads_each_block_an_otherwise_eligible_pull() {
+    let policy = allowed_policy();
+    let req = required("ci");
+    let files = [file("docs/a.md", FileStatus::Modified)];
+    let open = facts("docs: edit", "");
+    for pull in [
+        PullRequestFacts {
+            state: "closed",
+            ..open
+        },
+        PullRequestFacts {
+            draft: true,
+            ..open
+        },
+        PullRequestFacts {
+            head_sha: open.base_sha,
+            ..open
+        },
+    ] {
+        let eval = input(&policy, pull, &files, "", &[], &[], &req);
+        let reason = only_block(evaluate_static(&eval));
+        assert_eq!(reason.category, AutoMergeCategory::Eligibility, "{pull:?}");
+    }
+}
+
+#[test]
+fn path_reasons_identify_the_floor_and_replace_control_and_bidi_characters() {
+    let policy = allowed_policy();
+    let req = required("ci");
+    let pull = facts("refactor: tidy", "");
+    for (path, category, label, displayed) in [
+        (
+            "src/é\n\u{202e}a.rs",
+            AutoMergeCategory::Permission,
+            "A",
+            "src/é??a.rs",
+        ),
+        ("AGENTS.md", AutoMergeCategory::Behavior, "B", "AGENTS.md"),
+        (
+            "Cargo.toml",
+            AutoMergeCategory::Dependency,
+            "C",
+            "Cargo.toml",
+        ),
+    ] {
+        let files = [file(path, FileStatus::Modified)];
+        let eval = input(&policy, pull, &files, "", &[], &[], &req);
+        let reason = only_block(evaluate_static(&eval));
+        assert_eq!(reason.category, category);
+        assert!(reason.detail.as_str().contains(displayed), "{reason:?}");
+        assert!(
+            reason
+                .detail
+                .as_str()
+                .contains(&format!("category {label}")),
+            "{reason:?}"
+        );
+    }
+}
+
+#[test]
+fn extra_blocks_do_not_reclassify_an_ordinary_dependency_change() {
+    let policy = loaded_policy(
+        r#"{"enabled":true,"allowed_pr_types":["refactor"],"blocked_paths":["package.json"]}"#,
+    );
+    let files = [file("package.json", FileStatus::Modified)];
+    let req = required("ci");
+    let eval = input(
+        &policy,
+        facts("refactor: tidy", ""),
+        &files,
+        "",
+        &[],
+        &[],
+        &req,
+    );
+    let reason = only_block(evaluate_static(&eval));
+    assert_eq!(reason.category, AutoMergeCategory::Dependency);
 }

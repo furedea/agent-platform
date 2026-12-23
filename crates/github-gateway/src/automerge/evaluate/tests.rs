@@ -8,6 +8,7 @@ use github_gateway_protocol::{FileStatus, NonEmptyText};
 static EMPTY_TOML_MANIFESTS: LazyLock<BTreeMap<String, TomlManifestPair>> =
     LazyLock::new(BTreeMap::new);
 
+mod checks;
 mod policy;
 mod renovate;
 mod renovate_lockfile;
@@ -85,6 +86,14 @@ fn required(context: &str) -> RequiredChecks {
         contexts: vec![context.to_owned()],
         integrations: vec![],
     }
+}
+
+fn only_block(verdict: Verdict) -> AutoMergeReason {
+    let Verdict::Blocked { mut reasons } = verdict else {
+        panic!("expected a single block, got {verdict:?}");
+    };
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    reasons.pop().unwrap()
 }
 
 #[test]
@@ -359,7 +368,7 @@ fn blocked_paths_blocks_renovate_package_json_update() {
             kind: AutoMergeKind::Renovate
         }
     );
-    let reasons = match evaluate(&input(
+    let reason = only_block(evaluate(&input(
         &blocked_policy,
         pull,
         &files,
@@ -367,17 +376,10 @@ fn blocked_paths_blocks_renovate_package_json_update() {
         &checks,
         &[],
         &required,
-    )) {
-        Verdict::Blocked { reasons } => reasons,
-        Verdict::Pending { .. } | Verdict::Eligible { .. } => {
-            panic!("expected blocked_paths to block Renovate")
-        }
-    };
-    assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.detail.as_str().contains("package.json"))
-    );
+    )));
+    assert_eq!(reason.category, AutoMergeCategory::Eligibility);
+    assert!(reason.detail.as_str().contains("package.json"));
+    assert!(reason.detail.as_str().contains("category E"));
 }
 
 #[test]
