@@ -87,18 +87,51 @@ fn shared_policy_is_opt_in_and_rejects_ambiguous_configuration() {
     }
 }
 
-#[test]
-fn a_step_up_issuer_needs_only_the_agent_socket_and_rejects_retired_fields() {
-    let mut config = serde_json::json!({
+fn service_config() -> serde_json::Value {
+    serde_json::json!({
         "socket_path": "/run/sock",
         "gateway": {
-            "token_path": "/t", "state_dir": "/s", "mirrors_dir": "/m", "audit_log_path": "/a",
+            "token_path": "/private/token", "state_dir": "/s", "mirrors_dir": "/m", "audit_log_path": "/a",
             "trusted_owners": ["furedea"], "app_login": "furedea-agent",
-            "github_api_url": "https://api.github.com",
-            "git_remote_template": "https://github.com/{repository}.git",
-            "step_up": {"mint_command": ["/bin/mint", "{repository}", "{token_dir}"]}
+            "github_api_url": "https://private.example/api",
+            "git_remote_template": "https://private.example/{repository}.git",
+            "step_up": {"mint_command": ["/bin/mint", "private-arg", "{repository}", "{token_dir}"]}
         }
-    });
+    })
+}
+
+#[test]
+fn public_settings_show_the_default_limit_but_hide_credentials_and_issuer_arguments() {
+    let config: ServiceConfig = serde_json::from_value(service_config()).unwrap();
+    let shown = config.redacted();
+    let gateway = &shown["gateway"];
+
+    assert_eq!(gateway["max_payload_bytes"], 32 * 1024 * 1024);
+    assert_eq!(gateway["app_login"], "furedea-agent");
+    for field in [
+        "token_path",
+        "github_api_url",
+        "git_remote_template",
+        "step_up",
+    ] {
+        assert_eq!(gateway[field], "<redacted>", "{field}");
+    }
+    assert!(!shown.to_string().contains("private"));
+}
+
+#[test]
+fn the_bundle_limit_uses_only_complete_base64_quartets() {
+    let config: ServiceConfig = serde_json::from_value(service_config()).unwrap();
+    let mut gateway = config.gateway;
+    for (payload, bundle) in [(0, 0), (3, 0), (4, 3), (7, 3), (8, 6)] {
+        gateway.max_payload_bytes = payload;
+        assert_eq!(gateway.max_bundle_bytes(), bundle, "payload: {payload}");
+    }
+}
+
+#[test]
+fn a_step_up_issuer_needs_only_the_agent_socket_and_rejects_retired_fields() {
+    let mut config = service_config();
     assert!(serde_json::from_value::<ServiceConfig>(config.clone()).is_ok());
     let mut legacy = config.clone();
     legacy["admin_socket_path"] = serde_json::json!("/admin.sock");
@@ -166,7 +199,12 @@ fn the_remote_template_fills_in_the_repository() {
         by_parts.unwrap().url_for(&repo),
         "/srv/furedea/agent-platform.git"
     );
-    assert!(RemoteTemplate::try_from("https://x/fixed.git".to_owned()).is_err());
+    for path in ["fixed", "{owner}", "{name}"] {
+        assert!(
+            RemoteTemplate::try_from(format!("https://x/{path}.git")).is_err(),
+            "{path}"
+        );
+    }
 }
 
 proptest! {
