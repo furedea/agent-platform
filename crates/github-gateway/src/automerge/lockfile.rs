@@ -175,7 +175,7 @@ fn record_removed(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &s
 
 fn record_added(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str) -> bool {
     match classify_lock_version(state.hunk_index, &state.added_cursor, lock.format, line) {
-        LockVersionLine::NotVersion => true,
+        LockVersionLine::NotVersion => !matches_removed_pnpm_edge(state, lock, line),
         LockVersionLine::Invalid => false,
         LockVersionLine::Parsed(pkg_key, ver) => {
             state
@@ -186,6 +186,18 @@ fn record_added(state: &mut LockfileValidator, lock: LockfileRef<'_>, line: &str
             true
         }
     }
+}
+
+fn matches_removed_pnpm_edge(state: &LockfileValidator, lock: LockfileRef<'_>, line: &str) -> bool {
+    if lock.format != LockfileFormat::PnpmYaml {
+        return false;
+    }
+    let Some(edge_key) = pnpm::unparsed_edge_key(&state.added_cursor, line) else {
+        return false;
+    };
+    state
+        .removed_versions
+        .contains_key(&(lock.path.to_owned(), edge_key))
 }
 
 #[expect(

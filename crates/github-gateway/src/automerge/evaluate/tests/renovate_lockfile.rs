@@ -145,6 +145,10 @@ fn pnpm_rejects_unsafe_snapshot_edges_in_partial_hunks() {
         "@@ -30 +30 @@\n-      bar: other@1.0.0\n+      bar: other@2.0.0\n",
         "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: other@2.0.0\n",
         "@@ -30 +30 @@\n-      bar: '@org/other@1.0.0(peer@1.0.0)'\n+      bar: '@org/other@2.0.0(peer@1.0.0)'\n",
+        "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: latest\n",
+        "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: https://codeload.github.com/org/repo/tar.gz/abc\n",
+        "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: \"2.0.0\" # comment\n",
+        "@@ -30 +30 @@\n-      bar: \"1.0.0\" # comment\n+      bar: \"2.0.0\" # comment\n",
         "@@ -30 +30 @@\n-      react: '16.x || 17.x'\n+      react: '18'\n",
     ] {
         assert!(

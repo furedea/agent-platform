@@ -72,10 +72,19 @@ fn classify_edge(block: &Block, line: &str) -> LockVersionLine {
     }
 }
 
+pub(super) fn unparsed_edge_key(cursor: &Cursor, line: &str) -> Option<String> {
+    if matches!(cursor.pnpm_block, Block::Metadata) {
+        return None;
+    }
+    let (name, raw) = field_at(line, "      ")?;
+    (!raw.is_empty()).then(|| format!("edge:{name}"))
+}
+
 fn looks_like_edge_value(value: &str) -> bool {
-    let candidate = value
+    let stripped = value.trim_start_matches(['"', '\'']);
+    let candidate = stripped
         .rsplit_once('@')
-        .map_or(value, |(_, rest)| rest)
+        .map_or(stripped, |(_, rest)| rest)
         .trim_start_matches('v');
     candidate.starts_with(|c: char| c.is_ascii_digit())
 }
