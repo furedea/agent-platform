@@ -111,6 +111,6 @@ mod tests {
     fn the_debug_form_hides_the_token() {
         let token = Token::for_test("ghs_secret");
 
-        assert!(!format!("{token:?}").contains("ghs_secret"));
+        assert_eq!(format!("{token:?}"), "Token(<redacted>)");
     }
 }
