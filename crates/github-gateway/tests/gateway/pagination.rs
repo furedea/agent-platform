@@ -130,6 +130,12 @@ async fn review_threads_and_comments_beyond_the_first_page_are_read() {
     let reply = harness.send(&read_request("review_comments")).await;
 
     assert!(reply.is_ok(), "{}", reply.json);
+    let thread_pages = harness.github.graphql_calls("reviewThreads");
+    let comment_pages = harness
+        .github
+        .graphql_calls("comments(first: 10, after: $after)");
+    assert_eq!(thread_pages[1].body["variables"]["after"], "t1");
+    assert_eq!(comment_pages[0].body["variables"]["after"], "c1");
     let comments = reply.result()["review_comments"].as_array().unwrap();
     let ids: Vec<u64> = comments
         .iter()
@@ -217,27 +223,46 @@ async fn a_bot_author_on_a_later_page_of_a_thread_is_written_as_rest_writes_it()
     );
 }
 
-/// A review with a body of 400 KB.
-fn big_review(id: u64) -> Value {
-    json!({ "id": id, "user": { "login": "kaito" }, "state": "COMMENTED",
-        "body": "x".repeat(400_000), "submitted_at": "2026-12-02T00:00:00Z" })
+/// Pad a full page with patch text. The Gateway counts it against the list limit,
+/// but omits it from the reply, so the final response limit cannot mask a mistake.
+fn file_page_of_size(bytes: usize) -> Answer {
+    let mut page = files(0, 100);
+    page[0]["patch"] = json!("");
+    let used: usize = page
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file.to_string().len())
+        .sum();
+    page[0]["patch"] = Value::String("x".repeat(bytes - used));
+    Answer::ok(&page)
 }
 
 #[tokio::test]
-async fn a_list_holding_more_data_than_a_response_may_is_refused() {
+async fn a_list_at_the_byte_limit_is_complete_but_one_byte_more_stops_pagination() {
+    const LIMIT: usize = 32 * 1024 * 1024;
     let harness = Harness::start().await;
     harness
         .github
-        .on(Route::get(&pull()), Answer::ok(&json!({ "number": 7 })));
-    let page: Vec<Value> = (1..=100).map(big_review).collect();
-    harness.github.on(
-        Route::get(&format!("{}/reviews", pull())),
-        Answer::ok(&json!(page)),
-    );
+        .on(Route::get(&pull()), Answer::ok(&json!({"number": 7})));
+    let path = format!("{}/files", pull());
+    let next = paged(&path, "2");
+    harness.github.on(next.clone(), Answer::ok(&json!([])));
+    harness
+        .github
+        .on(paged(&path, "1"), file_page_of_size(LIMIT));
 
-    let reply = harness.send(&read_request("reviews")).await;
+    let full = harness.send(&read_request("files")).await;
+    assert!(full.is_ok(), "{}", full.json);
+    assert_eq!(full.result()["files"].as_array().unwrap().len(), 100);
+    assert_eq!(harness.github.calls_to(&next).len(), 1);
 
-    assert_eq!(reply.code(), "payload_too_large", "{}", reply.json);
+    harness
+        .github
+        .on(paged(&path, "1"), file_page_of_size(LIMIT + 1));
+    let over = harness.send(&read_request("files")).await;
+    assert_eq!(over.code(), "payload_too_large", "{}", over.json);
+    assert_eq!(harness.github.calls_to(&next).len(), 1);
 }
 
 #[tokio::test]
@@ -304,7 +329,7 @@ async fn a_pull_request_with_endless_review_threads_costs_a_bounded_number_of_ca
     let reply = harness.send(&read_request("review_comments")).await;
 
     assert_eq!(reply.code(), "github_unavailable", "{}", reply.json);
-    assert!(harness.github.graphql_calls("reviewThreads").len() <= 101);
+    assert_eq!(harness.github.graphql_calls("reviewThreads").len(), 100);
 }
 
 #[tokio::test]

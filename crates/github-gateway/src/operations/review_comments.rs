@@ -190,3 +190,50 @@ fn bytes_of(comments: &[Value]) -> usize {
 fn too_long() -> Refusal {
     Refusal::unavailable("the review comments are too many for the Gateway to read")
 }
+
+#[cfg(test)]
+mod tests {
+    use github_gateway_protocol::ErrorCause;
+
+    use super::*;
+
+    #[test]
+    fn the_hundredth_call_is_allowed_and_the_next_is_refused() {
+        let mut budget = Budget::default();
+        (0..100).try_for_each(|_| budget.charge_call()).unwrap();
+        assert_eq!(
+            budget.charge_call().unwrap_err().cause(),
+            ErrorCause::Gateway(ErrorCode::GithubUnavailable)
+        );
+    }
+
+    fn charge_pages(body: &str) -> Outcome<()> {
+        // Leave space for two small pages, including JSON escapes and the UTF-8 path.
+        let remaining = r#"{"path":"あ","body":"\n"}"#.len() + r#"{"body":"ok"}"#.len();
+        let mut budget = Budget {
+            bytes: COMMENTS_BUDGET_BYTES - remaining,
+            ..Budget::default()
+        };
+        budget.charge_bytes(&[json!({"path": "あ", "body": "\n"})])?;
+        budget.charge_bytes(&[json!({"body": body})])
+    }
+
+    #[test]
+    fn the_byte_budget_counts_encoded_fields_across_pages() {
+        assert!(charge_pages("ok").is_ok());
+        assert_eq!(
+            charge_pages("ok!").unwrap_err().cause(),
+            ErrorCause::Gateway(ErrorCode::PayloadTooLarge)
+        );
+    }
+
+    #[test]
+    fn review_lines_start_at_one_and_zero_is_omitted() {
+        let thread = json!("T1");
+        let first = review_comment(&json!({"line": 1}), &thread);
+        let unplaced = review_comment(&json!({"line": 0}), &thread);
+
+        assert_eq!(first["line"], 1);
+        assert!(unplaced.get("line").is_none());
+    }
+}
