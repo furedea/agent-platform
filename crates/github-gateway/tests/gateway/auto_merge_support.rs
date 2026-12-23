@@ -1,4 +1,4 @@
-//! Shared fixtures for the read-only auto-merge evaluation tests.
+//! Shared fixtures for Gateway and standalone CI auto-merge tests.
 
 use serde_json::{Value, json};
 
@@ -7,6 +7,8 @@ use crate::support::harness::{Harness, Options, REPO};
 
 pub(crate) const BASE_SHA: &str = "1111111111111111111111111111111111111111";
 pub(crate) const HEAD_SHA: &str = "2222222222222222222222222222222222222222";
+pub(crate) const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
+pub(crate) const DOCS_DIFF: &str = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
 pub(crate) const ALL_KINDS: &[&str] = &["docs", "test", "refactor", "renovate"];
 
 pub(crate) fn pull_path() -> String {
@@ -68,24 +70,14 @@ pub(crate) fn files_list(entries: &[(&str, &str, &str, u64, u64)]) -> Value {
     Value::Array(entries.iter().map(file_entry).collect())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the test helper names each pull request metadata field once"
-)]
-pub(crate) fn stub_pull_metadata(
-    harness: &Harness,
-    title: &str,
-    body: &str,
-    changed_files: u64,
-    mergeable_state: &str,
-) {
-    let pull = json!({
+pub(crate) fn pull_metadata(title: &str, mergeable_state: &str) -> Value {
+    json!({
         "number": 7,
         "html_url": "https://github.com/furedea/platform/pull/7",
         "state": "open",
         "draft": false, "labels": [],
         "title": title,
-        "body": body,
+        "body": "",
         "user": { "login": "kaito", "type": "User" },
         "base": { "ref": "main", "sha": BASE_SHA },
         "head": { "sha": HEAD_SHA },
@@ -93,11 +85,8 @@ pub(crate) fn stub_pull_metadata(
         "mergeable_state": mergeable_state,
         "additions": 1,
         "deletions": 0,
-        "changed_files": changed_files,
-    });
-    harness
-        .github
-        .on(Route::get(&pull_path()), Answer::ok(&pull));
+        "changed_files": 1,
+    })
 }
 
 pub(crate) fn stub_checks_success(harness: &Harness) {
@@ -159,8 +148,12 @@ pub(crate) fn stub_scenario(
     diff: &str,
     mergeable_state: &str,
 ) {
-    let changed_files = files.as_array().map_or(0, Vec::len) as u64;
-    stub_pull_metadata(harness, title, body, changed_files, mergeable_state);
+    let mut pull = pull_metadata(title, mergeable_state);
+    pull["body"] = json!(body);
+    pull["changed_files"] = json!(files.as_array().map_or(0, Vec::len));
+    harness
+        .github
+        .on(Route::get(&pull_path()), Answer::ok(&pull));
     harness
         .github
         .on(Route::get(&files_path()), Answer::ok(files));
@@ -172,6 +165,20 @@ pub(crate) fn stub_scenario(
     stub_statuses_empty(harness);
     stub_rules(harness);
     stub_threads(harness, &json!([]));
+}
+
+pub(crate) async fn docs_harness(mergeable_state: &str) -> Harness {
+    let harness = auto_merge_harness().await;
+    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
+    stub_scenario(
+        &harness,
+        "docs: fix typo",
+        "",
+        &files,
+        DOCS_DIFF,
+        mergeable_state,
+    );
+    harness
 }
 
 pub(crate) fn stub_merge_success(harness: &Harness, merge_sha: &str) {
