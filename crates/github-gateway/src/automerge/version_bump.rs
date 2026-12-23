@@ -34,7 +34,7 @@ pub(crate) struct Semver {
 }
 
 impl Semver {
-    /// Parses `X.Y.Z` (stripping a leading `v`, `^`, or `~` and ignoring prerelease/build suffix).
+    /// Parses `X.Y.Z` with optional `v`, `^`, `~`, or `=` prefixes and rejects version suffixes.
     pub(crate) fn parse(raw: &str) -> Option<Self> {
         parse_semver(raw)
     }
