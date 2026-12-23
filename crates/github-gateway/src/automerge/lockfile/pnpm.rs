@@ -60,15 +60,24 @@ fn classify_edge(block: &Block, line: &str) -> LockVersionLine {
     if raw.is_empty() || matches!(block, Block::Metadata) {
         return LockVersionLine::NotVersion;
     }
-    let version = strip_pnpm_peers(strip_yaml_quotes(raw)).trim_start_matches('v');
-    if matches!(block, Block::Unknown) && !version.starts_with(|c: char| c.is_ascii_digit()) {
+    let value = strip_pnpm_peers(strip_yaml_quotes(raw));
+    if matches!(block, Block::Unknown) && !looks_like_edge_value(value) {
         return LockVersionLine::NotVersion;
     }
+    let version = value.trim_start_matches('v');
     // Keep edges separate from the package records they reference.
     match parse_lock_semver(version) {
         Some(ver) => LockVersionLine::Parsed(format!("edge:{name}"), ver),
         None => LockVersionLine::Invalid,
     }
+}
+
+fn looks_like_edge_value(value: &str) -> bool {
+    let candidate = value
+        .rsplit_once('@')
+        .map_or(value, |(_, rest)| rest)
+        .trim_start_matches('v');
+    candidate.starts_with(|c: char| c.is_ascii_digit())
 }
 
 fn parse_pnpm_pkg_at_version(trimmed: &str) -> LockVersionLine {

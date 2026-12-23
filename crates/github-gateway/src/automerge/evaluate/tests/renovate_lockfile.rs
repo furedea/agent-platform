@@ -142,6 +142,10 @@ fn pnpm_rejects_unsafe_snapshot_edges_in_partial_hunks() {
             "-      bar: ^1.0.0\n+      bar: ^2.0.0\n",
             "@@ -60 +60 @@\n-      bar: 1.0.0\n+      bar: 2.0.0\n",
         ),
+        "@@ -30 +30 @@\n-      bar: other@1.0.0\n+      bar: other@2.0.0\n",
+        "@@ -30 +30 @@\n-      bar: 1.0.0\n+      bar: other@2.0.0\n",
+        "@@ -30 +30 @@\n-      bar: '@org/other@1.0.0(peer@1.0.0)'\n+      bar: '@org/other@2.0.0(peer@1.0.0)'\n",
+        "@@ -30 +30 @@\n-      react: '16.x || 17.x'\n+      react: '18'\n",
     ] {
         assert!(
             matches!(pnpm_verdict(hunk), Verdict::Blocked { .. }),
