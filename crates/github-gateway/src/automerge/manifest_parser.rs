@@ -233,3 +233,7 @@ fn is_cargo_dep_key(name: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
+
+#[cfg(test)]
+#[path = "manifest_parser_tests.rs"]
+mod tests;

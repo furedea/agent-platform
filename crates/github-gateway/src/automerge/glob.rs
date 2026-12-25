@@ -245,6 +245,27 @@ mod tests {
     }
 
     #[test]
+    fn star_retries_a_partial_suffix_without_crossing_a_separator() {
+        assert!(matches_glob("pre*ab?", "preababc"));
+        assert!(matches_glob("pre*ab?", "preabé"));
+        assert!(!matches_glob("pre*ab?", "preab/abc"));
+        assert!(!matches_glob("pre*ab?", "preabab"));
+    }
+
+    #[test]
+    fn matching_enforces_inclusive_byte_limits_even_for_raw_patterns() {
+        let pattern = "é".repeat(MAX_PATTERN_BYTES / 2);
+        let oversized = format!("{pattern}a");
+        assert!(matches_glob(&pattern, &pattern));
+        assert!(!matches_glob(&oversized, &oversized));
+
+        let path = "é".repeat(MAX_PATH_BYTES / 2);
+        assert!(matches_glob("*", &path));
+        assert!(!matches_glob("*", &format!("{path}a")));
+        assert!(!matches_glob("", ""));
+    }
+
+    #[test]
     fn rejects_empty_control_or_oversized_patterns() {
         assert_eq!(Glob::parse(""), Err(GlobError::Empty));
         assert_eq!(Glob::parse("a\nb"), Err(GlobError::ControlChar));
@@ -262,10 +283,21 @@ mod tests {
         assert_eq!(Glob::parse("a//b"), Err(GlobError::EmptySegment));
         assert_eq!(Glob::parse("./foo/**"), Err(GlobError::DotSegment));
         assert_eq!(Glob::parse("a/./b"), Err(GlobError::DotSegment));
+        assert_eq!(Glob::parse("a/../b"), Err(GlobError::DotSegment));
         assert_eq!(Glob::parse("."), Err(GlobError::DotSegment));
         assert_eq!(Glob::parse("/"), Err(GlobError::LeadingSlash));
         assert!(Glob::parse("src/**").is_ok());
         assert!(Glob::parse("**/.*").is_ok());
+    }
+
+    #[test]
+    fn unsupported_patterns_cannot_silently_miss_a_protected_path() {
+        let patterns = ["!docs/**", "[ab].txt", "{a,b}.txt", "a\\b", "   "];
+        assert!(
+            patterns
+                .into_iter()
+                .all(|pattern| Glob::parse(pattern) == Err(GlobError::Unsupported))
+        );
     }
 
     proptest! {

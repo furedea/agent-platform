@@ -190,10 +190,11 @@ mod tests {
     }
 
     #[test]
-    fn oversized_path_fails_closed_as_permission() {
-        let long_path = format!(".github/workflows/{}.yml", "a".repeat(MAX_PATH_BYTES));
+    fn only_paths_beyond_the_byte_limit_fail_closed_for_length() {
+        let path = "é".repeat(MAX_PATH_BYTES / 2);
+        assert_eq!(classify_floor(&path), None);
         assert_eq!(
-            classify_floor(&long_path),
+            classify_floor(&format!("{path}a")),
             Some(AutoMergeCategory::Permission)
         );
     }

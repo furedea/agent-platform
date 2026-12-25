@@ -134,7 +134,28 @@ mod tests {
     }
 
     #[test]
-    fn deleted_files_and_file_count_boundaries_are_enforced() {
+    fn lockfiles_count_towards_the_file_limit_even_when_their_lines_are_exempt() {
+        let files = vec![
+            FileChurn {
+                path: "Cargo.lock",
+                status: FileStatus::Modified,
+                additions: 500,
+                deletions: 0,
+            };
+            16
+        ];
+        assert!(check_limits(&files[..15], FLOOR_LIMITS).is_empty());
+        assert_eq!(
+            check_limits(&files, FLOOR_LIMITS),
+            vec![LimitViolation::ChangedFiles {
+                actual: 16,
+                limit: 15
+            }]
+        );
+    }
+
+    #[test]
+    fn three_deleted_files_are_allowed_but_four_are_blocked() {
         let removed: Vec<FileChurn<'_>> = (0..4)
             .map(|_| FileChurn {
                 path: "src/old.rs",
@@ -143,6 +164,7 @@ mod tests {
                 deletions: 1,
             })
             .collect();
+        assert!(check_limits(&removed[..3], FLOOR_LIMITS).is_empty());
         assert_eq!(
             check_limits(&removed, FLOOR_LIMITS),
             vec![LimitViolation::DeletedFiles {
