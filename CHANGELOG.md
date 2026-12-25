@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/furedea/agent-platform/compare/v0.7.1...v0.8.0) (2026-12-25)
+
+
+### Features
+
+* **gh-gw:** reject non-ASCII PR titles locally ([#69](https://github.com/furedea/agent-platform/issues/69)) ([e40b922](https://github.com/furedea/agent-platform/commit/e40b92201099bb4528dfda7f6d7fe89cb498633b))
+
+
+### Bug Fixes
+
+* **automerge:** reject lockfile prereleases and pnpm major switches ([#62](https://github.com/furedea/agent-platform/issues/62)) ([485ea85](https://github.com/furedea/agent-platform/commit/485ea85c96d4a6687aee28f29bc932e28336aa0d))
+
 ## [0.7.1](https://github.com/furedea/agent-platform/compare/v0.7.0...v0.7.1) (2026-12-22)
 
 
