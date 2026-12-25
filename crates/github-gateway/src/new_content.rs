@@ -139,7 +139,7 @@ async fn sized_chunk(mirror: &Mirror, chunk: Vec<NewObject>) -> Outcome<Vec<NewO
     Ok(sized?.into_iter().flatten().collect())
 }
 
-/// `object` with the kind and size on `line`, or nothing for a tree.
+/// `object` with the kind and size on `line`, or nothing for an unscanned kind.
 fn with_size(object: NewObject, line: &str) -> Outcome<Option<NewObject>> {
     let (kind, size) = line.split_once(' ').unwrap_or((line, ""));
     let size = size
@@ -290,9 +290,11 @@ mod tests {
     #[test]
     fn a_credential_in_the_name_of_a_directory_entry_is_found_without_echoing_the_name() {
         let token = format!("ghp_{}", "a".repeat(36));
-        let output = stream(&[("tree", &format!("100644 {token}"))]);
-        let mut tree = named(0);
-        tree.is_tree = true;
+        let content = format!("100644 {token}");
+        let output = entry("tree", &content);
+        let tree = with_size(named(0), &format!("tree {}", content.len()))
+            .unwrap()
+            .unwrap();
 
         let message = refuse_secret_in_next(&output, &tree)
             .unwrap_err()
@@ -328,29 +330,45 @@ mod tests {
     }
 
     #[test]
+    fn the_object_listing_is_capped_at_sixteen_mib() {
+        assert_eq!(MAX_LISTING_BYTES, 16_777_216);
+    }
+
+    #[test]
     fn batches_are_bounded_by_object_count_and_by_content_but_never_split_an_object() {
         let many: Vec<NewObject> = (0..=BATCH_OBJECTS).map(named).collect();
+        let mib = 1 << 20;
         let large = vec![
-            sized(0, BATCH_BYTES),
-            sized(1, 1),
-            sized(2, BATCH_BYTES * 2),
+            sized(0, 8 * mib),
+            sized(1, 8 * mib),
+            sized(2, 1),
+            sized(3, 17 * mib),
         ];
 
         let by_count: Vec<usize> = batches(many).iter().map(Vec::len).collect();
         let by_bytes: Vec<usize> = batches(large).iter().map(Vec::len).collect();
 
         assert_eq!(by_count, vec![BATCH_OBJECTS, 1]);
-        assert_eq!(by_bytes, vec![1, 1, 1]);
+        assert_eq!(by_bytes, vec![2, 1, 1]);
     }
 
     #[test]
     fn a_push_with_an_oversized_object_or_total_is_refused_by_size() {
-        let refused = |objects: Vec<NewObject>| refuse_oversized(&objects).is_err();
+        let mut objects: Vec<_> = (0..8)
+            .map(|index| with_size(named(index), "blob 33554432").unwrap().unwrap())
+            .collect();
+        refuse_oversized(&objects).unwrap();
 
-        assert!(refused(vec![sized(0, MAX_OBJECT_BYTES + 1)]));
-        assert!(refused(
-            (0..9).map(|index| sized(index, MAX_OBJECT_BYTES)).collect()
-        ));
-        assert!(!refused(vec![sized(0, MAX_OBJECT_BYTES)]));
+        objects.push(sized(8, 1));
+        assert_too_large(&objects);
+        assert_too_large(&[sized(0, (32 << 20) + 1)]);
+    }
+
+    fn assert_too_large(objects: &[NewObject]) {
+        let refusal = refuse_oversized(objects).unwrap_err();
+        assert_eq!(
+            refusal.cause(),
+            github_gateway_protocol::ErrorCause::Gateway(ErrorCode::PayloadTooLarge)
+        );
     }
 }
