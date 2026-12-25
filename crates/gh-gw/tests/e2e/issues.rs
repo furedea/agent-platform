@@ -40,7 +40,7 @@ async fn an_issue_is_opened_with_labels_under_its_parent() {
         "--repo",
         REPO,
         "--title",
-        "feat: new work",
+        "新機能の追加",
         "--body",
         "詳細です",
         "--label",
@@ -59,11 +59,34 @@ async fn an_issue_is_opened_with_labels_under_its_parent() {
         "https://github.com/furedea/platform/issues/30"
     );
     let sent = &harness.github.calls_to(&issues)[0].body;
+    assert_eq!(sent["title"], "新機能の追加");
     assert_eq!(sent["labels"], json!(["bug", "agent"]));
     assert_eq!(
         harness.github.calls_to(&link)[0].body,
         json!({ "sub_issue_id": 5001 })
     );
+}
+
+#[tokio::test]
+async fn an_issue_can_be_renamed_in_japanese() {
+    let harness = Harness::start().await;
+    stub_issue(&harness, 4, 4004);
+    let args = [
+        "issue",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "4",
+        "--title",
+        "新しい題名",
+    ];
+
+    let run = harness.gh_gw(harness.dir.path(), &args).await;
+
+    assert!(run.is_success(), "{run:?}");
+    let patched = &harness.github.calls_to(&Route::patch(&issue(4)))[0].body;
+    assert_eq!(patched, &json!({ "title": "新しい題名" }));
 }
 
 #[tokio::test]

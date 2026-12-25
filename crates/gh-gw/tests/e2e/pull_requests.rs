@@ -20,14 +20,14 @@ fn stub_pull(harness: &Harness, author: &str) {
     harness.github.on(Route::patch(&pull(7)), Answer::ok(&body));
 }
 
-fn create_args() -> Vec<&'static str> {
+fn create_args(title: &str) -> Vec<&str> {
     vec![
         "pr",
         "create",
         "--repo",
         REPO,
         "--title",
-        "feat: add work",
+        title,
         "--body",
         "Refs #1 の変更",
         "--base",
@@ -36,6 +36,38 @@ fn create_args() -> Vec<&'static str> {
         BRANCH,
         "--draft",
     ]
+}
+
+async fn assert_title_usage_error(harness: &Harness, args: &[&str]) {
+    let run = harness.gh_gw(harness.dir.path(), args).await;
+
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("English"), "{run:?}");
+    assert!(run.stderr.contains("Conventional Commit"), "{run:?}");
+    assert!(harness.audit().is_empty(), "{:?}", harness.audit());
+}
+
+#[tokio::test]
+async fn japanese_pr_titles_are_rejected_before_create_reaches_the_gateway() {
+    let harness = Harness::start().await;
+    assert_title_usage_error(&harness, &create_args("feat: 機能を追加")).await;
+}
+
+#[tokio::test]
+async fn japanese_pr_titles_are_rejected_before_edit_reaches_the_gateway() {
+    let harness = Harness::start().await;
+    let edit = [
+        "pr",
+        "edit",
+        "--repo",
+        REPO,
+        "--number",
+        "7",
+        "--title",
+        "fix: update テスト",
+    ];
+
+    assert_title_usage_error(&harness, &edit).await;
 }
 
 #[tokio::test]
@@ -49,7 +81,9 @@ async fn a_pull_request_is_opened_from_the_agent_branch_and_its_url_printed() {
         .github
         .on(pulls.clone(), Answer::status(201, &created));
 
-    let run = harness.gh_gw(harness.dir.path(), &create_args()).await;
+    let run = harness
+        .gh_gw(harness.dir.path(), &create_args("feat: add work"))
+        .await;
 
     assert!(run.is_success(), "{run:?}");
     assert_eq!(
@@ -73,7 +107,9 @@ async fn a_refusal_by_github_reports_its_http_status() {
         Answer::status(422, &json!({ "message": "Validation Failed" })),
     );
 
-    let run = harness.gh_gw(harness.dir.path(), &create_args()).await;
+    let run = harness
+        .gh_gw(harness.dir.path(), &create_args("feat: add work"))
+        .await;
 
     assert_eq!(run.code, 1, "{run:?}");
     assert!(
@@ -151,7 +187,14 @@ async fn a_pull_request_is_commented_on() {
         .gh_gw(
             harness.dir.path(),
             &[
-                "pr", "comment", "--repo", REPO, "--number", "7", "--body", "Done",
+                "pr",
+                "comment",
+                "--repo",
+                REPO,
+                "--number",
+                "7",
+                "--body",
+                "完了しました",
             ],
         )
         .await;
@@ -160,7 +203,7 @@ async fn a_pull_request_is_commented_on() {
     assert!(run.stdout.contains("#c901"), "{run:?}");
     assert_eq!(
         harness.github.calls_to(&comments)[0].body,
-        json!({ "body": "Done" })
+        json!({ "body": "完了しました" })
     );
 }
 

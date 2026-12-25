@@ -37,6 +37,11 @@ distinct lists, a change set that changes something) is parsed into its protocol
 anything is sent, so input the Gateway would refuse as `invalid_request` is refused locally, with
 exit code 2, and never reaches the Gateway.
 
+Write pull request titles in English as Conventional Commit subjects, for example
+`feat(cli): add a dry-run option`. A squash merge uses the title as its commit subject.
+`pr create` and `pr edit --title` reject non-ASCII characters locally with exit code 2.
+This check does not parse the commit format or apply to Issue titles or comments.
+
 ## Inspecting auto-merge settings
 
 `gh-gw config show|validate [--config PATH]` reads `~/.config/agent-platform/auto_merge.json`
@@ -67,7 +72,7 @@ A refusal leaves the Issue in place. The owner can add the label directly on Git
 | ---: | ----------------------------------------------------------------------------------------------- |
 |    0 | The Gateway carried the request out                                                             |
 |    1 | The Gateway, or GitHub through it, refused the request                                          |
-|    2 | The command line is not a request the protocol accepts; nothing was sent                        |
+|    2 | Local input validation failed and nothing was sent                                              |
 |    3 | gh-gw could not build the request, reach the Gateway, read its answer, or finish its local step |
 
 On success gh-gw prints a short summary: the URL of what a write created or changed, the old and
