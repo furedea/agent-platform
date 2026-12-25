@@ -198,7 +198,7 @@ pub(crate) struct BodyArg {
 pub(crate) struct PrCreateArgs {
     #[command(flatten)]
     pub(crate) repository: RepositoryArg,
-    /// The title.
+    /// The title in English (ASCII only), following Conventional Commits.
     #[arg(long, value_parser = parsed::<Title>)]
     pub(crate) title: Title,
     #[command(flatten)]
@@ -222,7 +222,7 @@ pub(crate) struct PrEditArgs {
     /// The pull request.
     #[arg(long, value_parser = issue_number)]
     pub(crate) number: IssueNumber,
-    /// The new title.
+    /// The new title in English (ASCII only), following Conventional Commits.
     #[arg(long, value_parser = parsed::<Title>)]
     pub(crate) title: Option<Title>,
     #[command(flatten)]

@@ -12,6 +12,7 @@ mod config;
 mod failure;
 mod git;
 mod pr_body;
+mod pr_title;
 mod render;
 mod reply;
 mod request;

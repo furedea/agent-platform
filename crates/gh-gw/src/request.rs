@@ -22,6 +22,7 @@ use crate::cli::{
 use crate::failure::Failure;
 use crate::git::{Remote, Worktree};
 use crate::pr_body::{validate_japanese_body, validate_pr_body_length};
+use crate::pr_title::validate_pr_title;
 
 /// A request ready to send, and the local step that completes it.
 #[derive(Debug)]
@@ -192,12 +193,13 @@ fn pr_auto_merge(args: PrAutoMergeArgs) -> Request {
 }
 
 fn pr_create(args: PrCreateArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let title = validate_pr_title(args.title)?;
     let body = required_body(args.body, sources)?;
     validate_pr_body_length(body.as_str()).map_err(Failure::usage)?;
     validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
     Ok(Request::PrCreate(PrCreateParams {
         repository: args.repository.repository,
-        title: args.title,
+        title,
         body,
         base: args.base,
         head: args.head,
@@ -206,6 +208,7 @@ fn pr_create(args: PrCreateArgs, sources: &mut Sources<'_>) -> Result<Request, F
 }
 
 fn pr_edit(args: PrEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failure> {
+    let title = args.title.map(validate_pr_title).transpose()?;
     let draft = match (args.draft, args.ready) {
         (true, _) => Some(true),
         (false, true) => Some(false),
@@ -217,7 +220,7 @@ fn pr_edit(args: PrEditArgs, sources: &mut Sources<'_>) -> Result<Request, Failu
         validate_japanese_body(body.as_str()).map_err(Failure::usage)?;
     }
     let fields = PrChangesFields {
-        title: args.title,
+        title,
         body,
         base: args.base,
         draft,
