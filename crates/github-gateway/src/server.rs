@@ -99,8 +99,7 @@ async fn accept_one(accepting: &Accepting<'_>) -> std::io::Result<()> {
             ));
             Ok(())
         }
-        Err(error) if passes(&error) => pause_after(&error).await,
-        Err(error) => Err(error),
+        Err(error) => retry_accept(error).await,
     }
 }
 
@@ -122,7 +121,10 @@ fn is_out_of_descriptors(error: &std::io::Error) -> bool {
     matches!(error.raw_os_error(), Some(23 | 24))
 }
 
-async fn pause_after(error: &std::io::Error) -> std::io::Result<()> {
+async fn retry_accept(error: std::io::Error) -> std::io::Result<()> {
+    if !passes(&error) {
+        return Err(error);
+    }
     eprintln!("github-gateway: cannot accept a connection: {error}");
     tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
     Ok(())
@@ -164,3 +166,6 @@ async fn serve_and_report(
         eprintln!("github-gateway: connection failed: {error}");
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,10 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use github_gateway_protocol::{ErrorCause, ErrorCode};
 
 use super::{OwnerGate, OwnerNotVerified, OwnerVerifier, VerificationFailure};
+
+const PROMPT_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 struct BlockingVerifier {
@@ -17,7 +20,11 @@ impl OwnerVerifier for BlockingVerifier {
     fn verify(&self, _reason: &str) -> Result<(), OwnerNotVerified> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let _ = self.started.send(());
-        let _ = self.release.lock().unwrap().recv();
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(PROMPT_WAIT)
+            .unwrap();
         Ok(())
     }
 }
@@ -41,7 +48,7 @@ async fn concurrent_owner_prompts_are_refused_without_stacking_dialogs() {
     let gate = Arc::new(OwnerGate::new(verifier.clone()));
 
     let first = tokio::spawn(verify_owned(Arc::clone(&gate), "first"));
-    tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(PROMPT_WAIT).unwrap())
         .await
         .unwrap();
 

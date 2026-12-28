@@ -193,3 +193,6 @@ fn sync_refusal(failure: &GitFailure) -> Refusal {
         Refusal::unavailable(format!("cannot fetch from GitHub: {}", failure.stderr))
     }
 }
+
+#[cfg(test)]
+mod tests;
