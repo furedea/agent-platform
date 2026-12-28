@@ -90,7 +90,8 @@ fn renovate_cargo_deep_dependencies_needs_verified_table_and_blocks_non_dep_tabl
     ];
     let diff = concat!(
         "diff --git a/packages/app/Cargo.toml b/packages/app/Cargo.toml\n",
-        "--- a/packages/app/Cargo.toml\n+++ b/packages/app/Cargo.toml\n@@ -9,2 +9,2 @@\n",
+        "--- a/packages/app/Cargo.toml\n+++ b/packages/app/Cargo.toml\n@@ -8,3 +8,3 @@\n",
+        " c = \"=1.0.0\"\n",
         "-toml_edit = \"=0.25.21\"\n",
         "-clap = { version = \"=4.6.10\", features = [\"derive\"] }\n",
         "+toml_edit = \"=0.25.22\"\n",
@@ -429,4 +430,60 @@ fn reusable_dependency_review_pending_and_failure_are_honored() {
         )),
         Verdict::Blocked { .. }
     ));
+}
+
+#[test]
+fn a_verified_bump_cannot_authorize_an_unrelated_file_or_rename_source() {
+    let policy = allowed_policy();
+    let req = required("ci");
+    let diff = "+++ b/package.json\n@@ -1 +1 @@\n-\"foo\": \"1.2.3\"\n+\"foo\": \"1.2.4\"\n";
+    let manifest = file("package.json", FileStatus::Modified);
+    let pull = renovate_pull("fix(deps): update foo", 1);
+    let eval = input(
+        &policy,
+        pull,
+        std::slice::from_ref(&manifest),
+        diff,
+        &[],
+        &[],
+        &req,
+    );
+    assert_eq!(
+        evaluate_static(&eval),
+        Verdict::Eligible {
+            kind: AutoMergeKind::Renovate
+        }
+    );
+
+    let mut renamed = file("package.json", FileStatus::Renamed);
+    renamed.previous_path = Some(NonEmptyText::try_from("src/app.js".to_owned()).unwrap());
+    for files in [
+        vec![renamed],
+        vec![manifest, file("src/app.js", FileStatus::Modified)],
+    ] {
+        let pull = renovate_pull("fix(deps): update foo", files.len() as u64);
+        let eval = input(&policy, pull, &files, diff, &[], &[], &req);
+        let verdict = evaluate_static(&eval);
+        assert!(
+            matches!(&verdict, Verdict::Blocked { reasons } if reasons.iter().any(|reason|
+                reason.category == AutoMergeCategory::Eligibility && reason.detail.as_str().contains("chore:")
+            )),
+            "{files:?}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn a_renovate_manifest_under_a_permission_floor_stays_category_a() {
+    let policy = loaded_policy(
+        r#"{"enabled":true,"allowed_pr_types":["renovate"],"blocked_paths":["crates/**"]}"#,
+    );
+    let req = required("ci");
+    let pull = renovate_pull("fix(deps): update foo", 1);
+    let files = [file("crates/app/package.json", FileStatus::Modified)];
+    let diff =
+        "+++ b/crates/app/package.json\n@@ -1 +1 @@\n-\"foo\": \"1.2.3\"\n+\"foo\": \"1.2.4\"\n";
+    let eval = input(&policy, pull, &files, diff, &[], &[], &req);
+    let reason = only_block(evaluate_static(&eval));
+    assert_eq!(reason.category, AutoMergeCategory::Permission);
 }

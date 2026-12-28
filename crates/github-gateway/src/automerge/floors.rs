@@ -302,6 +302,32 @@ mod tests {
     }
 
     #[test]
+    fn only_renovate_can_use_the_scoped_dependency_fix_exception() {
+        let title = "fix(deps): update foo";
+        assert_eq!(AllowedCommitType::from_pull(title, "", false), None);
+        assert_eq!(
+            AllowedCommitType::from_pull(title, "", true),
+            Some(AllowedCommitType::Chore)
+        );
+        let excluded = [
+            "fix: update foo",
+            "fix(app): update foo",
+            "fix(deps)!: update foo",
+        ];
+        assert!(
+            excluded
+                .into_iter()
+                .all(|other| AllowedCommitType::from_pull(other, "", true).is_none())
+        );
+    }
+
+    #[test]
+    fn docs_changes_only_allow_documentation_extensions() {
+        assert!(AllowedCommitType::Docs.allows_path("docs/guide.md"));
+        assert!(!AllowedCommitType::Docs.allows_path("docs/conf.py"));
+    }
+
+    #[test]
     fn breaking_change_footers_block_all_allowed_commit_types() {
         assert_eq!(
             AllowedCommitType::from_title("docs: update", "BREAKING-CHANGE: remove old docs"),

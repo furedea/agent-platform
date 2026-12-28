@@ -402,3 +402,40 @@ fn non_semver_lockfile_versions_and_local_file_sources_fail_closed() {
         ),
     );
 }
+
+#[test]
+fn a_lockfile_needs_a_verified_bump_in_its_own_scope_and_ecosystem() {
+    let bump = concat!(
+        "diff --git a/web/package.json b/web/package.json\n",
+        "+++ b/web/package.json\n@@ -1 +1 @@\n",
+        "-\"foo\": \"1.2.3\"\n+\"foo\": \"1.2.4\"\n",
+    );
+    let manifest = || file("web/package.json", FileStatus::Modified);
+    let other_ecosystem = concat!(
+        "diff --git a/Cargo.lock b/Cargo.lock\n",
+        "+++ b/Cargo.lock\n@@ -1,3 +1,3 @@\n",
+        " [[package]]\n name = \"foo\"\n-version = \"1.2.3\"\n+version = \"1.2.4\"\n",
+    );
+    assert_static_blocked(
+        renovate_pull("fix(deps): update foo", 2),
+        &[manifest(), file("Cargo.lock", FileStatus::Modified)],
+        &format!("{bump}{other_ecosystem}"),
+    );
+
+    let unrelated = concat!(
+        "diff --git a/app/package.json b/app/package.json\n",
+        "old mode 100644\nnew mode 100755\n",
+        "diff --git a/app/package-lock.json b/app/package-lock.json\n",
+        "+++ b/app/package-lock.json\n@@ -1 +1 @@\n",
+        "-\"integrity\": \"sha512-old\"\n+\"integrity\": \"sha512-new\"\n",
+    );
+    assert_static_blocked(
+        renovate_pull("fix(deps): update foo", 3),
+        &[
+            manifest(),
+            file("app/package.json", FileStatus::Modified),
+            file("app/package-lock.json", FileStatus::Modified),
+        ],
+        &format!("{bump}{unrelated}"),
+    );
+}

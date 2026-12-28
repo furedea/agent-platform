@@ -291,16 +291,21 @@ mod tests {
         assert_detects_directive("xdescribe(");
     }
 
-    fn assert_detects_cfg_attr(line: &str) {
-        let diff = format!("--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+{line}\n");
+    fn assert_cfg_attr_hit(diff: &str) {
         assert_eq!(
-            scan_added_suppressions(&diff),
+            scan_added_suppressions(diff),
             vec![SuppressionHit {
                 path: "src/file.rs".to_owned(),
                 directive: CFG_ATTR_DIRECTIVE,
             }],
-            "{line}"
+            "{diff}"
         );
+    }
+
+    fn assert_detects_cfg_attr(line: &str) {
+        assert_cfg_attr_hit(&format!(
+            "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+{line}\n"
+        ));
     }
 
     #[test]
@@ -313,9 +318,46 @@ mod tests {
     }
 
     #[test]
-    fn does_not_match_identifier_suffixes() {
-        let diff = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n+std::process::exit(1);\n";
+    fn disabled_tests_must_start_at_a_token_boundary() {
+        let diff = "+++ b/src/app.js\n@@ -0,0 +1,3 @@\n+exit(1);\n+_xit();\n+my_xdescribe();\n";
         assert!(scan_added_suppressions(diff).is_empty());
+        let diff = "+++ b/src/app.js\n@@ -0,0 +1,2 @@\n+run(); xit('case', fn);\n+{xdescribe('suite', fn);}\n";
+        let hits = scan_added_suppressions(diff);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].directive, "xit(");
+        assert_eq!(hits[1].directive, "xdescribe(");
+    }
+
+    fn padded_attribute(split: &str, size: usize) -> String {
+        let prefix = "#[cfg_attr(";
+        let padding = "a".repeat(size - prefix.len() - 1);
+        let lines = 2 + split.matches('\n').count();
+        format!(
+            "+++ b/src/file.rs\n@@ -0,0 +1,{lines} @@\n+{prefix}{split}{padding},\n+derive(Debug))]\n"
+        )
+    }
+
+    #[test]
+    fn cfg_attr_buffer_allows_the_byte_limit_on_opening_and_continuation_lines() {
+        let limit = CFG_ATTR_MAX_CHARS;
+        assert!(scan_added_suppressions(&padded_attribute("", limit)).is_empty());
+        assert_cfg_attr_hit(&padded_attribute("", limit + 1));
+        assert!(scan_added_suppressions(&padded_attribute("\n+", limit)).is_empty());
+        assert_cfg_attr_hit(&padded_attribute("\n+", limit + 1));
+    }
+
+    fn attribute_with_blank_lines(lines: usize) -> String {
+        let padding = "+\n".repeat(lines - 2);
+        format!(
+            "+++ b/src/file.rs\n@@ -0,0 +1,{lines} @@\n+#[cfg_attr(test,\n{padding}+derive(Debug))]\n"
+        )
+    }
+
+    #[test]
+    fn benign_cfg_attr_must_close_by_the_line_limit() {
+        let limit = CFG_ATTR_MAX_LINES;
+        assert!(scan_added_suppressions(&attribute_with_blank_lines(limit)).is_empty());
+        assert_cfg_attr_hit(&attribute_with_blank_lines(limit + 1));
     }
 
     #[test]
@@ -359,13 +401,7 @@ diff --git a/src/app.js b/src/app.js
         let diff = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,4 @@\n+#[cfg_attr(\n+    test,\n+    {suppression}\n+)]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&diff),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&diff);
 
         let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,4 @@\n+#[cfg_attr(\n+    test,\n+    derive(Debug)\n+)]\n";
         assert!(scan_added_suppressions(benign).is_empty());
@@ -377,13 +413,7 @@ diff --git a/src/app.js b/src/app.js
         let diff = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,5 @@\n+#[cfg_attr(\n+    test,\n+\n+    {suppression}\n+)]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&diff),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&diff);
 
         let benign = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,5 @@\n+#[cfg_attr(\n+    test,\n+\n+    derive(Debug)\n+)]\n";
         assert!(scan_added_suppressions(benign).is_empty());
@@ -396,13 +426,7 @@ diff --git a/src/app.js b/src/app.js
         let padded = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,24 @@\n+#[cfg_attr(\n+    test,\n{padding}+    {suppression}\n+)]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&padded),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&padded);
 
         let unterminated =
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,2 @@\n+#[cfg_attr(\n+    test,\n";
@@ -427,13 +451,7 @@ diff --git a/src/app.js b/src/app.js
         let diff = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n     test,\n     {suppression}\n )]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&diff),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&diff);
     }
 
     #[test]
@@ -442,24 +460,12 @@ diff --git a/src/app.js b/src/app.js
         let blank = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n+    test,\n \n+    {suppression}\n+)]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&blank),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&blank);
         let padding = "     // padding\n".repeat(CFG_ATTR_MAX_LINES + 2);
         let long = format!(
             "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,0 +1,24 @@\n+#[cfg_attr(\n+    test,\n{padding}+    {suppression}\n+)]\n"
         );
-        assert_eq!(
-            scan_added_suppressions(&long),
-            vec![SuppressionHit {
-                path: "src/file.rs".to_owned(),
-                directive: CFG_ATTR_DIRECTIVE,
-            }]
-        );
+        assert_cfg_attr_hit(&long);
         let unterminated = "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1,4 +1,4 @@\n+#[cfg_attr(\n     test,\n     derive(Debug)\n";
         assert_eq!(
             scan_added_suppressions(unterminated),
