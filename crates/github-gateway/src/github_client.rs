@@ -628,6 +628,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_at_the_byte_limit_is_allowed_and_one_more_byte_is_refused() {
+        assert!(refuse_over(4, 4).is_ok());
+        assert_eq!(
+            refuse_over(4, 5).unwrap_err().cause(),
+            ErrorCause::Gateway(ErrorCode::PayloadTooLarge)
+        );
+    }
+
+    #[test]
     fn the_end_of_a_long_body_is_kept_without_a_cut_character() {
         let mut bytes = "あ".repeat(10).into_bytes();
         keep_end(&mut bytes, 7);

@@ -118,3 +118,25 @@ fn schema(path: Option<&Path>) -> Value {
         }}
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_gateway_file_names_select_the_service_schema() {
+        let policy = AutoMergeConfig::schema();
+        assert_eq!(schema(None), policy);
+        let named = |file: &str| schema(Some(Path::new(file)));
+        assert_eq!(named("auto_merge.json"), policy);
+        assert_eq!(named("github_gateway.json/policy.json"), policy);
+
+        let service = named("dir/github_gateway.json");
+        assert_eq!(named("github-gateway.json"), service);
+        assert_eq!(service["properties"]["socket_path"]["type"], "string");
+        assert_eq!(
+            service["properties"]["gateway"]["properties"]["auto_merge"],
+            policy
+        );
+    }
+}

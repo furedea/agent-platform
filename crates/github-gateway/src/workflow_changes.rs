@@ -439,6 +439,14 @@ mod tests {
     }
 
     #[test]
+    fn truncated_paths_keep_the_longest_complete_utf8_prefix() {
+        assert_eq!(truncate_utf8("a界", 4), "a界");
+        assert_eq!(truncate_utf8("a界b", 4), "a界...");
+        assert_eq!(truncate_utf8("a界b", 3), "a...");
+        assert_eq!(truncate_utf8("界", 1), "...");
+    }
+
+    #[test]
     fn prompt_paths_quote_prose_characters_and_truncate_long_names() {
         let crafted = ".github/workflows/ci.yml) and nothing else (x";
         let long_name = format!(".github/workflows/{}.yml", "a".repeat(120));

@@ -271,6 +271,48 @@ mod tests {
     }
 
     #[test]
+    fn only_non_whitespace_outside_details_makes_a_tag_line_visible() {
+        let visible = count_visible_pr_body_lines;
+        assert_eq!(visible(" \t<details>text</details>  "), 0);
+        assert_eq!(visible("\u{3000}<details>text</details>"), 0);
+        assert_eq!(visible("<details>text</details> after"), 1);
+        assert_eq!(visible("`code`<details>text</details>"), 1);
+    }
+
+    fn assert_literal_consumed(literal: &str) {
+        let line = format!("{literal}<details>");
+        let mut state = BodyState::default();
+        let next = scan_tag(&line, 0, &mut state).unwrap();
+
+        assert_eq!(line.get(next..), Some("<details>"), "{literal}");
+        assert!(state.has_visible_text);
+    }
+
+    #[test]
+    fn scanning_literal_markup_advances_to_the_next_tag() {
+        ["<", "`", "`<details>`", "例 ``<details>``"]
+            .into_iter()
+            .for_each(assert_literal_consumed);
+    }
+
+    #[test]
+    fn inline_code_ends_before_a_real_details_tag() {
+        let body = "例 ``<details>``<details>\nhidden\n</details>\nafter";
+        assert_eq!(count_visible_pr_body_lines(body), 2);
+    }
+
+    #[test]
+    fn kana_counts_only_after_a_matching_fence_closes_without_trailing_text() {
+        let body = |marker: &str| format!("~~~~rust\n{marker}\nかな");
+        assert_not_japanese(&body("~~~"));
+        assert_not_japanese(&body("````"));
+        assert_not_japanese(&body("~~~~ text"));
+        assert_not_japanese(&body(""));
+        assert!(validate_japanese_body(&body("~~~~")).is_ok());
+        assert!(validate_japanese_body(&body("  ~~~~~ \t")).is_ok());
+    }
+
+    #[test]
     fn details_inside_a_code_fence_does_not_hide_later_lines() {
         let body = "```\n<details>\n```\nafter\n";
         assert_eq!(count_visible_pr_body_lines(body), 4);

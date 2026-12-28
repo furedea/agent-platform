@@ -452,6 +452,7 @@ mod tests {
         let failure = block_on(run_within(sleeper, None, Duration::from_millis(200))).unwrap_err();
 
         assert!(failure.mentions("in time"), "{}", failure.stderr);
+        assert!(!failure.is_over_limit());
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
@@ -483,14 +484,17 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
-    #[test]
-    fn a_command_that_prints_within_the_cap_returns_its_output() {
+    fn echo_with_cap(cap: usize) -> Result<GitOutput, GitFailure> {
         let mut echo = Command::new("echo");
         echo.arg("hello");
+        block_on(run_capped(echo, cap, Duration::from_mins(1)))
+    }
 
-        let output = block_on(run_capped(echo, 1000, Duration::from_mins(1))).unwrap();
-
-        assert_eq!(output, b"hello\n");
+    #[test]
+    fn the_output_cap_includes_the_last_byte_but_refuses_one_more() {
+        assert_eq!(echo_with_cap(1000).unwrap(), b"hello\n");
+        assert_eq!(echo_with_cap(6).unwrap(), b"hello\n");
+        assert!(echo_with_cap(5).unwrap_err().is_over_limit());
     }
 
     #[test]

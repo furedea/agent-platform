@@ -231,9 +231,7 @@ async fn a_run_of_an_older_commit_of_the_branch_is_not_rerun() {
     assert!(harness.github.calls_to(&rerun_route()).is_empty());
 }
 
-#[tokio::test]
-async fn only_the_end_of_a_very_long_log_is_returned() {
-    let harness = Harness::start().await;
+fn failed_job_log(harness: &Harness) -> Route {
     harness.github.on(
         Route::get(&run_path(77)),
         Answer::ok(&run_json(77, &json!(BRANCH))),
@@ -243,19 +241,51 @@ async fn only_the_end_of_a_very_long_log_is_returned() {
         Route::get(&format!("{}/jobs", run_path(77))),
         Answer::ok(&jobs),
     );
-    let log = format!("{}the real error\n", "noise\n".repeat(400_000));
-    let route = Route::get(&format!("/repos/{REPO}/actions/jobs/1/logs"));
+    Route::get(&format!("/repos/{REPO}/actions/jobs/1/logs"))
+}
+
+#[tokio::test]
+async fn log_downloads_follow_five_redirects_off_the_api_host_but_never_a_sixth() {
+    let harness = Harness::start().await;
+    let route = failed_job_log(&harness);
+    // Two host names for the same local fake, so no request leaves the machine.
+    let download = harness.github.url().replace("127.0.0.1", "localhost");
+    harness
+        .github
+        .on(route, Answer::moved_to(&format!("{download}/log/1")));
+    let hop = |n| Route::get(&format!("/log/{n}"));
+    let redirect = |n| Answer::moved_to(&format!("/log/{n}"));
+    (1..5).for_each(|n| harness.github.on(hop(n), redirect(n + 1)));
+    let fifth = hop(5);
+    harness.github.on(fifth.clone(), Answer::text("failed"));
+
+    let allowed = harness.send(&request("run.logs")).await;
+    assert!(allowed.is_ok(), "{}", allowed.json);
+    assert_eq!(allowed.result()["logs"][0]["log"], "failed");
+    assert_eq!(harness.github.calls_to(&fifth).len(), 1);
+
+    harness.github.on(fifth, redirect(6));
+    let refused = harness.send(&request("run.logs")).await;
+    assert_eq!(refused.code(), "github_rejected", "{}", refused.json);
+    assert_eq!(refused.github_status(), Some(301));
+    assert_eq!(harness.github.calls_to(&hop(5)).len(), 2);
+    assert!(harness.github.calls_to(&hop(6)).is_empty());
+}
+
+#[tokio::test]
+async fn log_tails_drop_only_the_partial_character_at_the_byte_limit() {
+    let harness = Harness::start().await;
+    let route = failed_job_log(&harness);
+    // The last 256 KiB start with the two continuation bytes of 界.
+    let end = "the real error\n";
+    let suffix = format!("{}{end}", "x".repeat(256 * 1024 - 2 - end.len()));
+    let log = format!("{}界{suffix}", "noise\n".repeat(400_000));
     harness.github.on(route, Answer::text(&log));
 
     let reply = harness.send(&request("run.logs")).await;
 
-    let returned = reply.result()["logs"][0]["log"].as_str().unwrap();
-    assert!(returned.ends_with("the real error\n"));
-    assert!(
-        returned.len() <= 256 * 1024 && returned.len() > 128 * 1024,
-        "{}",
-        returned.len()
-    );
+    assert!(reply.is_ok(), "{}", reply.json);
+    assert_eq!(reply.result()["logs"][0]["log"], suffix);
 }
 
 /// Makes GitHub serve `log` as the log of jobs 1 to `count`.
