@@ -12,6 +12,7 @@ mod approval_flow;
 mod approval_inline;
 mod audit;
 mod auto_merge;
+mod auto_merge_ci;
 mod auto_merge_merge;
 mod auto_merge_policy;
 mod boundary;

@@ -10,18 +10,9 @@ use crate::support::fake_github::{Answer, Route};
 use crate::support::harness::Harness;
 use github_gateway::Caller;
 
-const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
 const OTHER_REPO: &str = "furedea/other";
 const OTHER_BASE_SHA: &str = "6666666666666666666666666666666666666666";
 const OTHER_HEAD_SHA: &str = "7777777777777777777777777777777777777777";
-
-async fn eligible_harness() -> Harness {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
-    harness
-}
 
 fn blocked_detail(reply: &crate::support::harness::Reply) -> &str {
     reply.result()["reasons"][0]["detail"]
@@ -30,8 +21,39 @@ fn blocked_detail(reply: &crate::support::harness::Reply) -> &str {
 }
 
 #[tokio::test]
+async fn resolved_threads_allow_an_eligible_dry_run_without_a_merge() {
+    let harness = docs_harness("clean").await;
+    stub_threads(&harness, &json!([{ "isResolved": true }]));
+    let mut dry_run = request();
+    dry_run["params"]["dry_run"] = json!(true);
+
+    let reply = harness.send(&dry_run).await;
+
+    assert_eq!(reply_outcome(&reply), "eligible", "{}", reply.json);
+    assert_eq!(reply.result()["head_sha"], HEAD_SHA);
+    assert_eq!(reply.result()["kind"], "docs");
+    assert_eq!(evaluation_audit(&harness)["verdict"], "eligible");
+    assert_no_merge_call(&harness);
+    assert_no_update_branch_call(&harness);
+}
+
+#[tokio::test]
+async fn a_behind_dry_run_does_not_update_the_branch() {
+    let harness = docs_harness("behind").await;
+    let mut dry_run = request();
+    dry_run["params"]["dry_run"] = json!(true);
+
+    let reply = harness.send(&dry_run).await;
+
+    assert_eq!(reply_outcome(&reply), "pending", "{}", reply.json);
+    assert_eq!(reply.result()["state"], "behind");
+    assert_no_update_branch_call(&harness);
+    assert_no_merge_call(&harness);
+}
+
+#[tokio::test]
 async fn a_merge_conflict_409_fails_closed_without_retrying() {
-    let harness = eligible_harness().await;
+    let harness = docs_harness("clean").await;
     harness.github.on(
         Route::put(&merge_path()),
         Answer::status(409, &json!({ "message": "Head branch was modified" })),
@@ -50,7 +72,7 @@ async fn a_merge_conflict_409_fails_closed_without_retrying() {
 
 #[tokio::test]
 async fn a_merge_rejected_as_unmergeable_405_fails_closed() {
-    let harness = eligible_harness().await;
+    let harness = docs_harness("clean").await;
     harness.github.on(
         Route::put(&merge_path()),
         Answer::status(405, &json!({ "message": "Pull Request is not mergeable" })),
@@ -66,7 +88,7 @@ async fn a_merge_rejected_as_unmergeable_405_fails_closed() {
 
 #[tokio::test]
 async fn a_merge_answer_without_a_valid_sha_is_not_reported_as_merged() {
-    let harness = eligible_harness().await;
+    let harness = docs_harness("clean").await;
     harness.github.on(
         Route::put(&merge_path()),
         Answer::ok(&json!({ "merged": true })),

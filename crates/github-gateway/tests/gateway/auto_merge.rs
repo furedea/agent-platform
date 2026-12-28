@@ -3,7 +3,7 @@
 #[path = "auto_merge_support.rs"]
 pub(super) mod support;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use support::*;
 
 use crate::support::fake_github::{Answer, Route};
@@ -171,8 +171,6 @@ async fn an_unresolved_review_thread_returns_pending() {
     assert_no_merge_call(&harness);
 }
 
-const MERGE_SHA: &str = "5555555555555555555555555555555555555555";
-
 #[tokio::test]
 async fn an_eligible_pull_request_is_squash_merged_with_the_head_pinned() {
     let harness = auto_merge_harness().await;
@@ -282,24 +280,11 @@ async fn running_required_checks_with_blocked_mergeable_state_return_pending() {
     assert_eq!(evaluation_audit(&harness)["verdict"], "pending");
 }
 
-fn stub_pull_movement(harness: &Harness, diff: &str, (base_sha, head_sha): (&str, &str)) {
+fn stub_pull_movement(harness: &Harness, field: &str, value: Value) {
     let github = harness.github.clone();
-    let updated_pull = json!({
-        "number": 7,
-        "state": "open",
-        "draft": false, "labels": [],
-        "title": "docs: fix typo",
-        "body": "",
-        "user": { "login": "kaito", "type": "User" },
-        "base": { "ref": "main", "sha": base_sha },
-        "head": { "sha": head_sha },
-        "mergeable": true,
-        "mergeable_state": "clean",
-        "additions": 1,
-        "deletions": 0,
-        "changed_files": 1,
-    });
-    let answer = Answer::text(diff).then(move || {
+    let mut updated_pull = pull_metadata("docs: fix typo", "clean");
+    *updated_pull.pointer_mut(field).unwrap() = value;
+    let answer = Answer::text(DOCS_DIFF).then(move || {
         github.on(Route::get(&pull_path()), Answer::ok(&updated_pull));
     });
     harness
@@ -308,13 +293,41 @@ fn stub_pull_movement(harness: &Harness, diff: &str, (base_sha, head_sha): (&str
 }
 
 #[tokio::test]
+async fn changing_any_one_inspected_field_defers_the_merge_even_when_both_tips_are_stable() {
+    check_metadata_changes().await;
+}
+
+async fn check_metadata_changes() {
+    for (field, value) in [
+        ("/base/ref", json!("release")),
+        ("/labels", json!([{"name":"hold"}])),
+        ("/state", json!("closed")),
+        ("/draft", json!(true)),
+        ("/title", json!("docs: revised")),
+        ("/body", json!("new description")),
+        ("/user/login", json!("another")),
+        ("/user/type", json!("Bot")),
+        ("/mergeable", json!(false)),
+        ("/mergeable_state", json!("behind")),
+    ] {
+        let harness = docs_harness("clean").await;
+        stub_pull_movement(&harness, field, value);
+
+        let reply = harness.send(&request()).await;
+
+        assert_eq!(reply_outcome(&reply), "pending", "{field}: {}", reply.json);
+        assert_eq!(reply.result()["state"], "pull_changed", "{field}");
+        assert_eq!(reply.result()["head_sha"], HEAD_SHA, "{field}");
+        assert_no_merge_call(&harness);
+        assert_no_update_branch_call(&harness);
+    }
+}
+
+#[tokio::test]
 async fn a_head_change_during_fetch_returns_pending_without_evaluating_stale_diff() {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    let harness = docs_harness("clean").await;
     let updated_head = "3333333333333333333333333333333333333333";
-    stub_pull_movement(&harness, diff, (BASE_SHA, updated_head));
+    stub_pull_movement(&harness, "/head/sha", json!(updated_head));
 
     let reply = harness.send(&request()).await;
 
@@ -329,12 +342,9 @@ async fn a_head_change_during_fetch_returns_pending_without_evaluating_stale_dif
 
 #[tokio::test]
 async fn a_base_change_during_fetch_returns_pending_without_evaluating_stale_policy() {
-    let harness = auto_merge_harness().await;
-    let files = files_list(&[("docs/guide.md", "modified", "", 1, 0)]);
-    let diff = "diff --git a/docs/guide.md b/docs/guide.md\n--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1 +1 @@\n+hello\n";
-    stub_scenario(&harness, "docs: fix typo", "", &files, diff, "clean");
+    let harness = docs_harness("clean").await;
     let updated_base = "4444444444444444444444444444444444444444";
-    stub_pull_movement(&harness, diff, (updated_base, HEAD_SHA));
+    stub_pull_movement(&harness, "/base/sha", json!(updated_base));
 
     let reply = harness.send(&request()).await;
 
