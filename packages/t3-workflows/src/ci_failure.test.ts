@@ -14,7 +14,7 @@ const pull: Pull = {
   commit: head,
   open: true,
   conflict: false,
-  unresolved: false,
+  review: [],
   incomplete: false,
   checks: [pass],
 };
@@ -32,7 +32,7 @@ it.each([
   [{ commit: "b".repeat(40) }, "stale_head"],
   [{ open: false }, "closed"],
   [{ conflict: true }, "conflict"],
-  [{ unresolved: true }, "review"],
+  [{ review: "blocked" }, "review"],
   [{ incomplete: true }, "incomplete"],
 ] as const)("hands off unsafe PRs %#", (change, reason) => {
   expect(decide(target, { ...pull, ...change }, { branch, head }, [])).toEqual({

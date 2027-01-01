@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { Reviewer } from "./ci_failure.ts";
 import type { Target } from "./issue_guard.ts";
 
 export type Command = (tool: "gh" | "gh-gw" | "git", args: string[]) => Promise<string>;
@@ -32,7 +33,12 @@ export const queries = {
   prepare: `defaultBranchRef { name } issue(number:$number) { ${issueFields} }`,
   inspect: `pullRequest(number:$number) {
     state headRefName headRefOid headRepository { nameWithOwner } mergeable reviewDecision
-    reviewThreads(first:100) { pageInfo { hasNextPage } nodes { isResolved } }
+    reviewThreads(first:100) { pageInfo { hasNextPage } nodes {
+      id isResolved isOutdated path line
+      comments(first:10) { pageInfo { hasNextPage } nodes {
+        author { __typename login } lastEditedAt body commit { oid } originalCommit { oid }
+      } }
+    } }
     commits(last:1) { nodes { commit { oid statusCheckRollup {
       contexts(first:100) { pageInfo { hasNextPage } nodes {
         __typename
@@ -82,17 +88,43 @@ export async function read(
 }
 
 const pageInfo = Schema.Struct({ hasNextPage: Schema.Boolean });
-const id = Schema.Int.check(Schema.isGreaterThan(0));
+const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const revision = Schema.Struct({ oid: Schema.String });
+const botComment = Schema.Struct({
+  author: Schema.Struct({ __typename: Schema.Literal("Bot"), login: Reviewer }),
+  lastEditedAt: Schema.Null,
+  body: Schema.String,
+  commit: revision,
+  originalCommit: revision,
+});
+// Decode the whole thread, including replies, before exposing even one excerpt.
+export const reviewThread = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({ isResolved: Schema.Literal(true) }),
+    Schema.Struct({
+      isResolved: Schema.Literal(false),
+      isOutdated: Schema.Literal(false),
+      id: Schema.String.check(Schema.isPattern(/^[\w+/=-]{1,128}$/)),
+      path: Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u)),
+      line: positiveInt,
+      comments: Schema.Struct({
+        pageInfo: Schema.Struct({ hasNextPage: Schema.Literal(false) }),
+        nodes: Schema.NonEmptyArray(botComment),
+      }),
+    }),
+  ]),
+);
+
 const Context = Schema.Union([
   Schema.Struct({
     __typename: Schema.Literal("CheckRun"),
-    databaseId: Schema.NullOr(id),
+    databaseId: Schema.NullOr(positiveInt),
     name: Schema.String,
     status: Schema.String,
     conclusion: Schema.NullOr(Schema.String),
     checkSuite: Schema.NullOr(
       Schema.Struct({
-        workflowRun: Schema.NullOr(Schema.Struct({ databaseId: id })),
+        workflowRun: Schema.NullOr(Schema.Struct({ databaseId: positiveInt })),
       }),
     ),
   }),
@@ -121,7 +153,7 @@ export const PullRequest = Schema.Struct({
   reviewDecision: Schema.NullOr(Schema.String),
   reviewThreads: Schema.Struct({
     pageInfo,
-    nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean })),
+    nodes: Schema.Array(Schema.Unknown),
   }),
   commits: Schema.Struct({ nodes: Schema.Tuple([Schema.Struct({ commit })]) }),
 });
@@ -129,7 +161,7 @@ export const Logs = Schema.fromJsonString(
   Schema.Struct({
     op: Schema.Literal("run.logs"),
     result: Schema.Struct({
-      logs: Schema.Array(Schema.Struct({ job_id: id, log: Schema.String })),
+      logs: Schema.Array(Schema.Struct({ job_id: positiveInt, log: Schema.String })),
     }),
   }),
 );

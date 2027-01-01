@@ -36,22 +36,31 @@ registered single-repository T3 project whose origin matches the canonical GitHu
 Use GitHub GraphQL node IDs for authors, editors and labelers. Only trust a bot as a labeler if the
 owner must authorize each label application. Allowlisting a repository requires its owner too.
 Blocks override grants. Configure the complete set of expected check names, including late checks.
-Only jobs listed under `implementation_checks` with recognized implementation diagnostics can prompt a fix.
+Only jobs listed under `implementation_checks` with recognized diagnostics can prompt a CI fix.
 Model options use T3's array of `{ "id": "...", "value": "..." }` pairs and also accept boolean values.
 
 ## Operation
 
 - Every five minutes the scanner checks open labeled issues, including those labeled after creation.
     T3's `issues.opened` cursor misses later labels. The last matching label event must be visible in
-    the last 100 label changes. Comments never authorize a run or enter its brief.
+    the last 100 label changes. Issue comments never authorize a run or enter its brief.
 - `T3.start` gives each issue one independent run. Its key and a transactional claim persist after
     completion, failure or cancellation. Reapplying a label cannot reset the budget. Inspect stopped
     runs in T3 for the JSON reason and available thread, PR and revision details. Handle stopped work
     manually. A paused run can resume with its original journal. Use a single server and persistent store.
 - The worker uses a new worktree at the remote default branch. Publish and repair steps use
     `T3.agent.try`. T3 journals turns and can retry a dead turn once internally. The limit is three
-    repair steps per check. Gateway reruns consume a single persistent reservation before sending,
-    even when delivery is uncertain.
+    CI repair steps per check and two review repairs per PR. A combined fix counts against both
+    budgets. Gateway reruns consume a single persistent reservation before sending, even when
+    delivery is uncertain.
+- After checks settle, the worker can investigate a failed Claude review or actionable inline
+    findings by the GitHub Actions and Codex connector bots. Every comment in every unresolved
+    thread must be unedited, from an allowed Bot and on the current head. Stale threads, missing
+    evidence, other authors and change requests require human review. P3-only feedback and a
+    failed approval gate cannot trigger a repair by themselves or count as a pass.
+- The worker receives bounded excerpts and thread locations as untrusted data. It verifies the
+    findings against code and tests, pushes one fix, then replies to and resolves only fixed
+    threads via `gh-gw`. False positives and architectural decisions go to human review.
 - The workflow inspects up to 120 snapshots with durable one-minute sleeps. The aggregate
     `pullRequests.wait` result lacks the commit and review details needed here. Incomplete pages,
     non-successful terminal checks, unresolved feedback and unexpected revisions cannot pass.
