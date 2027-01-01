@@ -1,10 +1,11 @@
-import { classify, type Check, type Pull } from "./ci_failure.ts";
+import { approvalGate, classify, type Check, type Finding, type Pull } from "./ci_failure.ts";
 import {
   command,
   Logs,
   PullRequest,
   queries,
   read,
+  reviewThread,
   type Command,
   type Context,
 } from "./github_api.ts";
@@ -16,6 +17,35 @@ const page = Schema.Struct({
 });
 
 export const Prepared = Schema.Struct({ base: Schema.String, issue: Issue });
+
+function review(pr: typeof PullRequest.Type): Pull["review"] {
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return "blocked";
+  const findings: Finding[] = [];
+  let optional = false;
+  for (const node of pr.reviewThreads.nodes) {
+    const decoded = reviewThread(node);
+    if (Option.isNone(decoded)) return "blocked";
+    const thread = decoded.value;
+    if (thread.isResolved) continue;
+    const { id: threadId, path, line, comments } = thread;
+    for (const comment of comments.nodes) {
+      // GitHub can remap commit to the new head even when the finding predates it.
+      if (comment.originalCommit.oid !== pr.headRefOid || comment.commit.oid !== pr.headRefOid)
+        return "blocked";
+      const excerpt = comment.body
+        .replace(/[\p{Cc}\p{Cf}\p{Z}]+/gu, " ")
+        .trim()
+        .slice(0, 500);
+      if (!excerpt) return "blocked";
+      if (/^[*![]*P3\b/i.test(excerpt.replaceAll("<sub>", ""))) {
+        optional = true;
+        continue;
+      }
+      findings.push({ threadId, path, line, reviewer: comment.author.login, excerpt });
+    }
+  }
+  return optional && !findings.length ? "optional" : findings;
+}
 
 export function github(run: Command = command) {
   async function scan(policy: Policy, target: Target) {
@@ -54,19 +84,24 @@ export function github(run: Command = command) {
     const data = await read(run, target, queries.inspect, number);
     const pr = Schema.decodeUnknownSync(PullRequest)(data.pullRequest);
     const { commit } = pr.commits.nodes[0];
+    const feedback = review(pr);
     const contexts = commit.statusCheckRollup?.contexts;
+    // The gate posts a separate verdict status just before its own job finishes.
+    const gatePendingOrFailed = contexts?.nodes.some(
+      (job) =>
+        job.__typename === "CheckRun" &&
+        job.name === approvalGate &&
+        (job.status !== "COMPLETED" || job.conclusion === "FAILURE"),
+    );
     const logs = new Map<number, typeof Logs.Type>();
     async function check(context: Context): Promise<Check> {
       if (context.__typename === "StatusContext") {
-        return {
-          name: context.context,
-          state:
-            context.state === "SUCCESS"
-              ? "success"
-              : context.state === "PENDING"
-                ? "pending"
-                : "unknown",
-        };
+        const { context: name, state } = context;
+        if (state === "SUCCESS") return { name, state: "success" };
+        if (state === "PENDING") return { name, state: "pending" };
+        if (state === "FAILURE" && name === "auto-merge / reason" && gatePendingOrFailed)
+          return { name, state: "aggregate" };
+        return { name, state: "unknown" };
       }
       const { name, status, conclusion, databaseId: job } = context;
       if (status !== "COMPLETED") return { name, state: "pending" };
@@ -96,7 +131,9 @@ export function github(run: Command = command) {
       return { name, state: classify(target, name, evidence), run: id, job };
     }
     const checks: Check[] = [];
-    for (const context of contexts?.nodes ?? []) checks.push(await check(context));
+    if (feedback !== "blocked") {
+      for (const context of contexts?.nodes ?? []) checks.push(await check(context));
+    }
     if (pr.mergeable === "UNKNOWN") checks.push({ name: "mergeability", state: "pending" });
     return {
       head: pr.headRefOid,
@@ -106,9 +143,7 @@ export function github(run: Command = command) {
       open: pr.state === "OPEN",
       conflict: pr.mergeable === "CONFLICTING",
       incomplete: pr.reviewThreads.pageInfo.hasNextPage || !!contexts?.pageInfo.hasNextPage,
-      unresolved:
-        pr.reviewDecision === "CHANGES_REQUESTED" ||
-        pr.reviewThreads.nodes.some((thread) => !thread.isResolved),
+      review: feedback,
       checks,
     };
   }

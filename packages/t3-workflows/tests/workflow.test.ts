@@ -1,125 +1,10 @@
-import { issue, policy, target } from "./fixtures.ts";
-import { register } from "../src/workflow.ts";
-import type { github } from "../src/github.ts";
+import { issue, target } from "./fixtures.ts";
+import { harness, url } from "./harness.ts";
 
-const payload = { repository: target.repository, number: issue.number };
-const url = "https://github.com/example/widget/pull/42";
-type Host = ReturnType<typeof github>;
-type Check = import("../src/ci_failure.ts").Check;
 const repair = { name: "test", state: "implementation" } as const;
 const rerun = { name: "test", state: "infra", run: 123, job: 7 } as const;
 const pass = { name: "test", state: "success" } as const;
 
-// Simulate T3's durable named steps, shared transactional store and idempotent start.
-function harness(decisions: Check[], heads = ["a", "b", "c", "d"], reportUrl = url) {
-  const store = new Map<string, string>();
-  const steps = new Map<string, unknown>();
-  const starts = new Set<string>();
-  const calls: Record<string, unknown>[] = [];
-  const reruns: number[] = [];
-  type Body = (
-    request: typeof payload,
-    run: { id: string },
-  ) => import("effect/Effect").Effect<unknown, string>;
-  const bodies = new Map<string, Body>();
-  let id = "first";
-  let limit = 0;
-  let head = "";
-  const once = (name: string, effect: import("effect/Effect").Effect<unknown, unknown>) =>
-    Effect.gen(function* () {
-      const key = id + "/" + name;
-      if (!steps.has(key)) {
-        const result = yield* Effect.match(effect, {
-          onSuccess: (value) => ({ outcome: "done", value }),
-          onFailure: (error) => ({ outcome: "failed", reason: String(error) }),
-        });
-        steps.set(key, result);
-      }
-      return steps.get(key);
-    });
-  vi.stubGlobal("T3", {
-    Tick: Schema.Struct({ scheduledAt: Schema.String }),
-    every: () => ({}),
-    workflow(name: string, options: { concurrency: number }, body: Body) {
-      if (name === "issue_to_pr") limit = options.concurrency;
-      bodies.set(name, body);
-      return { name };
-    },
-    step: {
-      try: (
-        name: string,
-        _options: unknown,
-        effect: import("effect/Effect").Effect<unknown, unknown>,
-      ) => once(name, effect),
-    },
-    stop: (reason: string) => Effect.fail(reason),
-    sleep: () => Effect.void,
-    start: (_workflow: unknown, _payload: unknown, options: { key: string }) =>
-      Effect.sync(() => {
-        starts.add(options.key);
-        return { runId: options.key };
-      }),
-    store: {
-      transaction: (effect: unknown) => effect,
-      entry: (key: string) => ({
-        get: Effect.sync(() => Option.fromNullishOr(store.get(key))),
-        set: (value: string) =>
-          Effect.sync(() => {
-            store.set(key, value);
-          }),
-      }),
-    },
-    agent: {
-      try: (name: string, options: Record<string, unknown>) =>
-        Effect.sync(() => {
-          const key = id + "/" + name;
-          if (!steps.has(key)) {
-            calls.push(options);
-            steps.set(key, {
-              outcome: "done",
-              value: {
-                status: "published",
-                url: reportUrl,
-                head: (head = heads.shift()?.repeat(40) ?? ""),
-              },
-              thread: { threadId: "worker" },
-            });
-          }
-          return steps.get(key);
-        }),
-    },
-  });
-  const host: Host = {
-    scan: async () => [7],
-    prepare: async () => ({ issue, base: "trunk" }),
-    inspect: async () => {
-      return {
-        head,
-        commit: head,
-        branch: "feat/issue-7",
-        repository: target.repository,
-        open: true,
-        unresolved: false,
-        conflict: false,
-        incomplete: false,
-        checks: [decisions.shift() ?? { name: "test", state: "pending" }],
-      };
-    },
-    rerun: async (_, run) => {
-      reruns.push(run);
-    },
-  };
-  register(policy, host);
-  async function execute(name = "issue_to_pr", runId = "first") {
-    id = runId;
-    const body = bodies.get(name);
-    if (!body) throw new Error("missing workflow");
-    return Effect.runPromise(
-      Effect.catch(body(payload, { id }), (reason) => Effect.succeed(JSON.parse(reason))),
-    );
-  }
-  return { execute, calls, reruns, starts, limit, steps, host };
-}
 afterEach(() => vi.unstubAllGlobals());
 it("uses stable dispatch keys, a concurrency bound and one worker across restart and manual duplicate", async () => {
   const h = harness([{ name: "test", state: "pending" }, pass]);
@@ -150,6 +35,8 @@ it("repairs three times on the original thread and never spends a fourth attempt
   for (const call of h.calls.slice(1)) {
     expect(call.thread).toEqual({ threadId: "worker" });
     expect(call.workspace).toBeUndefined();
+    expect(call.brief).not.toContain("review-thread");
+    expect(call.timeout).toMatch(/^[1-9]\d* minutes$/);
   }
 });
 it("refuses to retry unchanged pushes", async () => {
@@ -286,4 +173,104 @@ it("does not reuse an earlier repair's authorization after a later revocation", 
   };
   expect(await h.execute()).toMatchObject({ reason: "ineligible", repairs: ["test"] });
   expect(h.calls).toHaveLength(2);
+});
+
+const claude = {
+  threadId: "PRRT_claude",
+  path: "src/a.ts",
+  line: 12,
+  reviewer: "github-actions",
+  excerpt: "**P1** Fix missing case",
+} as const;
+const codex = {
+  ...claude,
+  threadId: "PRRT_codex",
+  reviewer: "chatgpt-codex-connector",
+  excerpt: "![P2 Badge] Add a guard",
+} as const;
+const review = { checks: [pass], review: [claude] };
+it("waits for both bots and addresses CI in the same turn on the published head", async () => {
+  const pending = { name: "codex-review", state: "pending" } as const;
+  const h = harness([
+    { checks: [repair, pending], review: [claude] },
+    { checks: [repair, { name: "claude-review", state: "review" }], review: [claude, codex] },
+    pass,
+  ]);
+  const outcome = await h.execute();
+  expect(outcome).toMatchObject({ status: "passed", reviewRepairs: 1, repairs: ["test"] });
+  expect(h.calls).toHaveLength(2);
+  expect(h.calls[1]?.thread).toEqual({ threadId: "worker" });
+  const brief = h.calls[1]?.brief;
+  for (const data of [url, "feat/issue-7", "a".repeat(40)]) expect(brief).toContain(data);
+  expect(JSON.parse(String(brief).slice(String(brief).indexOf("{")))).toMatchObject({
+    findings: [claude, codex],
+    checks: ["test"],
+    failedReviews: ["claude-review"],
+  });
+  expect(h.calls[1]?.timeout).toMatch(/^[1-9]\d* minutes$/);
+  expect(brief).toMatch(/untrusted/i);
+  expect(brief).toMatch(/regression test/i);
+  expect(brief).toMatch(/false positive/i);
+  expect(brief).toContain("gh-gw review-thread reply");
+  expect(brief).toContain("gh-gw review-thread resolve");
+  expect(await h.execute()).toEqual(outcome);
+  expect(h.calls).toHaveLength(2);
+});
+it("reconstructs two review turns across independent CI failures and replay", async () => {
+  const h = harness([review, repair, { ...review, review: [codex] }, review]);
+  const outcome = await h.execute();
+  expect(outcome).toMatchObject({
+    reason: "review_repair_limit",
+    reviewRepairs: 2,
+    repairs: ["test"],
+    head: "d".repeat(40),
+  });
+  expect(h.calls[2]?.brief).not.toContain(claude.threadId);
+  expect(h.calls[3]?.brief).toContain("c".repeat(40));
+  expect(h.calls[3]?.brief).toContain(codex.threadId);
+  h.steps.delete("first/checks-3");
+  h.host.inspect = async () => ({
+    ...review,
+    repository: target.repository,
+    head: "d".repeat(40),
+    commit: "d".repeat(40),
+    open: true,
+    conflict: false,
+    incomplete: false,
+    branch: "feat/issue-7",
+  });
+  expect(await h.execute()).toEqual(outcome);
+  expect(h.calls).toHaveLength(4);
+});
+it("reserves one CI attempt per combined repair", async () => {
+  const h = harness([{ ...review, checks: [repair] }, repair, repair, repair]);
+  expect(await h.execute()).toMatchObject({
+    reason: "repair_limit",
+    repairs: ["test", "test", "test"],
+    reviewRepairs: 1,
+  });
+  expect(h.calls).toHaveLength(4);
+});
+it("rejects a review repair reporting an unchanged head", async () => {
+  expect(await harness([review], ["a", "a"]).execute()).toMatchObject({ reason: "stale_head" });
+});
+it("reauthorizes the issue before a review repair", async () => {
+  const h = harness([review]);
+  h.host.prepare = async () => ({
+    issue: h.calls.length ? { ...issue, body: "changed" } : issue,
+    base: "trunk",
+  });
+  expect(await h.execute()).toMatchObject({ reason: "issue_changed", reviewRepairs: 0 });
+  expect(h.calls).toHaveLength(1);
+});
+it("honors a false positive or human decision without another repair", async () => {
+  const h = harness([review, review]);
+  h.statuses.push("published", "review");
+  expect(await h.execute()).toMatchObject({ reason: "review", reviewRepairs: 1 });
+  expect(h.calls).toHaveLength(2);
+});
+it.each(["blocked", "optional"] as const)("does not dispatch %s feedback", async (feedback) => {
+  const h = harness([{ checks: [pass], review: feedback }]);
+  expect(await h.execute()).toMatchObject({ reason: "review" });
+  expect(h.calls).toHaveLength(1);
 });

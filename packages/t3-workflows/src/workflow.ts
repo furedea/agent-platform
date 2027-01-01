@@ -1,5 +1,5 @@
-import { decide } from "./ci_failure.ts";
-import { implement, repair } from "./brief.ts";
+import { decide, ReviewRepair } from "./ci_failure.ts";
+import { implement, repair, repairReview } from "./brief.ts";
 import { Prepared, type github } from "./github.ts";
 import { issueKey, selectTarget, type Policy, type Target } from "./issue_guard.ts";
 
@@ -17,6 +17,7 @@ const Decision = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("wait") }),
   Schema.Struct({ kind: Schema.Literal("passed") }),
   Schema.Struct({ kind: Schema.Literal("repair"), checks: Schema.Array(Schema.String) }),
+  ReviewRepair,
   Schema.Struct({ kind: Schema.Literal("rerun"), run: Schema.Int, job: Schema.Int }),
 ]);
 const retry = { times: 0 };
@@ -103,9 +104,11 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
       head,
       threadId: thread.threadId,
       repairs,
+      reviewRepairs,
       ...(rerunJob === undefined ? {} : { rerunJob }),
     });
     const repairs: string[] = [];
+    let reviewRepairs = 0;
     let rerunJob: number | undefined;
     const sha = /^[0-9a-f]{40}$/;
     if (status !== "published") return yield* stop(status, { threadId: thread.threadId });
@@ -131,6 +134,7 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
             { branch, head },
             repairs,
             rerunJob,
+            reviewRepairs,
           ),
         ),
       );
@@ -160,11 +164,15 @@ function work(policy: Policy, host: Host, request: typeof Request.Type, id: stri
         continue;
       }
       repairs.push(...action.checks);
+      if (action.kind === "review_repair") reviewRepairs++;
       const fixed = yield* T3.agent.try(`repair-${poll}`, {
         thread,
         timeout: "45 minutes",
         returns: Report,
-        brief: repair(url, branch, head, action.checks),
+        brief:
+          action.kind === "review_repair"
+            ? repairReview(url, branch, head, action)
+            : repair(url, branch, head, action.checks),
       });
       if (fixed.outcome === "failed") return yield* stop(failure(fixed.reason), details());
       if (fixed.value.status !== "published") return yield* stop(fixed.value.status, details());
