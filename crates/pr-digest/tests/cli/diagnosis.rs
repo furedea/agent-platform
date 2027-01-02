@@ -99,6 +99,38 @@ async fn only_renovate_comments_supply_release_times_and_the_latest_one_controls
 }
 
 #[tokio::test]
+async fn actions_line_prefixes_do_not_extend_an_expired_cooldown() {
+    let api = FakeGithub::start().await;
+    pulls(&api, &[HEAD]);
+    checks(
+        &api,
+        HEAD,
+        &(
+            json!([{
+                "name":"install","status":"completed","conclusion":"failure","id":80,
+                "output":{"summary":"widget@2 was published at\t2026-12-23T18:55:00Z"}
+            }]),
+            json!([]),
+        ),
+    );
+    api.on(
+        Route::get("/repos/o/r/actions/jobs/80/logs"),
+        Answer::text(
+            "2027-01-02T09:20:00.0000000Z Run pnpm publish\r\n\
+             2027-01-02T09:20:01.0000000Z ERR_PNPM_NO_MATURE_MATCHING_VERSION",
+        ),
+    );
+    let pull = with_now(&api, "2027-01-02T09:21:00Z").await;
+    assert_eq!(pull["action"], "CI失敗対応が必要");
+    assert!(
+        pull["checks"]["failures"][0]["diagnosis"]
+            .as_str()
+            .unwrap()
+            .contains("2026-12-31 03:55 JST")
+    );
+}
+
+#[tokio::test]
 async fn independent_failure_is_not_hidden_by_a_cooldown() {
     let api = FakeGithub::start().await;
     pulls(&api, &[HEAD]);

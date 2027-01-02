@@ -111,7 +111,7 @@ fn release(text: &str) -> Option<OffsetDateTime> {
     static RELEASE: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)\b(?:published|released|release|publish)",
-            r#"(?:[ _-]?(?:at|on|date|time|timestamp))?[\s"' :=`|]+"#,
+            r#"(?:[ _-]?(?:at|on|date|time|timestamp))?[ \t"':=`|]+"#,
             r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))"
         ))
         .ok()
@@ -215,6 +215,15 @@ mod tests {
             jst(unlock("releaseTimestamp: 2026-12-01T07:11:00Z").unwrap()),
             "2026-12-08 16:11 JST"
         );
+    }
+
+    #[test]
+    fn actions_line_prefixes_do_not_start_a_cooldown() {
+        let log = "2027-01-02T09:20:00.0000000Z Run pnpm publish\n\
+                   2027-01-02T09:20:01.0000000Z Preparing release\r\n\
+                   2027-01-02T09:20:02.0000000Z Nothing published\r\
+                   2027-01-02T09:20:03.0000000Z ERR_PNPM_NO_MATURE_MATCHING_VERSION";
+        assert_eq!(unlock(log), None);
     }
 
     #[test]
