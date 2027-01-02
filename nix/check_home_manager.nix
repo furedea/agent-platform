@@ -56,6 +56,7 @@ let
   rendered = (builtins.fromJSON (gateway configured)).gateway;
 in
 assert valid defaults && valid configured;
+assert builtins.elem packages.pr-digest defaults.home.packages;
 assert
   !(valid (evaluate {
     autoMerge.enable = true;
@@ -70,6 +71,7 @@ pkgs.runCommand "agent-platform-config" { } ''
   ${lib.getExe packages.gh-gw} config validate --config ${pkgs.writeText "github_gateway.json" (gateway configured)}
   ${lib.getExe packages.gh-gw} config validate --config ${pkgs.writeText "defaults.json" (gateway defaults)}
   ${lib.getExe packages.gh-auto-merge} config validate --config ${pkgs.writeText "auto_merge.json" policy}
+  ${lib.getExe packages.pr-digest} --help >/dev/null
   test -f ${packages.t3-workflows}/issue_to_pr.ts
   test "$(find ${packages.t3-workflows} -type f | wc -l)" -eq 7
   touch "$out"
