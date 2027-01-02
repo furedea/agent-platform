@@ -130,6 +130,7 @@ in
     home.packages = [
       packages.github-gateway
       packages.gh-gw
+      packages.pr-digest
       packages.gh-auto-merge
     ];
     home.sessionVariables = {

@@ -78,6 +78,7 @@
         in
         {
           gh-auto-merge = workspaceBinary "gh-auto-merge" "Inspect and squash-merge eligible pull requests with a GitHub token";
+          pr-digest = workspaceBinary "pr-digest" "Read-only cross-repository pull request and weekly mutation digest";
           t3-workflows =
             let
               source = lib.fileset.toSource {
