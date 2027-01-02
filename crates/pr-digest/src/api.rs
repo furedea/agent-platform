@@ -152,14 +152,26 @@ async fn list<T: DeserializeOwned>(
     key: Option<&str>,
 ) -> Result<Vec<T>, String> {
     let mut all = Vec::new();
+    let mut total = None;
     let mut pages = 1..=PAGE_LIMIT;
     let mut end = false;
     while !end {
         let page = pages.next().ok_or("ページ上限を超えました．")?;
         let request = api.get(path).query(&[("per_page", 100), ("page", page)]);
-        let rows: Vec<T> = items(json_body(api.send(request).await?).await?, key)?;
+        let body = json_body(api.send(request).await?).await?;
+        total = total.or_else(|| body.get("total_count").and_then(Value::as_u64));
+        let rows: Vec<T> = items(body, key)?;
         end = rows.len() < 100;
         all.extend(rows);
+    }
+    // GitHub can return a short final page even when it counted more items.
+    let read = u64::try_from(all.len()).unwrap_or(u64::MAX);
+    if let (Some(key), Some(total)) = (key, total)
+        && read < total
+    {
+        return Err(format!(
+            "{key} の一覧が不完全です（{total} 件中 {read} 件を取得）．"
+        ));
     }
     Ok(all)
 }

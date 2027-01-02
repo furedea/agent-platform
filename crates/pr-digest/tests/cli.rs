@@ -313,6 +313,9 @@ async fn gate_blocks_do_not_count_as_ci_failures_and_threads_span_pages() {
 #[path = "cli/diagnosis.rs"]
 mod diagnosis;
 
+#[path = "cli/pagination.rs"]
+mod pagination;
+
 #[tokio::test]
 async fn successful_head_review_jobs_also_cover_comment_only_bot_reviews() {
     let api = FakeGithub::start().await;
