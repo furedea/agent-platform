@@ -89,8 +89,9 @@ pub(crate) async fn diagnose(target: &Target<'_>, mut input: Evidence) -> Failur
         || (name == "renovate/artifacts" && release(&input.body).is_some())
     {
         cooldown(&mut result, &input.body, target.now)
-    } else if name.contains("audit") || input.body.contains("pnpm audit") {
-        audit(&mut result, &input.body)
+    } else if let Some((message, ids)) = audit(&name, &input.body) {
+        result.ids = ids;
+        message
     } else if summary.is_empty() {
         "失敗したジョブを確認してください．".to_owned()
     } else {
@@ -163,27 +164,59 @@ fn matches(text: &str, pattern: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn audit(failure: &mut Failure, text: &str) -> String {
+fn is_dependency_audit(name: &str) -> bool {
+    let mut parts = name.split('/').map(str::trim);
+    if parts
+        .clone()
+        .any(|part| matches!(part, "gha-audit" | "zizmor"))
+    {
+        return false;
+    }
+    let job = parts.next_back().unwrap_or_default();
+    matches!(
+        job,
+        "audit"
+            | "cargo-audit"
+            | "cargo audit"
+            | "pnpm-audit"
+            | "pnpm audit"
+            | "npm-audit"
+            | "npm audit"
+            | "yarn-audit"
+            | "yarn audit"
+            | "pip-audit"
+            | "dependency-review"
+    ) || parts.any(|part| part == "dependency-review")
+}
+
+fn audit(name: &str, text: &str) -> Option<(String, BTreeSet<String>)> {
+    if !is_dependency_audit(name) {
+        return None;
+    }
     let ansi = Regex::new(r"\x1b\[[0-9;]*m").ok();
     let stripped = ansi.as_ref().map(|re| re.replace_all(text, ""));
     let body = stripped.as_deref().unwrap_or(text);
-    failure.ids = matches(
+    let ids = matches(
         body,
         r"\b(GHSA-[a-zA-Z0-9]{4}-[a-zA-Z0-9]{4}-[a-zA-Z0-9]{4})\b",
     );
-    let packages = matches(
-        body,
-        r#"(?i)\b(?:package|module_name)\b["\s:│|`]+((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)"#,
-    );
     let counts = matches(
         body,
-        r"(?i)\b([0-9]+)\s+(?:(?:low|moderate|high|critical)(?: severity)?\s+)?vulnerabilit(?:ies|y)\b",
+        r"(?i)\b([0-9]+)[ \t]+(?:(?:low|moderate|high|critical)(?: severity)?[ \t]+)?vulnerabilit(?:ies|y)\b",
     );
     let count = counts
         .iter()
         .filter_map(|n| n.parse::<u64>().ok())
-        .max()
-        .map_or(String::new(), |n| format!("脆弱性 {n} 件．"));
+        .filter(|&n| n != 0)
+        .max();
+    if ids.is_empty() && count.is_none() {
+        return None;
+    }
+    let count = count.map_or(String::new(), |n| format!("脆弱性 {n} 件．"));
+    let packages = matches(
+        body,
+        r#"(?i)\b(?:package|module_name)\b["\s:│|`]+((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)"#,
+    );
     let names = packages
         .iter()
         .take(6)
@@ -195,12 +228,44 @@ fn audit(failure: &mut Failure, text: &str) -> String {
     } else {
         &names
     };
-    format!("{count}{packages} の修正版と依存経路を確認してください．")
+    Some((
+        format!("{count}{packages} の修正版と依存経路を確認してください．"),
+        ids,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{age_message, jst, unlock};
+    use super::{age_message, audit, jst, unlock};
+
+    #[test]
+    fn unrelated_checks_ignore_incidental_advisories() {
+        let log = "see GHSA-aaaa-bbbb-cccc";
+        assert!(audit("gha-audit", log).is_none());
+        assert!(audit("zizmor / audit", log).is_none());
+        assert!(audit("permissions-audit", log).is_none());
+    }
+
+    #[test]
+    fn zero_findings_and_exit_codes_are_not_vulnerability_counts() {
+        assert!(audit("audit", "0 vulnerabilities found").is_none());
+        assert!(audit("audit", "exit code 1\nvulnerabilities found: 0").is_none());
+    }
+
+    fn assert_count_only(name: &str) {
+        let (message, ids) = audit(name, "1 vulnerability found").unwrap();
+        assert!(message.contains("脆弱性 1 件"), "{name}: {message}");
+        assert!(ids.is_empty(), "{name}");
+    }
+
+    #[test]
+    fn dependency_audits_accept_positive_counts_without_advisory_ids() {
+        assert_count_only("cargo-audit");
+        assert_count_only("pnpm-audit");
+        assert_count_only("pip-audit");
+        assert_count_only("dependency-review");
+        assert_count_only("dependency-review / review dependencies");
+    }
 
     #[test]
     fn only_explicit_release_times_start_the_seven_day_clock() {

@@ -3,6 +3,74 @@ use serde_json::{Value, json};
 
 use super::{HEAD, OTHER, assert_read_only, checks, command, pulls, report, success};
 
+async fn failed_check(name: &str, summary: &str, log: &str) -> (String, Value) {
+    let api = FakeGithub::start().await;
+    pulls(&api, &[HEAD]);
+    checks(
+        &api,
+        HEAD,
+        &(
+            json!([{
+                "name":name,"status":"completed","conclusion":"failure","id":80,
+                "output":{"summary":summary}
+            }]),
+            json!([]),
+        ),
+    );
+    api.on(
+        Route::get("/repos/o/r/actions/jobs/80/logs"),
+        Answer::text(log),
+    );
+    let data = report(&api).await;
+    let diagnosis = data["pulls"][0]["checks"]["failures"][0]["diagnosis"]
+        .as_str()
+        .unwrap();
+    (diagnosis.to_owned(), data["advisories"].clone())
+}
+
+#[tokio::test]
+async fn workflow_audit_keeps_the_failure_summary() {
+    let (diagnosis, ids) = failed_check(
+        "gha-audit / zizmor",
+        "workflow error",
+        "invalid permissions",
+    )
+    .await;
+    assert!(diagnosis.contains("workflow error"), "{diagnosis}");
+    assert_eq!(ids, json!({}));
+}
+
+#[tokio::test]
+async fn successful_pnpm_audit_does_not_hide_a_later_test_failure() {
+    let log = "Run pnpm audit\nNo known vulnerabilities found\nRun pnpm test\nassertion failed";
+    let (diagnosis, ids) = failed_check("test", "unit tests failed", log).await;
+    assert!(diagnosis.contains("unit tests failed"), "{diagnosis}");
+    assert_eq!(ids, json!({}));
+}
+
+#[tokio::test]
+async fn incidental_advisories_in_build_logs_stay_out_of_the_index() {
+    let log = "Run pnpm audit\n0 vulnerabilities found\nRun build\nfixture: GHSA-aaaa-bbbb-cccc";
+    let (diagnosis, ids) = failed_check("build", "build failed", log).await;
+    assert_eq!(ids, json!({}));
+    assert!(diagnosis.contains("build failed"), "{diagnosis}");
+}
+
+#[tokio::test]
+async fn audit_without_findings_keeps_the_failure_summary() {
+    let (diagnosis, ids) = failed_check("audit", "registry unavailable", "Run pnpm audit").await;
+    assert!(diagnosis.contains("registry unavailable"), "{diagnosis}");
+    assert_eq!(ids, json!({}));
+}
+
+#[tokio::test]
+async fn audit_indexes_valid_advisories_even_without_a_count() {
+    let log = "Run pnpm audit\nPackage: widget\nGHSA-aaaa-bbbb-cccc\nGHSA-invalid";
+    let (diagnosis, ids) = failed_check("audit", "audit failed", log).await;
+    assert!(diagnosis.contains("widget"), "{diagnosis}");
+    assert_eq!(ids, json!({"GHSA-aaaa-bbbb-cccc":[1]}));
+}
+
 #[tokio::test]
 async fn audit_from_log_and_summary_shares_advisories_only_within_the_repo() {
     let api = FakeGithub::start().await;
